@@ -19,6 +19,8 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 | ARC-009 | P2 | Verify `e2e/loader.ts` vs `e2e/ui/e2e.ts` seed helpers — retired: in-app hook vs Playwright wrapper, distinct layers. | duplicate symbols | e2e | retired (no change) |
 | ARC-011 | P0 | Reconcile conflicting standards: `plan/repo-organization-map.md` bans `utils/* -> store/*` (42 edges) while certified `ARCHITECTURE_CONTRACT.md` and depcruise config do not. Needs a decision; do not silently weaken the ban. | two authoritative standards disagree | docs, utils, store | pending confirmation |
 | ARC-012 | P0 | Jest cannot transform zod v4 ESM used by `ai`/`@ai-sdk`, making 11 suites (and full CI) red. | full CI red before fix | `client/package.json` jest config | **done (R4)** |
+| ARC-013 | P1 | Canonicalize `nowMs` (4 copies across metrics modules) and `fetchWithTimeout` (2 copies) behind red-first guards. | duplicate symbol scan | utils/metrics modules, history, streamController | **done (R5)** |
+| ARC-014 | P1 | Consolidate backend `os.getenv` reads (~30 sites, 15+ keys) into one pydantic-settings source. Needs decision on read-time vs import-time semantics. | env scatter audit | backend | pending confirmation |
 
 ## PENDING CONFIRMATION (needs product/architecture decision)
 
@@ -26,3 +28,4 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 |---|---|---|
 | PC-001 | Break the intentional bidirectional `db/chatRepository ↔ store/useChatStore` runtime hydration contract (repository currently mutates the store in `hydrateChatFromLocalDb` and reads it as a fallback in `queueMessageForSync`). Requires deciding whether hydration returns data to callers or uses an injected seam; changes a documented design contract. | Root cause of remaining import cycle; deliberate design documented in module header. |
 | PC-002 | Resolve `utils/* -> store/*` (42 edges) vs placement-contract ban. Options: (a) keep ban and migrate 42 call sites to callback args, (b) amend the non-certified map to match the certified contract. (b) weakens a documented standard, so needs product/architecture decision. | `plan/repo-organization-map.md` vs `docs/ARCHITECTURE_CONTRACT.md`. |
+| PC-003 | Backend settings consolidation: ~30 `os.getenv` reads across 15+ modules, often at call time. Need to decide whether a single pydantic-settings object may be read at import time (changes test/mock semantics) or must be refreshed per call. | `backend/agent/main.py`, `utils/llm.py`, `utils/auth_gate.py`, `db/storage.py`, etc. |

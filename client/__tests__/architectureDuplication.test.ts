@@ -51,4 +51,12 @@ describe('canonical implementation guards', () => {
   it('has a single script-load error handler', () => {
     expect(declarations('handleScriptError')).toEqual(['utils/webViewBridge.ts']);
   });
+
+  it('has a single monotonic clock helper', () => {
+    expect(declarations('nowMs')).toEqual(['utils/monotonicClock.ts']);
+  });
+
+  it('has a single fetch-with-timeout helper', () => {
+    expect(declarations('fetchWithTimeout')).toEqual(['utils/fetchWithTimeout.ts']);
+  });
 });

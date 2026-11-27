@@ -89,6 +89,32 @@
   `python vela_ci.py ci` → 9 steps ok in 429.1s (backend pytest/ruff, client arch/eslint/
   tsc/jest/jest-coverage, corpus). CI-generated `results/` benchmark artifacts restored.
 
+### Round 5 — Canonical metrics clock and fetch-timeout helpers (2026-11-27)
+
+**Status:** `done`
+
+- Red guards added for `nowMs` (4 identical copies in metrics modules) and `fetchWithTimeout`
+  (2 copies with differing hardcoded timeouts).
+- New `utils/monotonicClock.ts` and `utils/fetchWithTimeout.ts`; all 4 + 2 callers migrated,
+  local copies deleted. Timeout stays explicit at call sites so history-sync (15s) and
+  stop-stream (3s) semantics are preserved rather than hidden behind a default.
+- Verification: 89 Jest tests pass (8 suites), `tsc --noEmit`, `arch:check`, targeted
+  eslint clean; **full CI green again** (9 steps, 285.7s).
+
+## Convergence summary
+
+| Metric | Round 0 | Now |
+|---|---|---|
+| Exact duplicate function bodies (client/backend) | 1 | **0** |
+| Flagged duplicate helper declarations | 8 clusters | **0 guarded clusters** |
+| Machine-enforceable anti-duplication guards | 0 | **6** (in `architectureDuplication.test.ts`) |
+| Full CI | red (zod ESM) | **green (9/9 steps)** |
+| Backend import cycles | 0 | 0 |
+
+Remaining work is limited to the two pending-confirmation decisions in `TASK_POOL.md`
+(PC-001 runtime hydration cycle, PC-002 utils→store standard conflict) plus the
+backend env-settings consolidation, which is a broad migration requiring a decision.
+
 ## Ledger of completed rounds
 
 | Round | Theme | Commit | Verification | Status |
@@ -97,4 +123,5 @@
 | 1 | Canonical chat domain types | 9d005d9 | tsc + arch + 91 jest | done |
 | 2 | Canonical URL/timestamp helpers | 41e1346 | red→green guard + 54 jest + tsc + arch | done |
 | 3 | Canonical WebView bridge | f16eb6c | red→green guard + 11 jest + tsc + arch | done |
-| 4 | Jest zod transform fix | pending | full CI green (9 steps) | done |
+| 4 | Jest zod transform fix | 0efdebb | full CI green (9 steps) | done |
+| 5 | Canonical clock/fetch helpers | pending | 89 jest + full CI green (9 steps) | done |
