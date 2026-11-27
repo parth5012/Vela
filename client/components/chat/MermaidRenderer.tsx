@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { View, StyleSheet, Platform, Text, Pressable, ScrollView, Alert } from 'react-native';
 import { WebView } from 'react-native-webview';
 import * as Clipboard from 'expo-clipboard';
+import { SCRIPT_ERROR_HANDLER, SEND_HEIGHT_FUNCTION } from '../../utils/webViewBridge';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, type ThemeName } from '../../utils/theme';
 
 interface MermaidRendererProps {
@@ -73,13 +74,7 @@ export default function MermaidRenderer({
           border-radius: 6px;
         }
       </style>
-      <script>
-        function handleScriptError() {
-          if (window.ReactNativeWebView) {
-            window.ReactNativeWebView.postMessage(JSON.stringify({ error: true }));
-          }
-        }
-      </script>
+      ${SCRIPT_ERROR_HANDLER}
       <script src="https://cdn.jsdelivr.net/npm/mermaid@10.2.4/dist/mermaid.min.js" onerror="handleScriptError()"></script>
     </head>
     <body>
@@ -124,12 +119,7 @@ export default function MermaidRenderer({
             sendHeight();
           }
 
-          function sendHeight() {
-            const height = document.documentElement.scrollHeight || document.body.scrollHeight;
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({ height: height }));
-            }
-          }
+          ${SEND_HEIGHT_FUNCTION}
         });
       </script>
     </body>

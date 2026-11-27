@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { StyleSheet, View, Text, Platform } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { SCRIPT_ERROR_HANDLER, SEND_HEIGHT_FUNCTION } from '../../utils/webViewBridge';
 
 /**
  * NOTE ON NETWORK DEPENDENCY:
@@ -60,13 +61,7 @@ export default function LatexRenderer({
           margin: 0.5em 0 !important;
         }
       </style>
-      <script>
-        function handleScriptError() {
-          if (window.ReactNativeWebView) {
-            window.ReactNativeWebView.postMessage(JSON.stringify({ error: true }));
-          }
-        }
-      </script>
+      ${SCRIPT_ERROR_HANDLER}
       <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" onerror="handleScriptError()"></script>
     </head>
     <body>
@@ -93,12 +88,7 @@ export default function LatexRenderer({
             }
           }
 
-          function sendHeight() {
-            const height = document.documentElement.scrollHeight || document.body.scrollHeight;
-            if (window.ReactNativeWebView) {
-              window.ReactNativeWebView.postMessage(JSON.stringify({ height: height }));
-            }
-          }
+          ${SEND_HEIGHT_FUNCTION}
           
           sendHeight();
           setTimeout(sendHeight, 100);

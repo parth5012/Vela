@@ -43,4 +43,12 @@ describe('canonical implementation guards', () => {
   it('has a single normalizeBaseUrl implementation', () => {
     expect(declarations('normalizeBaseUrl')).toEqual(['utils/url.ts']);
   });
+
+  it('has a single WebView height-reporting implementation', () => {
+    expect(declarations('sendHeight')).toEqual(['utils/webViewBridge.ts']);
+  });
+
+  it('has a single script-load error handler', () => {
+    expect(declarations('handleScriptError')).toEqual(['utils/webViewBridge.ts']);
+  });
 });

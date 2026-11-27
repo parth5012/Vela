@@ -61,10 +61,26 @@
   targeted eslint clean.
 - Guard is permanent: reintroducing a duplicate helper fails CI.
 
+### Round 3 — Canonical WebView bridge snippets (2026-11-27)
+
+**Status:** `done`
+
+- Clone scan (`.tmp/clone_scan.py`) found the only exact duplicated function body in the
+  client: `sendHeight` in `LatexRenderer.tsx` and `MermaidRenderer.tsx`.
+- Red guards added for `sendHeight` and `handleScriptError`, then both snippets moved to
+  `utils/webViewBridge.ts`; renderer-local copies deleted.
+- `showError` was deliberately **not** merged: the two implementations have different
+  semantics (Mermaid renders an error div, LaTeX posts only a flag).
+- Verification: 11 Jest tests pass (4 suites incl. guard), `tsc --noEmit`, `arch:check`,
+  targeted eslint all clean.
+- Retired as non-issues: `e2e/loader.ts` vs `e2e/ui/e2e.ts` seed helpers (two distinct
+  layers), `utils/transcription/index.ts` (legitimate barrel facade).
+
 ## Ledger of completed rounds
 
 | Round | Theme | Commit | Verification | Status |
 |---|---|---|---|---|
 | 0 | Baseline inventory | — | static scan | done |
 | 1 | Canonical chat domain types | 9d005d9 | tsc + arch + 91 jest | done |
-| 2 | Canonical URL/timestamp helpers | pending | red→green guard + 54 jest + tsc + arch | done |
+| 2 | Canonical URL/timestamp helpers | 41e1346 | red→green guard + 54 jest + tsc + arch | done |
+| 3 | Canonical WebView bridge | pending | red→green guard + 11 jest + tsc + arch | done |
