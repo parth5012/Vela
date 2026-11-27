@@ -1,4 +1,4 @@
-import { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 export interface CompileLocalPromptParams {
   systemPrompt: string;

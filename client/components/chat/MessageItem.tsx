@@ -5,7 +5,7 @@ import BubbleFooter from './BubbleFooter';
 import SourceCard from './SourceCard';
 import ImageAttachmentView from './ImageAttachmentView';
 import { ImageGenerationCard } from './ImageGenerationCard';
-import type { Message } from '../../store/useChatStore';
+import type { Message } from '../../types/chat';
 import { useActiveStreamStore } from '../../store/useActiveStreamStore';
 import type { ThemeName } from '../../utils/theme';
 import { FONT_SIZES } from '../../utils/theme';

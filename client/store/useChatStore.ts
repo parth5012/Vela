@@ -20,6 +20,7 @@ import type { SkillId } from '../utils/skillPrompts';
 import { DEFAULT_AGENT_ID } from '../utils/agents';
 import { stripReasoning } from '../utils/reasoning';
 import type { StreamController } from '../utils/streamController';
+import type { ChatAttachment, Message, Thread } from '../types/chat';
 
 // Lazy resolver to avoid circular dependency between useChatStore and streamController
 function getStreamController(): StreamController {
@@ -104,34 +105,6 @@ const normalizeUrl = (url: string): string => {
   }
   return formattedUrl.replace(/\/+$/, '');
 };
-
-export interface ChatAttachment {
-  id?: string;
-  storage_path: string;
-  mime_type: string;
-  file_size: number;
-  width?: number;
-  height?: number;
-  alt_text?: string;
-  url?: string;
-}
-
-export interface Message {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  created_at?: string;
-  attachments?: ChatAttachment[];
-}
-
-export interface Thread {
-  id: string;
-  title: string;
-  updated_at: string;
-  is_pinned?: boolean;
-  agent?: string;
-  active_skill?: string | null;
-}
 
 interface ChatState {
   threads: Thread[];

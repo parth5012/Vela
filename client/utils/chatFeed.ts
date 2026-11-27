@@ -1,5 +1,5 @@
 import { formatDateDividerLabel, parseSafeDate, toLocalDateKey } from './date';
-import type { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 /**
  * Discriminated union feed items for the inverted chat FlatList.

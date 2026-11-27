@@ -10,7 +10,8 @@
  * Maintenance: Update this block when exports, invariants, side effects, or ownership change.
  */
 import type React from 'react';
-import { useChatStore, Message, Thread, ChatAttachment } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Message, Thread, ChatAttachment } from '../types/chat';
 import { streamAgentResponse } from './sse';
 import { queueMessageForSync } from '../db/chatRepository';
 import { QUICK_CHAT_THREAD_ID } from './quickChatConstants';

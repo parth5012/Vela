@@ -14,7 +14,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAurora } from '../../hooks/useAurora';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
-import { useChatStore, type Message, type ChatAttachment } from '../../store/useChatStore';
+import { useChatStore } from '../../store/useChatStore';
+import type { Message, ChatAttachment } from '../../types/chat';
 import { useConfigStore } from '../../store/useConfigStore';
 import { QUICK_CHAT_THREAD_ID, sendQuickChatMessage } from '../../utils/quickChatSync';
 import { streamController } from '../../utils/streamController';

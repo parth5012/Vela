@@ -1,7 +1,8 @@
 import { db } from './client';
 import { threads, messages, operationLog, executedToolMarks } from './schema';
 import { eq, asc, desc } from 'drizzle-orm';
-import { useChatStore, Thread, Message } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Thread, Message } from '../types/chat';
 import { parseSafeDate } from '../utils/date';
 import { perfTracker } from '../utils/perfTracker';
 import { instrumentQuery } from '../utils/storageMetrics';

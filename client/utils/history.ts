@@ -1,4 +1,5 @@
-import { useChatStore, Thread, Message } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Thread, Message } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
 
 const FETCH_TIMEOUT_MS = 15000;

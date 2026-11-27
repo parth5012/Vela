@@ -1,5 +1,5 @@
 import { compileLocalPrompt } from '../utils/promptCompiler';
-import { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 describe('promptCompiler utility', () => {
   const defaultParams = {

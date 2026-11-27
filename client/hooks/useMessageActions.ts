@@ -15,7 +15,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useConfigStore } from '../store/useConfigStore';
-import type { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 export function useMessageActions() {
   const modelName = useConfigStore((state) => state.modelName);

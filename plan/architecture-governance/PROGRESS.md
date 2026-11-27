@@ -1,0 +1,56 @@
+# Architecture Governance — Progress
+
+> Live progress log for the systematic entropy-reduction initiative.
+> Each round is a closed loop: scan → analyze → baseline test → migrate → delete → review → verify → guard.
+
+- Initiative start: 2026-11-27
+- Worktree: `t3/ea92a676` (isolated)
+- Definition of green: `python vela_ci.py ci` (and `--with-e2e` where UI changes)
+- Static evidence scanner: `.tmp/arch_scan.py` → `.tmp/arch_report.json`
+
+## Rounds
+
+### Round 0 — Baseline & evidence inventory (2026-11-27)
+
+**Status:** `in-progress`
+
+- Read `docs/ARCHITECTURE_CONTRACT.md`, `.dependency-cruiser.cjs`, `backend/tests/test_architecture_boundaries.py`, `vela_ci.py`.
+- Built static scanner (no deps): `.tmp/arch_scan.py`.
+- Evidence:
+  - 251 client source files, 64 backend source files (excluding tests/fixtures).
+  - **Client import cycle (SCC):** `db/chatRepository.ts` ↔ `store/useChatStore.ts` ↔ `utils/streamController.ts`.
+    Root cause: domain types `Message`, `Thread`, `ChatAttachment` and interface `StreamController` live in `store/useChatStore.ts`, forcing upward imports from `db/`.
+  - Duplicate symbols with real semantic overlap:
+    - `formatTimestamp`: `components/ui/SyncConflictModal.tsx` vs canonical `utils/date.ts`.
+    - `normalizeBaseUrl`: `db/checkinRepository.ts` vs `utils/journal.ts`.
+    - `handleScriptError`/`showError`/`sendHeight`: `LatexRenderer.tsx` vs `MermaidRenderer.tsx` (WebView HTML boilerplate).
+  - Legitimate platform pairs (NOT entropy): `db/e2eAdapter.ts` vs `stubs/e2eAdapter.native.ts`.
+  - Env-scatter: `EXPO_PUBLIC_E2E` read in `app/_layout.tsx`, `db/client.ts`, `db/e2eAdapter.ts`.
+  - Backend: no import cycles; no cross-layer duplicate symbols beyond generic `main`.
+- Tooling blockers:
+  - `uv sync` (backend) — DONE, deps installed.
+  - `npm install` (client) — blocked by global `allow-scripts=pnpm` npm-11 policy; workaround in progress (`npm_config_allow_scripts=` env override).
+
+### Round 1 — Canonical chat domain types (2026-11-27)
+
+**Status:** `done`
+
+- New `client/types/chat.ts` owns `Message`, `Thread`, `ChatAttachment`.
+- 23 importers migrated (app, components, db, hooks, utils, e2e, tests).
+- Declarations deleted from `store/useChatStore.ts`; no compatibility re-export.
+- Decision recorded in `docs/adr/0006-canonical-chat-domain-types.md`.
+- Verification:
+  - `npx tsc --noEmit` → exit 0.
+  - `npm run arch:check` → 0 violations (305 modules, 1101 deps).
+  - Jest: 91 tests passed across 7 suites; `quickChatSync.test.ts` suite fails to
+    load due to a **pre-existing** node_modules/zod ESM transform issue
+    (reproduced with the original file restored).
+- Note: the *runtime* `db ↔ store` hydration cycle remains (documented,
+  intentional). Classified as a major architectural change → pending confirmation.
+
+## Ledger of completed rounds
+
+| Round | Theme | Commit | Verification | Status |
+|---|---|---|---|---|
+| 0 | Baseline inventory | — | static scan | done |
+| 1 | Canonical chat domain types | pending | tsc + arch + 91 jest | done |

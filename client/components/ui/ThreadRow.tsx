@@ -9,7 +9,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
-import { Thread } from '../../store/useChatStore';
+import type { Thread } from '../../types/chat';
 import { formatDistanceToNow } from '../../utils/timeAgo';
 import { styles } from './drawerContentStyles';
 import { DURATIONS, EASING } from '../../utils/motion';

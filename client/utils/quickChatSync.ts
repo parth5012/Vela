@@ -4,7 +4,8 @@
  * Manages the dedicated "Quick Chat" thread and real-time message streaming
  * between the floating overlay and the main app state.
  */
-import { useChatStore, type Message, type Thread, type ChatAttachment } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Message, Thread, ChatAttachment } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
 import { DEFAULT_AGENT_ID } from './agents';
 import { generateUlid } from './syncIds';
