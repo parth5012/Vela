@@ -76,6 +76,19 @@
 - Retired as non-issues: `e2e/loader.ts` vs `e2e/ui/e2e.ts` seed helpers (two distinct
   layers), `utils/transcription/index.ts` (legitimate barrel facade).
 
+### Round 4 — Toolchain: Jest transforms zod v4 ESM (2026-11-27)
+
+**Status:** `done`
+
+- Full CI was red: 11 Jest suites failed to load on
+  `node_modules/zod/v4/locales/en.js: Cannot use import statement outside a module`.
+- Root cause: `transformIgnorePatterns` allow-listed `ai`/`@ai-sdk/*` but not their
+  runtime dependency `zod` (v4.6.7, matching `package-lock.json`).
+- Fix: add `zod` to the allow-list — one authoritative place for the transform contract.
+- Verification: 5 previously failing suites now pass (57 tests); **full CI green** —
+  `python vela_ci.py ci` → 9 steps ok in 429.1s (backend pytest/ruff, client arch/eslint/
+  tsc/jest/jest-coverage, corpus). CI-generated `results/` benchmark artifacts restored.
+
 ## Ledger of completed rounds
 
 | Round | Theme | Commit | Verification | Status |
@@ -83,4 +96,5 @@
 | 0 | Baseline inventory | — | static scan | done |
 | 1 | Canonical chat domain types | 9d005d9 | tsc + arch + 91 jest | done |
 | 2 | Canonical URL/timestamp helpers | 41e1346 | red→green guard + 54 jest + tsc + arch | done |
-| 3 | Canonical WebView bridge | pending | red→green guard + 11 jest + tsc + arch | done |
+| 3 | Canonical WebView bridge | f16eb6c | red→green guard + 11 jest + tsc + arch | done |
+| 4 | Jest zod transform fix | pending | full CI green (9 steps) | done |

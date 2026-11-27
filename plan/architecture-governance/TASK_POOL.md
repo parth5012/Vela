@@ -18,6 +18,7 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 | ARC-008 | P2 | Audit `client/utils` forwarding modules — `utils/transcription/index.ts` kept: legitimate barrel facade for a 6-file subpackage. | forwarding module | utils | retired (no change) |
 | ARC-009 | P2 | Verify `e2e/loader.ts` vs `e2e/ui/e2e.ts` seed helpers — retired: in-app hook vs Playwright wrapper, distinct layers. | duplicate symbols | e2e | retired (no change) |
 | ARC-011 | P0 | Reconcile conflicting standards: `plan/repo-organization-map.md` bans `utils/* -> store/*` (42 edges) while certified `ARCHITECTURE_CONTRACT.md` and depcruise config do not. Needs a decision; do not silently weaken the ban. | two authoritative standards disagree | docs, utils, store | pending confirmation |
+| ARC-012 | P0 | Jest cannot transform zod v4 ESM used by `ai`/`@ai-sdk`, making 11 suites (and full CI) red. | full CI red before fix | `client/package.json` jest config | **done (R4)** |
 
 ## PENDING CONFIRMATION (needs product/architecture decision)
 
