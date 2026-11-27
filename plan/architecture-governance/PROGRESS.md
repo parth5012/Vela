@@ -48,9 +48,23 @@
 - Note: the *runtime* `db ↔ store` hydration cycle remains (documented,
   intentional). Classified as a major architectural change → pending confirmation.
 
+### Round 2 — Canonical URL + timestamp helpers (2026-11-27)
+
+**Status:** `done`
+
+- Red test added first: `__tests__/architectureDuplication.test.ts` asserts exactly one
+  declaration of `formatTimestamp` and `normalizeBaseUrl`; it failed on both before the fix.
+- New `utils/url.ts` owns `normalizeBaseUrl`; `db/checkinRepository.ts` and `utils/journal.ts`
+  migrated, local copies deleted.
+- `SyncConflictModal.tsx` now uses canonical `utils/date.ts#formatTimestamp` (local copy deleted).
+- Verification: 54 Jest tests pass (6 suites), `tsc --noEmit` clean, `arch:check` clean,
+  targeted eslint clean.
+- Guard is permanent: reintroducing a duplicate helper fails CI.
+
 ## Ledger of completed rounds
 
 | Round | Theme | Commit | Verification | Status |
 |---|---|---|---|---|
 | 0 | Baseline inventory | — | static scan | done |
-| 1 | Canonical chat domain types | pending | tsc + arch + 91 jest | done |
+| 1 | Canonical chat domain types | 9d005d9 | tsc + arch + 91 jest | done |
+| 2 | Canonical URL/timestamp helpers | pending | red→green guard + 54 jest + tsc + arch | done |
