@@ -19,7 +19,8 @@ export const VELA_BACKGROUND_TASK = 'vela-background-task';
 export async function ensureConfigStoreHydrated(): Promise<void> {
   if (useConfigStore.getState().hasHydrated) return;
   if (useConfigStore.persist?.hasHydrated?.()) {
-    useConfigStore.getState().setHasHydrated(true);
+    // AsyncStorage state is already merged; do not flip store hasHydrated early
+    // while native SecureStore key loading may still be running in onRehydrateStorage.
     return;
   }
   try {
@@ -68,9 +69,12 @@ export async function pruneTaskRuns(taskId: string, retentionLimit?: number): Pr
   let resolvedLimit = retentionLimit;
   if (resolvedLimit === undefined) {
     await ensureConfigStoreHydrated();
-    resolvedLimit = useConfigStore.getState().taskHistoryRetention ?? 20;
+    resolvedLimit = useConfigStore.getState().taskHistoryRetention;
   }
-  const limit = resolvedLimit;
+  const limit =
+    typeof resolvedLimit === 'number' && Number.isFinite(resolvedLimit)
+      ? Math.floor(resolvedLimit)
+      : 20;
   if (limit <= 0) return;
 
   try {

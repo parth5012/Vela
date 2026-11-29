@@ -160,23 +160,23 @@
         </tr>
         <tr>
           <td><code>cron.test.ts</code></td>
-          <td>5-field cron parsing, step/range/wildcard matching, next run</td>
-          <td class="status-col"><span class="badge badge-success">12/12 Passed</span></td>
-        </tr>
-        <tr>
-          <td><code>taskManagementBlackbox.test.tsx</code></td>
-          <td>End-to-end blackbox assertions (badges, picker, banners, history)</td>
+          <td>5-field cron parsing, step/range/wildcard matching, sparse/impossible bounds</td>
           <td class="status-col"><span class="badge badge-success">11/11 Passed</span></td>
         </tr>
         <tr>
-          <td><code>tasksScreen.test.tsx</code></td>
-          <td>Interactive form editing, modal display, card actions</td>
-          <td class="status-col"><span class="badge badge-success">8/8 Passed</span></td>
+          <td><code>taskManagementBlackbox.test.tsx</code></td>
+          <td>End-to-end blackbox assertions (badges, picker, banners, retention, unpause)</td>
+          <td class="status-col"><span class="badge badge-success">5/5 Passed</span></td>
         </tr>
         <tr>
-          <td><code>taskRunner.test.ts</code> & <code>tasksSchema.test.ts</code></td>
-          <td>Lifecycle orchestration, SQLite persistence, schema validation</td>
-          <td class="status-col"><span class="badge badge-success">13/13 Passed</span></td>
+          <td><code>tasksScreen.test.tsx</code></td>
+          <td>Connection mode selector, modal editing, failure history display</td>
+          <td class="status-col"><span class="badge badge-success">5/5 Passed</span></td>
+        </tr>
+        <tr>
+          <td><code>taskRunner.test.ts</code>, <code>foregroundTaskRunner.test.ts</code>, <code>backgroundTasks.test.ts</code>, <code>tasksSchema.test.ts</code>, &amp; <code>useConfigStore.test.ts</code></td>
+          <td>Task dispatch, background hydration &amp; pruning, schema migrations, config store</td>
+          <td class="status-col"><span class="badge badge-success">68/68 Passed</span></td>
         </tr>
         <tr>
           <td><code>npx tsc --noEmit</code></td>
@@ -194,17 +194,20 @@
 
   <div class="card">
     <h3>Automated Test Execution Output</h3>
-    <pre>PASS client/utils/__tests__/cron.test.ts
-PASS client/schema/__tests__/tasksSchema.test.ts
-PASS client/services/__tests__/taskRunner.test.ts
-PASS client/app/__tests__/tasksScreen.test.tsx
-PASS client/__tests__/taskManagementBlackbox.test.tsx
+    <pre>PASS utils/__tests__/backgroundTasks.test.ts
+PASS utils/__tests__/foregroundTaskRunner.test.ts
+PASS utils/__tests__/cron.test.ts
+PASS __tests__/tasksSchema.test.ts
+PASS __tests__/tasksScreen.test.tsx
+PASS __tests__/taskManagementBlackbox.test.tsx
+PASS utils/__tests__/taskRunner.test.ts
+PASS __tests__/useConfigStore.test.ts
 
-Test Suites: 5 passed, 5 total
-Tests:       44 passed, 44 total
+Test Suites: 8 passed, 8 total
+Tests:       89 passed, 89 total
 Snapshots:   0 total
-Time:        3.412 s
-Ran all test suites matching /tasksScreen.test.tsx|taskManagementBlackbox.test.tsx|tasksSchema.test.ts|taskRunner.test.ts|cron.test.ts/i.</pre>
+Time:        11.609 s
+Ran all test suites matching /tasksScreen.test.tsx|taskManagementBlackbox.test.tsx|tasksSchema.test.ts|taskRunner.test.ts|cron.test.ts|backgroundTasks.test.ts|useConfigStore.test.ts/i.</pre>
   </div>
 
 </body>

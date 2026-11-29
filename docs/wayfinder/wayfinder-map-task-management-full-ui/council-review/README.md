@@ -1,5 +1,7 @@
 # Council Review: Task Management Full UI
 
+> **Note:** This document records the self-generated Wayfinder Phase-2 ticket artifact (#1173). Live multi-model council review results and scores are recorded in the PR #1194 description.
+
 ## Executive Summary
 The six designated council members convened in parallel to review the implementation and verification evidence of the **Task Management Full UI** (Wayfinder Map #616).
 

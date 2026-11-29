@@ -11,7 +11,7 @@
   - Six schedule pills: `15m`, `1h`, `12h`, `24h`, `weekly`, and `custom`.
   - Selecting `custom` reveals a clean monospace cron text input (`placeholder="0 9 * * 1-5"`).
   - Real-time syntax validation via `isValidCron(input)` with instant visual feedback (green/red border and helper message).
-  - Human-friendly translation via `describeCron(input)` (e.g. `✓ At 09:00 on weekdays`).
+  - Human-friendly translation via `describeCron(input)` with explicit `(UTC)` disclosure (e.g. `✓ At 09:00 on weekdays (UTC)`).
   - Seamless persistence into `tasks.recurrence_rule`.
 
 ### 2. Status Badges & Last Run Indicators
@@ -34,4 +34,4 @@
 - Features:
   - Displays full run history with duration, status badges, and formatted output/error logs.
   - Enforces `taskHistoryRetention` limit (default: 20) with automated pruning on execution.
-  - User-configurable retention setting wired through `useConfigStore`.
+  - User-configurable retention selector (`10`, `20`, `50`, `100` runs) wired in the task detail modal via `useConfigStore.setTaskHistoryRetention`.

@@ -4,7 +4,7 @@
  */
 
 const PRESETS = new Set(['15m', '1h', '12h', '24h', 'weekly']);
-const MAX_SEARCH_MS = 8 * 366 * 24 * 60 * 60 * 1000;
+const MAX_SEARCH_MS = 40 * 366 * 24 * 60 * 60 * 1000;
 
 export function isCronRule(rule: string): boolean {
   if (!rule || typeof rule !== 'string') return false;
@@ -77,8 +77,14 @@ function parseField(field: string, limits: FieldLimits): ParsedField | null {
       }
       start = parsedStart;
       end = parsedEnd;
+    } else if (stepStr !== undefined) {
+      const exact = parseStrictInt(rangeOrWildcard);
+      if (exact === null || exact < limits.min || exact > limits.max) {
+        return null;
+      }
+      start = exact;
+      end = limits.max;
     } else {
-      if (stepStr !== undefined) return null;
       const exact = parseStrictInt(rangeOrWildcard);
       if (exact === null || exact < limits.min || exact > limits.max) {
         return null;
@@ -163,7 +169,7 @@ export function calculateNextCronRun(expression: string, fromTimestamp: number):
     const domMatch = domSet.has(dom);
     const dowMatch = dowSet.has(dow);
 
-    // Standard cron rule: if both DOM and DOW are restricted (not wildcard/*), matching either suffices
+    // Cronie semantics: '*' and stepped wildcards ('*/n') are unrestricted; only explicit numeric DOM/DOW fields combine with OR.
     const domRestricted = !domField.isWildcard;
     const dowRestricted = !dowField.isWildcard;
     const dayMatch = domRestricted && dowRestricted ? domMatch || dowMatch : domMatch && dowMatch;

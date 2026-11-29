@@ -450,7 +450,13 @@ export const useConfigStore = create<ConfigState>()(
           },
         })),
       setGoogleSetupPending: (val) => set({ googleSetupPending: val }),
-      setTaskHistoryRetention: (limit: number) => set({ taskHistoryRetention: Math.max(1, limit) }),
+      setTaskHistoryRetention: (limit: number) =>
+        set({
+          taskHistoryRetention:
+            typeof limit === 'number' && Number.isFinite(limit)
+              ? Math.max(1, Math.min(500, Math.floor(limit)))
+              : 20,
+        }),
       
       // Settors for connection & cloud mode
       setConnectionMode: (connectionMode) =>

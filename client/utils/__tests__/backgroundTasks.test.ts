@@ -15,6 +15,7 @@ import {
   VELA_BACKGROUND_TASK,
   executeVelaBackgroundTask,
   registerVelaBackgroundTask,
+  pruneTaskRuns,
 } from '../backgroundTasks';
 import * as taskRunner from '../taskRunner';
 import * as checkinScheduler from '../checkinScheduler';
@@ -361,5 +362,20 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
         status: 'paused',
       })
     );
+  });
+
+  it('sanitizes NaN retention limit so run history is never wiped', async () => {
+    useConfigStore.getState().setTaskHistoryRetention(Number.NaN);
+    expect(useConfigStore.getState().taskHistoryRetention).toBe(20);
+
+    mockTaskRunsList = Array.from({ length: 23 }, (_, i) => ({
+      id: `nan-run-${i}`,
+      task_id: 'task-nan',
+      started_at: 2000 + i,
+    }));
+
+    await pruneTaskRuns('task-nan', Number.NaN);
+    expect(mockTaskRunsDelete).toHaveBeenCalledTimes(1);
+    expect(inArray).toHaveBeenCalledWith(taskRuns.id, ['nan-run-2', 'nan-run-1', 'nan-run-0']);
   });
 });

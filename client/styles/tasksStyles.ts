@@ -143,9 +143,6 @@ export const styles = StyleSheet.create({
     lineHeight: FONT_SIZES.medium.subLineHeight,
     letterSpacing: 0.2,
   },
-  statusIndicator: {
-    marginLeft: 10,
-  },
   badge: {
     fontSize: FONT_SIZES.small.sub,
     fontWeight: '800',
@@ -159,7 +156,9 @@ export const styles = StyleSheet.create({
     borderTopWidth: 1,
     paddingTop: 10,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 14,
   },
   metaText: {
@@ -240,12 +239,30 @@ export const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
+  recurrencePillsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   rPill: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 10,
     paddingHorizontal: 12,
+    minHeight: 40,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(0,0,0,0.25)',
+    borderRadius: 12,
+  },
+  rPillWrap: {
+    flexBasis: '30%',
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     minHeight: 40,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
@@ -381,6 +398,17 @@ export const styles = StyleSheet.create({
   },
   historyRetentionText: {
     letterSpacing: 0.1,
+  },
+  retentionControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  retentionPill: {
+    paddingVertical: 2,
+    paddingHorizontal: 7,
+    borderRadius: 6,
+    borderWidth: 1,
   },
   notificationTitleRow: {
     flexDirection: 'row',

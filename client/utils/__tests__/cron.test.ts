@@ -25,6 +25,8 @@ describe('cron utilities', () => {
       expect(isValidCron('0 9 * * 1-5junk')).toBe(false);
       expect(isValidCron('0-59/0 * * * *')).toBe(false);
       expect(isValidCron('0-59/15 * * * *')).toBe(true);
+      expect(isValidCron('0/15 * * * *')).toBe(true);
+      expect(isValidCron('5/15 * * * *')).toBe(true);
     });
   });
 
@@ -89,6 +91,18 @@ describe('cron utilities', () => {
     it('returns null when cron schedule never matches a valid calendar date', () => {
       const base = new Date('2026-11-27T10:00:00Z').getTime();
       expect(calculateNextCronRun('0 0 31 2 *', base)).toBeNull();
+    });
+
+    it('finds sparse multi-decade leap-day matches such as 0 0 29 2 */2 from 2033', () => {
+      const base = Date.UTC(2033, 0, 1);
+      const next = calculateNextCronRun('0 0 29 2 */2', base);
+      expect(next).toBe(Date.UTC(2048, 1, 29, 0, 0, 0));
+    });
+
+    it('supports n/step syntax such as 5/15 * * * *', () => {
+      const base = Date.UTC(2026, 10, 27, 10, 7, 0);
+      const next = calculateNextCronRun('5/15 * * * *', base);
+      expect(next).toBe(Date.UTC(2026, 10, 27, 10, 20, 0));
     });
   });
 
