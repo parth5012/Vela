@@ -103,6 +103,7 @@
     "typecheck": "tsc --noEmit",
     "design:lint": "node scripts/design-lint.mjs",
     "arch:check": "depcruise --config .dependency-cruiser.cjs app components store utils db types modules hooks",
+    "lint:arch": "npm run arch:check && npm run lint && npx jest --ci --runInBand __tests__/architectureDuplication.test.ts __tests__/architectureCycles.test.ts",
     "benchmark:ci": "jest __tests__/perf.benchmark.test.ts __tests__/perf.cuj.test.ts --runInBand",
     "cuj:benchmark": "jest __tests__/perf.cuj.test.ts --runInBand",
     "test": "npm run lint && npm run design:lint && jest",

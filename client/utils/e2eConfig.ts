@@ -10,6 +10,7 @@
  */
 
 export function isE2EEnabled(): boolean {
+  // eslint-disable-next-line no-restricted-syntax -- canonical owner (ADR-0006..0011)
   return process.env.EXPO_PUBLIC_E2E === '1';
 }
 

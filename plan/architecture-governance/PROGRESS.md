@@ -190,6 +190,20 @@
 - Verification: backend CI stack green (pytest 83.5s, ruff 0.4s). ADR-0011 records
   the decision.
 
+### Round 12 — Architecture rules as lint errors (2026-11-29)
+
+**Status:** `done`
+
+- Client `eslint.config.js`: one combined `no-restricted-syntax` rule covers the
+  single-owner helpers, UUID template, and E2E flag read. Canonical files have
+  documented inline exceptions; tests/e2e fixtures are excluded.
+- Backend `pyproject.toml`: Ruff `TID251` bans `os.getenv` / `os.environ.get`
+  outside `utils/config.py`.
+- New `npm run lint:arch` runs dependency-cruiser + ESLint + the two guard suites.
+- Proved both lint rules red on injected violations (duplicate `fetchWithTimeout`,
+  direct `os.getenv`) and green after restore; `lint:arch` passes (9 guard tests).
+- ADR-0012 records the decision.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -222,4 +236,5 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 9 | Backend env-key registry | 25d5aa3 | red-proven registry guard + full CI green (9 steps) | done |
 | 10 | Single UUID v4 generator | 5d8c4c2 | red→green guard + 49 jest + full CI green (9 steps) | done |
 | 11 | Live settings read path | 108ca71 | red-proven guard + full CI green (9 steps) | done |
+| 12 | Architecture lint rules | pending | red-proven ESLint + Ruff + lint:arch green | done |
 | 9 guards | Anti-regression checks | — | duplication (8), cycles (1), env keys (4), arch backend/client, full CI | active |

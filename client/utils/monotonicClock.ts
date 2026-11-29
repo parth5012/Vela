@@ -4,6 +4,7 @@
  * with `Date.now()` as the fallback for runtimes that lack it.
  */
 
+// eslint-disable-next-line no-restricted-syntax -- canonical owner (ADR-0006..0011)
 export function nowMs(): number {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
     return performance.now();

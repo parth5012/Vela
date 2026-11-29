@@ -4,6 +4,7 @@
  * vs. stop-stream fire-and-forget) instead of hiding a default in this module.
  */
 
+// eslint-disable-next-line no-restricted-syntax -- canonical owner (ADR-0006..0011)
 export async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
