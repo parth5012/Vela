@@ -124,7 +124,7 @@ export function isValidCron(expression: string): boolean {
 
 /**
  * Calculates the next UTC matching timestamp (Unix epoch ms) strictly after `fromTimestamp`,
- * bounded to an 8-year horizon so impossible expressions (e.g. Feb 31) return `null`.
+ * bounded to a 40-year horizon so impossible expressions (e.g. Feb 31) return `null`.
  */
 export function calculateNextCronRun(expression: string, fromTimestamp: number): number | null {
   const fields = expression.trim().split(/\s+/);

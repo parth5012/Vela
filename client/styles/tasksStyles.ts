@@ -405,8 +405,11 @@ export const styles = StyleSheet.create({
     gap: 6,
   },
   retentionPill: {
-    paddingVertical: 2,
-    paddingHorizontal: 7,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    minHeight: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
     borderRadius: 6,
     borderWidth: 1,
   },

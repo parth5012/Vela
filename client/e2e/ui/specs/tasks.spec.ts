@@ -77,4 +77,32 @@ test.describe('Tasks & Scheduler Surface', () => {
     const updated = await tasksState(page);
     expect(updated.count).toBe(initialCount + 1);
   });
+
+  test('supports custom cron schedule, next-run metadata, and detail modal retention controls', async ({ page }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    await goTo(page, '/tasks');
+    await page.getByLabel('Create task').click();
+
+    await page.getByPlaceholder('Give your scheduled task a name').fill('Weekday Cron Task');
+    await page.getByLabel('custom').click();
+
+    const cronInput = page.getByLabel('Custom cron expression');
+    await expect(cronInput).toBeVisible();
+    await cronInput.fill('0 9 * * 1-5');
+    await expect(page.getByText('At 09:00 on weekdays (UTC)').first()).toBeVisible();
+
+    await page.getByPlaceholder('Provide instructions to key agent. Runs in background.').fill('Send weekday digest');
+    await page.getByText('Save Task').click();
+
+    await expect(page.getByText('Weekday Cron Task').first()).toBeVisible();
+    await expect(page.getByText('ACTIVE').first()).toBeVisible();
+    await expect(page.getByText(/⏭/).first()).toBeVisible();
+
+    await page.getByLabel('Open details for Weekday Cron Task').click();
+    await expect(page.getByText('Execution Run History').first()).toBeVisible();
+    await page.getByLabel('Keep 10 runs').click();
+    await expect(page.getByText('Retention: last 10 runs').first()).toBeVisible();
+  });
 });

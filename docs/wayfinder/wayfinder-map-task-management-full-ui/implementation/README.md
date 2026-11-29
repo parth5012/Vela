@@ -25,7 +25,7 @@
 - Location: `client/app/tasks.tsx` (top of screen above filter tabs)
 - Features:
   - Dismissible summary card highlighting the most recent task execution.
-  - Displays task title, status badge (`COMPLETED` / `FAILED`), relative timestamp, and execution output preview.
+  - Displays task title, status badge (`SUCCESS` / `FAILED` / `RUNNING`), formatted timestamp, and execution output preview.
   - "View Run Logs" CTA button that directly opens the task detail view.
   - "✕" dismiss button that clears the banner from view.
 

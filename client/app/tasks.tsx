@@ -63,7 +63,17 @@ const formatRunTimestamp = (timestamp: number): string => {
   return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-const formatNextRun = (timestamp: number): string => {
+const formatNextRun = (timestamp: number, recurrenceRule: string): string => {
+  if (isCronRule(recurrenceRule)) {
+    const formatted = new Date(timestamp).toLocaleString([], {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'UTC',
+    });
+    return `${formatted} (UTC)`;
+  }
   return new Date(timestamp).toLocaleString([], {
     month: '2-digit',
     day: '2-digit',
@@ -429,9 +439,16 @@ export default function TasksScreen() {
 
   const handleChangeRetention = async (limit: number) => {
     setTaskHistoryRetention(limit);
-    if (selectedTaskIdRef.current) {
-      await pruneTaskRuns(selectedTaskIdRef.current, limit);
-      await loadRunHistory(selectedTaskIdRef.current, limit);
+    const openTaskId = selectedTaskIdRef.current;
+    const taskIds = Array.from(
+      new Set([
+        ...taskList.map((t) => t.id),
+        ...(openTaskId ? [openTaskId] : []),
+      ])
+    );
+    await Promise.all(taskIds.map((id) => pruneTaskRuns(id, limit)));
+    if (isMounted.current && openTaskId && selectedTaskIdRef.current === openTaskId) {
+      await loadRunHistory(openTaskId, limit);
     }
   };
 
@@ -617,7 +634,7 @@ export default function TasksScreen() {
                 </Text>
                 {task.status === 'active' && task.next_run ? (
                   <Text style={[styles.metaText, { color: colors.textMuted }]}>
-                    ⏭ {formatNextRun(task.next_run)}
+                    ⏭ {formatNextRun(task.next_run, task.recurrence_rule)}
                   </Text>
                 ) : null}
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
@@ -928,6 +945,7 @@ export default function TasksScreen() {
                       onPress={() => handleChangeRetention(opt)}
                       accessibilityLabel={`Keep ${opt} runs`}
                       accessibilityState={{ selected }}
+                      hitSlop={8}
                       style={[
                         styles.retentionPill,
                         {

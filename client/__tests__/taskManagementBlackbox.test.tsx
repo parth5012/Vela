@@ -4,6 +4,7 @@ import renderer, { act } from 'react-test-renderer';
 import TasksScreen from '../app/tasks';
 import { tasks, taskRuns, TaskEntity, TaskRunEntity } from '../db/schema';
 import { useConfigStore } from '../store/useConfigStore';
+import * as backgroundTasks from '../utils/backgroundTasks';
 
 jest.setTimeout(30_000);
 
@@ -170,7 +171,7 @@ describe('Task Management Full UI Blackbox Tests (#1170)', () => {
     expect(await flushUntil(() => allTexts(mounted.root).some((t) => t.includes('Daily Digest Cron')))).toBe(true);
     const texts = allTexts(mounted.root);
     expect(texts.some((t) => t.includes('At 09:00 on weekdays (UTC)'))).toBe(true);
-    expect(texts.some((t) => t.includes('⏭'))).toBe(true);
+    expect(texts.some((t) => t.includes('⏭') && t.includes('(UTC)'))).toBe(true);
   });
 
   it('renders status badges with active, paused, success, and failed states', async () => {
@@ -203,12 +204,15 @@ describe('Task Management Full UI Blackbox Tests (#1170)', () => {
     expect(await flushUntil(() => allTexts(mounted.root).some((t) => t.includes('Execution Run History')))).toBe(true);
     expect(allTexts(mounted.root).some((t) => t.includes('Retention: last 20 runs'))).toBe(true);
 
-    // Change retention to 10 via detail modal control
+    // Change retention to 10 via detail modal control and verify all tasks are pruned
+    const pruneSpy = jest.spyOn(backgroundTasks, 'pruneTaskRuns').mockResolvedValue(undefined);
     const keep10 = mounted.root.find((n: any) => n.props?.accessibilityLabel === 'Keep 10 runs');
     await act(async () => {
       await keep10.props.onPress();
     });
     expect(useConfigStore.getState().taskHistoryRetention).toBe(10);
+    expect(pruneSpy).toHaveBeenCalledWith('task-cron-1', 10);
+    expect(pruneSpy).toHaveBeenCalledWith('task-preset-2', 10);
 
     // Close detail modal, then dismiss notification
     const closeBtn = mounted.root.find((n: any) => n.props?.label === 'Close Details');
