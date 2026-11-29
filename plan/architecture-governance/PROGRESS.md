@@ -201,5 +201,5 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 7 | Single authoritative dependency-rule source | c022111 | docs alignment + ADR-0008 | done |
 | 8 | Approved, bounded cycle exception | c00fa43 | red-proven cycle guard + ADR-0009 | done |
 | 9 | Backend env-key registry | 25d5aa3 | red-proven registry guard + full CI green (9 steps) | done |
-| 10 | Single UUID v4 generator | pending | red→green guard + 49 jest + full CI green (9 steps) | done |
+| 10 | Single UUID v4 generator | 5d8c4c2 | red→green guard + 49 jest + full CI green (9 steps) | done |
 | 9 guards | Anti-regression checks | — | duplication (8), cycles (1), env keys (3), arch backend/client, full CI | active |
