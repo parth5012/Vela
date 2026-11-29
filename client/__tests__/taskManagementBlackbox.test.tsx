@@ -1,7 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import TasksScreen from '../app/tasks';
-import { TaskEntity, TaskRunEntity } from '../db/schema';
+import { tasks, taskRuns, TaskEntity, TaskRunEntity } from '../db/schema';
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
@@ -66,7 +66,10 @@ const mockInsert = jest.fn().mockReturnValue({ values: mockInsertValues });
 const mockUpdateSet = jest.fn().mockReturnValue({ where: jest.fn(async () => {}) });
 const mockUpdate = jest.fn().mockReturnValue({ set: mockUpdateSet });
 const mockWhere = jest.fn(async () => mockRuns);
-const mockSelectFrom = jest.fn(() => Object.assign(Promise.resolve(mockTasks), { where: mockWhere }));
+const mockSelectFrom = jest.fn((table?: any) => {
+  const rows = table === taskRuns ? mockRuns : mockTasks;
+  return Object.assign(Promise.resolve(rows), { where: mockWhere });
+});
 const mockSelect = jest.fn().mockReturnValue({
   from: mockSelectFrom,
 });
@@ -138,8 +141,11 @@ describe('Task Management Full UI Blackbox Tests (#1170)', () => {
       mounted = renderer.create(<TasksScreen />);
     });
     const texts = allTexts(mounted.root);
-    // Notification card displays recent task execution info
-    expect(texts.some((t) => t.includes('Recent Run') || t.includes('Latest Run') || t.includes('Task Notification'))).toBe(true);
+    // Notification card displays recent task execution info, outcome, and logs action
+    expect(texts.some((t) => t.includes('Recent Run Notification'))).toBe(true);
+    expect(texts.some((t) => t.includes('Daily Digest Cron') && t.includes('Processed 5 feeds successfully'))).toBe(true);
+    expect(texts.some((t) => t.includes('SUCCESS'))).toBe(true);
+    expect(texts.some((t) => t.includes('View Run Logs'))).toBe(true);
   });
 
   it('supports custom cron schedule input in the task creation form', async () => {
@@ -147,20 +153,29 @@ describe('Task Management Full UI Blackbox Tests (#1170)', () => {
       mounted = renderer.create(<TasksScreen />);
     });
 
-    // Find and press "+ Add Task" button
+    // Find and press "+ Add Task" button (fail explicitly if absent/non-pressable)
     const addButton = mounted.root.find(
       (n: any) => n.props?.accessibilityLabel === 'Create task' || n.props?.accessibilityLabel === '+ Add Task' || (n.type === 'Text' && n.children?.includes('+ Add Task'))
     );
     let pressable = addButton;
     while (pressable && !pressable.props?.onPress) pressable = pressable.parent;
-    if (pressable) {
-      await act(async () => {
-        pressable.props.onPress();
-      });
-    }
+    expect(pressable?.props?.onPress).toBeDefined();
+    await act(async () => {
+      pressable.props.onPress();
+    });
 
-    const texts = allTexts(mounted.root);
-    // Custom option is available among recurrence options
-    expect(texts.some((t) => t.toLowerCase().includes('custom') || t.includes('Cron'))).toBe(true);
+    // Select the custom recurrence pill
+    const customPill = mounted.root.find((n: any) => n.props?.accessibilityLabel === 'custom');
+    let customPressable = customPill;
+    while (customPressable && !customPressable.props?.onPress) customPressable = customPressable.parent;
+    expect(customPressable?.props?.onPress).toBeDefined();
+    await act(async () => {
+      customPressable.props.onPress();
+    });
+
+    const cronInput = mounted.root.find(
+      (n: any) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Custom cron expression'
+    );
+    expect(cronInput).toBeDefined();
   });
 });

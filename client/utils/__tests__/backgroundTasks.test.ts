@@ -45,10 +45,10 @@ jest.mock('../../db/client', () => {
     update: jest.fn(() => ({
       set: jest.fn((updates: any) => ({
         where: jest.fn(async () => {
-          if (updates?.status) {
-            mockTaskRunsUpdate(updates);
-          } else if (updates?.next_run !== undefined) {
+          if (updates?.next_run !== undefined || updates?.last_run !== undefined) {
             mockTasksUpdate(updates);
+          } else if (updates?.status) {
+            mockTaskRunsUpdate(updates);
           }
         }),
       })),
@@ -238,5 +238,70 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
 
     // Verifies schedule advances without firing
     expect(mockTasksUpdate).toHaveBeenCalled();
+  });
+
+  it('awaits config store hydration before pruning runs on background execution', async () => {
+    const checkinTask = {
+      id: 'vela-nudge',
+      title: 'Checkin Nudge',
+      description: 'vela:checkin',
+      status: 'active',
+      recurrence_rule: '24h',
+      linked_agent: 'check-in',
+      task_prompt: 'Check in with user',
+      connection_mode: null,
+      last_run: null,
+      next_run: Date.now() - 1000,
+      created_at: Date.now() - 20000,
+    };
+    mockActiveTasks = [checkinTask];
+
+    useConfigStore.setState({ hasHydrated: false, taskHistoryRetention: 20 });
+    const persistObj = useConfigStore.persist;
+    const hasHydratedSpy = jest.spyOn(persistObj, 'hasHydrated').mockReturnValue(false);
+    const rehydrateSpy = jest.spyOn(persistObj, 'rehydrate').mockImplementation(async () => {
+      useConfigStore.setState({ hasHydrated: true, taskHistoryRetention: 25 });
+    });
+
+    (checkinScheduler.isCheckinSchedulerTask as unknown as jest.Mock).mockReturnValueOnce(true);
+    (checkinScheduler.gateCheckinTask as jest.Mock).mockResolvedValueOnce({
+      fire: false,
+      reason: 'Suppressed for test',
+    });
+
+    const result = await executeVelaBackgroundTask({});
+    expect(result).toBe(BackgroundTask.BackgroundTaskResult.Success);
+    expect(rehydrateSpy).toHaveBeenCalled();
+    expect(useConfigStore.getState().taskHistoryRetention).toBe(25);
+
+    hasHydratedSpy.mockRestore();
+    rehydrateSpy.mockRestore();
+  });
+
+  it('pauses task with null next_run when cron expression never matches a calendar date', async () => {
+    const impossibleTask = {
+      id: 'task-impossible-cron',
+      title: 'Impossible Cron',
+      description: null,
+      status: 'active',
+      recurrence_rule: '0 0 31 2 *',
+      linked_agent: 'personal assistant',
+      task_prompt: 'Never runs',
+      connection_mode: 'local',
+      last_run: null,
+      next_run: Date.now() - 1000,
+      created_at: Date.now() - 10000,
+    };
+    mockActiveTasks = [impossibleTask];
+    (taskRunner.runTask as jest.Mock).mockResolvedValueOnce('ok');
+
+    const result = await executeVelaBackgroundTask({});
+    expect(result).toBe(BackgroundTask.BackgroundTaskResult.Success);
+    expect(mockTasksUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        next_run: null,
+        status: 'paused',
+      })
+    );
   });
 });

@@ -4,7 +4,6 @@
  */
 
 const PRESETS = new Set(['15m', '1h', '12h', '24h', 'weekly']);
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MINUTES_PER_DAY = 24 * 60;
 const MAX_ITERATIONS = 5 * 366 * MINUTES_PER_DAY;
 
@@ -19,6 +18,11 @@ interface FieldLimits {
   max: number;
 }
 
+interface ParsedField {
+  values: Set<number>;
+  isWildcard: boolean;
+}
+
 const FIELD_LIMITS: FieldLimits[] = [
   { min: 0, max: 59 }, // minute
   { min: 0, max: 23 }, // hour
@@ -27,48 +31,66 @@ const FIELD_LIMITS: FieldLimits[] = [
   { min: 0, max: 7 },  // day of week (0 and 7 = Sunday)
 ];
 
-function parseFieldNumbers(field: string, limits: FieldLimits): Set<number> | null {
+function parseStrictInt(token: string): number | null {
+  if (!/^\d+$/.test(token)) return null;
+  return Number(token);
+}
+
+function parseField(field: string, limits: FieldLimits): ParsedField | null {
   const values = new Set<number>();
   const parts = field.split(',');
 
   for (const part of parts) {
     if (!part) return null;
 
-    if (part === '*') {
-      for (let i = limits.min; i <= limits.max; i++) {
-        values.add(i);
-      }
-      continue;
-    }
+    const slashParts = part.split('/');
+    if (slashParts.length > 2) return null;
 
-    if (part.startsWith('*/')) {
-      const stepStr = part.slice(2);
-      const step = parseInt(stepStr, 10);
-      if (isNaN(step) || step <= 0 || step > limits.max) return null;
-      for (let i = limits.min; i <= limits.max; i += step) {
-        values.add(i);
-      }
-      continue;
-    }
-
-    if (part.includes('-')) {
-      const [startStr, endStr] = part.split('-');
-      const start = parseInt(startStr, 10);
-      const end = parseInt(endStr, 10);
-      if (isNaN(start) || isNaN(end) || start > end || start < limits.min || end > limits.max) {
+    const [rangeOrWildcard, stepStr] = slashParts;
+    let step = 1;
+    if (stepStr !== undefined) {
+      const parsedStep = parseStrictInt(stepStr);
+      if (parsedStep === null || parsedStep <= 0 || parsedStep > limits.max) {
         return null;
       }
-      for (let i = start; i <= end; i++) {
-        values.add(i);
-      }
-      continue;
+      step = parsedStep;
     }
 
-    const exact = parseInt(part, 10);
-    if (isNaN(exact) || exact < limits.min || exact > limits.max) {
-      return null;
+    let start: number;
+    let end: number;
+
+    if (rangeOrWildcard === '*') {
+      start = limits.min;
+      end = limits.max;
+    } else if (rangeOrWildcard.includes('-')) {
+      const dashParts = rangeOrWildcard.split('-');
+      if (dashParts.length !== 2) return null;
+      const parsedStart = parseStrictInt(dashParts[0]);
+      const parsedEnd = parseStrictInt(dashParts[1]);
+      if (
+        parsedStart === null ||
+        parsedEnd === null ||
+        parsedStart > parsedEnd ||
+        parsedStart < limits.min ||
+        parsedEnd > limits.max
+      ) {
+        return null;
+      }
+      start = parsedStart;
+      end = parsedEnd;
+    } else {
+      if (stepStr !== undefined) return null;
+      const exact = parseStrictInt(rangeOrWildcard);
+      if (exact === null || exact < limits.min || exact > limits.max) {
+        return null;
+      }
+      start = exact;
+      end = exact;
     }
-    values.add(exact);
+
+    for (let i = start; i <= end; i += step) {
+      values.add(i);
+    }
   }
 
   // Normalize Sunday in day-of-week (7 -> 0)
@@ -77,7 +99,10 @@ function parseFieldNumbers(field: string, limits: FieldLimits): Set<number> | nu
     values.delete(7);
   }
 
-  return values;
+  return {
+    values,
+    isWildcard: field.startsWith('*'),
+  };
 }
 
 export function isValidCron(expression: string): boolean {
@@ -86,27 +111,33 @@ export function isValidCron(expression: string): boolean {
   if (fields.length !== 5) return false;
 
   for (let i = 0; i < 5; i++) {
-    const parsed = parseFieldNumbers(fields[i], FIELD_LIMITS[i]);
-    if (!parsed || parsed.size === 0) return false;
+    const parsed = parseField(fields[i], FIELD_LIMITS[i]);
+    if (!parsed || parsed.values.size === 0) return false;
   }
   return true;
 }
 
-export function calculateNextCronRun(expression: string, fromTimestamp: number): number {
+export function calculateNextCronRun(expression: string, fromTimestamp: number): number | null {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== 5) {
-    return fromTimestamp + 24 * 60 * 60 * 1000;
+    return null;
   }
 
-  const minuteSet = parseFieldNumbers(fields[0], FIELD_LIMITS[0]);
-  const hourSet = parseFieldNumbers(fields[1], FIELD_LIMITS[1]);
-  const domSet = parseFieldNumbers(fields[2], FIELD_LIMITS[2]);
-  const monthSet = parseFieldNumbers(fields[3], FIELD_LIMITS[3]);
-  const dowSet = parseFieldNumbers(fields[4], FIELD_LIMITS[4]);
+  const minuteField = parseField(fields[0], FIELD_LIMITS[0]);
+  const hourField = parseField(fields[1], FIELD_LIMITS[1]);
+  const domField = parseField(fields[2], FIELD_LIMITS[2]);
+  const monthField = parseField(fields[3], FIELD_LIMITS[3]);
+  const dowField = parseField(fields[4], FIELD_LIMITS[4]);
 
-  if (!minuteSet || !hourSet || !domSet || !monthSet || !dowSet) {
-    return fromTimestamp + MS_PER_DAY;
+  if (!minuteField || !hourField || !domField || !monthField || !dowField) {
+    return null;
   }
+
+  const minuteSet = minuteField.values;
+  const hourSet = hourField.values;
+  const domSet = domField.values;
+  const monthSet = monthField.values;
+  const dowSet = dowField.values;
 
   // Advance by 1 minute from fromTimestamp, zeroing seconds and ms
   const candidate = new Date(fromTimestamp);
@@ -130,9 +161,9 @@ export function calculateNextCronRun(expression: string, fromTimestamp: number):
     const domMatch = domSet.has(dom);
     const dowMatch = dowSet.has(dow);
 
-    // Standard cron rule: if both DOM and DOW are restricted (not *), matching either suffices
-    const domRestricted = fields[2] !== '*';
-    const dowRestricted = fields[4] !== '*';
+    // Standard cron rule: if both DOM and DOW are restricted (not wildcard/*), matching either suffices
+    const domRestricted = !domField.isWildcard;
+    const dowRestricted = !dowField.isWildcard;
     const dayMatch = domRestricted && dowRestricted ? domMatch || dowMatch : domMatch && dowMatch;
 
     if (!dayMatch) {
@@ -159,7 +190,7 @@ export function calculateNextCronRun(expression: string, fromTimestamp: number):
     return candidate.getTime();
   }
 
-  return fromTimestamp + MS_PER_DAY;
+  return null;
 }
 
 export function describeCron(expression: string): string {

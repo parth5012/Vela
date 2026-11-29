@@ -332,13 +332,10 @@ export const styles = StyleSheet.create({
     marginBottom: 6,
   },
   notificationTitle: {
-    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.2,
   },
   notificationBody: {
-    fontSize: 12,
-    lineHeight: 16,
     marginBottom: 8,
   },
   notificationActions: {
@@ -353,12 +350,10 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
   },
   notificationBtnText: {
-    fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
   cronHelperText: {
-    fontSize: 12,
     marginTop: 6,
     letterSpacing: 0.2,
   },
@@ -368,7 +363,6 @@ export const styles = StyleSheet.create({
     gap: 6,
   },
   outcomeBadge: {
-    fontSize: 10,
     fontWeight: '800',
     paddingVertical: 2,
     paddingHorizontal: 6,
@@ -386,7 +380,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   historyRetentionText: {
-    fontSize: 11,
+    letterSpacing: 0.1,
   },
   notificationTitleRow: {
     flexDirection: 'row',

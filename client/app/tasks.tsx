@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm';
 import { AuroraScreen, Card, PrimaryButton } from '../components/ui/settingsKit';
 import { useAurora } from '../hooks/useAurora';
 import { calculateNextRun, pruneTaskRuns } from '../utils/backgroundTasks';
-import { isValidCron, describeCron, isCronRule } from '../utils/cron';
+import { isValidCron, describeCron, isCronRule, calculateNextCronRun } from '../utils/cron';
 import { runTask } from '../utils/taskRunner';
 import { isUserVisibleTask } from '../utils/checkinScheduler';
 import { useAgents } from '../hooks/useAgents';
@@ -78,8 +78,10 @@ export default function TasksScreen() {
         try {
           const runs = await db.select().from(taskRuns);
           if (!isMounted.current) return;
+          const visibleTaskIds = new Set(userTasks.map((t: TaskEntity) => t.id));
+          const visibleRuns = runs.filter((r: TaskRunEntity) => visibleTaskIds.has(r.task_id));
           const runMap: Record<string, TaskRunEntity> = {};
-          const sortedRuns = [...runs].sort((a, b) => Number(b.started_at) - Number(a.started_at));
+          const sortedRuns = [...visibleRuns].sort((a, b) => Number(b.started_at) - Number(a.started_at));
           if (sortedRuns.length > 0) {
             setRecentRun(sortedRuns[0]);
             for (const run of sortedRuns) {
@@ -164,6 +166,10 @@ export default function TasksScreen() {
         Alert.alert('Validation Error', 'Please enter a valid 5-field cron expression (e.g. 0 9 * * 1-5).');
         return;
       }
+      if (calculateNextCronRun(trimmedCron, Date.now()) === null) {
+        Alert.alert('Validation Error', 'This cron expression never matches a valid calendar date.');
+        return;
+      }
       effectiveRecurrence = trimmedCron;
     }
 
@@ -246,6 +252,11 @@ export default function TasksScreen() {
         ? calculateNextRun(task.recurrence_rule, task.last_run || now)
         : null;
 
+      if (newStatus === 'active' && nextRunTime === null) {
+        Alert.alert('Invalid Schedule', 'This cron expression never matches a valid calendar date.');
+        return;
+      }
+
       await db.update(tasks)
         .set({
           status: newStatus,
@@ -310,6 +321,7 @@ export default function TasksScreen() {
           .set({
             last_run: startedAt,
             next_run: nextRunTime,
+            ...(nextRunTime === null ? { status: 'paused' as const } : {}),
           })
           .where(eq(tasks.id, task.id));
         await pruneTaskRuns(task.id, taskHistoryRetention);
@@ -364,6 +376,22 @@ export default function TasksScreen() {
     };
   };
 
+  const getRunFallbackCopy = (status: TaskRunEntity['status'] | string) => {
+    if (status === 'running') return 'Task is currently running.';
+    if (status === 'failed') return 'Task execution failed.';
+    return 'Task execution completed.';
+  };
+
+  const isCustomCronValid = isValidCron(customCronInput);
+  const isCustomCronSchedulable = useMemo(
+    () =>
+      isFormModalVisible &&
+      formRecurrence === 'custom' &&
+      isCustomCronValid &&
+      calculateNextCronRun(customCronInput, Date.now()) !== null,
+    [isFormModalVisible, formRecurrence, isCustomCronValid, customCronInput]
+  );
+
   const recentTask = recentRun ? taskList.find((t) => t.id === recentRun.task_id) : null;
 
   return (
@@ -373,13 +401,13 @@ export default function TasksScreen() {
         <View style={[styles.notificationBanner, { backgroundColor: colors.glass, borderColor: colors.glassBorder }]}>
           <View style={styles.notificationHeader}>
             <View style={styles.notificationTitleRow}>
-              <Text style={[styles.notificationTitle, { color: colors.text }]}>
+              <Text style={[styles.notificationTitle, { color: colors.text, fontSize: sizes.text, lineHeight: sizes.lineHeight }]}>
                 🔔 Recent Run Notification
               </Text>
               {(() => {
                 const badge = getOutcomeBadgeProps(recentRun.status);
                 return (
-                  <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color }]}>
+                  <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
                     {badge.label}
                   </Text>
                 );
@@ -390,14 +418,20 @@ export default function TasksScreen() {
               accessibilityLabel="Dismiss notification"
               style={styles.notificationBtn}
             >
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>✕</Text>
+              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }}>✕</Text>
             </PressableScale>
           </View>
-          <Text style={[styles.notificationBody, { color: colors.textMuted }]} numberOfLines={2}>
-            {recentTask ? `${recentTask.title}: ` : ''}{recentRun.output || 'Task execution completed.'}
+          <Text
+            style={[
+              styles.notificationBody,
+              { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight, letterSpacing: sizes.letterSpacing },
+            ]}
+            numberOfLines={2}
+          >
+            {recentTask ? `${recentTask.title}: ` : ''}{recentRun.output || getRunFallbackCopy(recentRun.status)}
           </Text>
           <View style={styles.notificationActions}>
-            <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }}>
               📅 {new Date(recentRun.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </Text>
             {recentTask && (
@@ -406,7 +440,7 @@ export default function TasksScreen() {
                 accessibilityLabel="View run logs"
                 style={[styles.notificationBtn, { borderColor: aurora.acc1 + '40', backgroundColor: aurora.acc1 + '1A' }]}
               >
-                <Text style={[styles.notificationBtnText, { color: aurora.acc1 }]}>View Run Logs</Text>
+                <Text style={[styles.notificationBtnText, { color: aurora.acc1, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>View Run Logs</Text>
               </PressableScale>
             )}
           </View>
@@ -500,7 +534,7 @@ export default function TasksScreen() {
                   {latestRunsByTask[task.id] && (() => {
                     const badge = getOutcomeBadgeProps(latestRunsByTask[task.id].status);
                     return (
-                      <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color }]}>
+                      <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
                         {badge.label}
                       </Text>
                     );
@@ -653,7 +687,7 @@ export default function TasksScreen() {
                       styles.textInput,
                       {
                         color: colors.text,
-                        borderColor: isValidCron(customCronInput) ? colors.glassBorder : '#ef4444',
+                        borderColor: isCustomCronSchedulable ? colors.glassBorder : '#ef4444',
                         backgroundColor: 'rgba(0,0,0,0.25)',
                       },
                     ]}
@@ -661,11 +695,17 @@ export default function TasksScreen() {
                   <Text
                     style={[
                       styles.cronHelperText,
-                      { color: isValidCron(customCronInput) ? '#10b981' : colors.textMuted },
+                      {
+                        color: isCustomCronSchedulable ? '#10b981' : colors.textMuted,
+                        fontSize: sizes.sub,
+                        lineHeight: sizes.subLineHeight,
+                      },
                     ]}
                   >
-                    {isValidCron(customCronInput)
+                    {isCustomCronSchedulable
                       ? `✓ ${describeCron(customCronInput)}`
+                      : isCustomCronValid
+                      ? 'No valid calendar date matches this cron expression'
                       : '5-field cron: minute (0-59) hour (0-23) dom (1-31) month (1-12) dow (0-7)'}
                   </Text>
                 </View>
@@ -803,7 +843,7 @@ export default function TasksScreen() {
 
               <View style={styles.historyHeaderRow}>
                 <Text style={[styles.historyTitle, { color: colors.text, paddingHorizontal: 0 }]}>Execution Run History</Text>
-                <Text style={[styles.historyRetentionText, { color: colors.textMuted }]}>
+                <Text style={[styles.historyRetentionText, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
                   Retention: last {taskHistoryRetention} runs
                 </Text>
               </View>

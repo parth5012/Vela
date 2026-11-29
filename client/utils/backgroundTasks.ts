@@ -16,19 +16,36 @@ import {
 
 export const VELA_BACKGROUND_TASK = 'vela-background-task';
 
+export async function ensureConfigStoreHydrated(): Promise<void> {
+  if (useConfigStore.getState().hasHydrated) return;
+  if (useConfigStore.persist?.hasHydrated?.()) {
+    useConfigStore.getState().setHasHydrated(true);
+    return;
+  }
+  try {
+    await useConfigStore.persist?.rehydrate?.();
+  } catch {
+    // fallback to store default
+  }
+}
+
 async function advanceTaskSchedule(taskId: string, recurrenceRule: string, startedAt: number): Promise<void> {
   if (!db) return;
   const nextRunTime = calculateNextRun(recurrenceRule, startedAt);
+  if (nextRunTime === null) {
+    console.warn(`[backgroundTasks] Task ${taskId} has unschedulable recurrence "${recurrenceRule}"; pausing task.`);
+  }
   await db.update(tasks)
     .set({
       last_run: startedAt,
       next_run: nextRunTime,
+      ...(nextRunTime === null ? { status: 'paused' as const } : {}),
     })
     .where(eq(tasks.id, taskId));
   await pruneTaskRuns(taskId);
 }
 
-export function calculateNextRun(recurrenceRule: string, lastRun: number): number {
+export function calculateNextRun(recurrenceRule: string, lastRun: number): number | null {
   const base = lastRun || Date.now();
   if (recurrenceRule === '15m') {
     return base + 15 * 60 * 1000;
@@ -48,7 +65,12 @@ export function calculateNextRun(recurrenceRule: string, lastRun: number): numbe
 
 export async function pruneTaskRuns(taskId: string, retentionLimit?: number): Promise<void> {
   if (!db) return;
-  const limit = retentionLimit ?? useConfigStore.getState().taskHistoryRetention ?? 20;
+  let resolvedLimit = retentionLimit;
+  if (resolvedLimit === undefined) {
+    await ensureConfigStoreHydrated();
+    resolvedLimit = useConfigStore.getState().taskHistoryRetention ?? 20;
+  }
+  const limit = resolvedLimit;
   if (limit <= 0) return;
 
   try {

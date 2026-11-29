@@ -10,7 +10,7 @@ describe('cron utilities', () => {
       expect(isValidCron('0 0 1 1 *')).toBe(true);
     });
 
-    it('rejects invalid cron expressions', () => {
+    it('rejects invalid cron expressions and tokens with unparsed suffixes', () => {
       expect(isValidCron('')).toBe(false);
       expect(isValidCron('* * * *')).toBe(false);
       expect(isValidCron('* * * * * *')).toBe(false);
@@ -20,6 +20,11 @@ describe('cron utilities', () => {
       expect(isValidCron('* * * 13 *')).toBe(false);
       expect(isValidCron('* * * * 8')).toBe(false);
       expect(isValidCron('abc * * * *')).toBe(false);
+      expect(isValidCron('*/15junk * * * *')).toBe(false);
+      expect(isValidCron('0 9junk * * *')).toBe(false);
+      expect(isValidCron('0 9 * * 1-5junk')).toBe(false);
+      expect(isValidCron('0-59/0 * * * *')).toBe(false);
+      expect(isValidCron('0-59/15 * * * *')).toBe(true);
     });
   });
 
@@ -40,7 +45,8 @@ describe('cron utilities', () => {
       // 2026-11-27 10:15:00 UTC
       const base = new Date('2026-11-27T10:15:00Z').getTime();
       const next = calculateNextCronRun('0 * * * *', base);
-      const nextDate = new Date(next);
+      expect(next).not.toBeNull();
+      const nextDate = new Date(next!);
       expect(nextDate.getUTCMinutes()).toBe(0);
       expect(nextDate.getUTCHours()).toBe(11);
       expect(nextDate.getUTCDate()).toBe(27);
@@ -51,11 +57,38 @@ describe('cron utilities', () => {
       const fridayAfternoon = new Date('2026-11-27T10:00:00Z').getTime();
       // Next weekday 9:00 will be Monday 2026-11-30 at 09:00:00 UTC
       const next = calculateNextCronRun('0 9 * * 1-5', fridayAfternoon);
-      const nextDate = new Date(next);
+      expect(next).not.toBeNull();
+      const nextDate = new Date(next!);
       expect(nextDate.getUTCHours()).toBe(9);
       expect(nextDate.getUTCMinutes()).toBe(0);
       expect(nextDate.getUTCDay()).toBe(1); // Monday
       expect(nextDate.getUTCDate()).toBe(30);
+    });
+
+    it('applies step in range-step expressions like 0-59/15', () => {
+      const base = new Date('2026-11-27T10:02:00Z').getTime();
+      const next = calculateNextCronRun('0-59/15 * * * *', base);
+      expect(next).not.toBeNull();
+      const nextDate = new Date(next!);
+      expect(nextDate.getUTCMinutes()).toBe(15);
+      expect(nextDate.getUTCHours()).toBe(10);
+    });
+
+    it('treats stepped wildcard day fields as unrestricted (AND with other day field)', () => {
+      // 2026-11-02 is Monday; next odd-day Monday is 2026-11-09
+      const base = new Date('2026-11-02T10:00:00Z').getTime();
+      const next = calculateNextCronRun('0 9 */2 * 1', base);
+      expect(next).not.toBeNull();
+      const nextDate = new Date(next!);
+      expect(nextDate.getUTCFullYear()).toBe(2026);
+      expect(nextDate.getUTCMonth()).toBe(10); // November
+      expect(nextDate.getUTCDate()).toBe(9);
+      expect(nextDate.getUTCHours()).toBe(9);
+    });
+
+    it('returns null when cron schedule never matches a valid calendar date', () => {
+      const base = new Date('2026-11-27T10:00:00Z').getTime();
+      expect(calculateNextCronRun('0 0 31 2 *', base)).toBeNull();
     });
   });
 
