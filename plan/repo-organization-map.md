@@ -1,7 +1,12 @@
 # Repository Organization Map
 
-This file is the placement contract for source files.
-Update it when folder ownership or dependency boundaries change.
+This file describes file placement and ownership. Update it when folder ownership changes.
+
+**Authoritative dependency rules:** `docs/ARCHITECTURE_CONTRACT.md` is the single
+certified source for allowed/forbidden import directions and is enforced by
+`npm run arch:check`. Where this document and the contract disagree, the contract
+wins. Placement guidance below never adds a new prohibition that the contract
+does not contain.
 
 Source: tailored from repo-quality-orchestrator template for Vela Expo client (2026-10-05).
 
@@ -56,8 +61,9 @@ Source: tailored from repo-quality-orchestrator template for Vela Expo client (2
 - Purpose: pure logic + thin adapters (messageParser, jsonExtraction, safetyManager, providers/, toolRegistry, localLlm 713 LOC, localAgentLoop 511 LOC, customModelStorage 567 LOC, syncManager, cookieSync, etc.).
 - Include: parsers, formatters, providers/fetch, task runners, schedulers.
 - Exclude: JSX, route definitions, raw SQL schema (lives in db/schema.ts).
-- Allowed imports: low-level npm/expo, `./providers/*` siblings, `db/*` repositories where needed; utils must not import from `app/*` or `components/*`.
-- Disallowed imports: `app/*`, `components/*`, `store/*` (pass state as args instead - explicit deps).
+- Allowed imports: low-level npm/expo, `./providers/*` siblings, `db/*` repositories, and `store/*` where the certified contract permits (e.g. orchestration bridges).
+- Disallowed imports: `app/*`, `components/*`, `hooks/*` (per `docs/ARCHITECTURE_CONTRACT.md`).
+- Placement preference: pure utilities should still take state as arguments rather than importing a store; this is guidance, not an additional enforced ban.
 - Ownership notes: enforce strict public APIs; files >250 LOC flagged for split (see oversized policy).
 
 ### `client/db/*` (drizzle/SQLite persistence)
@@ -65,8 +71,8 @@ Source: tailored from repo-quality-orchestrator template for Vela Expo client (2
 - Purpose: schema + repositories (schema.ts, client.ts, chatRepository, agentRepository, messageSearch 393 LOC, syncQueue, etc.).
 - Include: table defs, migrations wiring, typed queries.
 - Exclude: UI, parsing, provider logic, navigation.
-- Allowed imports: drizzle/expo-sqlite, `./schema`, shared types only.
-- Disallowed imports: `app/*`, `components/*`, `store/*`, `utils/providers/*`.
+- Allowed imports: drizzle/expo-sqlite, `./schema`, shared types, and the narrow store accessor where a repository must bridge persisted state (see the module header in `db/chatRepository.ts`).
+- Disallowed imports: `app/*`, `components/*` (per `docs/ARCHITECTURE_CONTRACT.md`); `utils/providers/*` (placement guidance).
 - Ownership notes: schema changes need migration + test (messageSearch.test.ts, tasksSchema.test.ts).
 
 ### `client/modules/*` (native bridges)

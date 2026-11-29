@@ -11,6 +11,7 @@ import {
   presentCheckinNotification,
   NUDGE_TASK_ID,
 } from './checkinScheduler';
+import { generateUuidV4 } from './uuid';
 
 export const VELA_BACKGROUND_TASK = 'vela-background-task';
 
@@ -41,14 +42,6 @@ export function calculateNextRun(recurrenceRule: string, lastRun: number): numbe
   return base + 24 * 60 * 60 * 1000;
 }
 
-const generateId = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
-
 export async function executeVelaBackgroundTask(body?: any): Promise<BackgroundTask.BackgroundTaskResult> {
   const { error } = body || {};
   if (error) {
@@ -73,7 +66,7 @@ export async function executeVelaBackgroundTask(body?: any): Promise<BackgroundT
     }
 
     for (const task of activeTasks) {
-      const runId = generateId();
+      const runId = generateUuidV4();
       const startedAt = Date.now();
 
       // Check-in scheduler rows are gated: suppressed rows advance without

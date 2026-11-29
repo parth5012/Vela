@@ -1,6 +1,6 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { Platform } from 'react-native';
-import type { ChatAttachment } from '../store/useChatStore';
+import type { ChatAttachment } from '../types/chat';
 import { compressImage, CompressedImageResult, ALLOWED_MIME_TYPES } from './imageCompression';
 
 export interface PickedImageFile {

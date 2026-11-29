@@ -4,16 +4,7 @@ import { useSyncConflictStore, type SyncConflict } from '../../store/useSyncConf
 import { useAurora } from '../../hooks/useAurora';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { DEFAULT_ELEVATION } from '../../utils/elevation';
-
-function formatTimestamp(ts?: number): string {
-  if (!ts) return '';
-  try {
-    const d = new Date(ts);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
+import { formatTimestamp } from '../../utils/date';
 
 export function SyncConflictModal() {
   const conflicts = useSyncConflictStore((s) => s.conflicts);

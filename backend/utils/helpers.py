@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from langsmith import traceable
 
+from utils import config, env_keys
 from utils.llm import get_llm
 
 
@@ -35,7 +36,7 @@ def to_naive_utc(dt_or_iso: datetime | str | None) -> datetime | None:
 @traceable(name='Title Generation')
 def get_title(conversation:str):
     import os
-    google_api_key = os.getenv("GOOGLE_API_KEY", "")
+    google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     if not google_api_key or google_api_key.startswith("your_"):
         class MockResponse:
             content = "Mock Title"

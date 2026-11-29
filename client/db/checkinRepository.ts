@@ -2,6 +2,7 @@ import { db } from './client';
 import { checkIns } from './schema';
 import { eq, desc } from 'drizzle-orm';
 import { instrumentQuery } from '../utils/storageMetrics';
+import { normalizeBaseUrl } from '../utils/url';
 import { useOfflineStore } from '../store/useOfflineStore';
 
 export interface CheckInInput {
@@ -101,10 +102,6 @@ export async function loadUnsyncedCheckins() {
 export async function markCheckinSynced(id: string): Promise<void> {
   if (!db) return;
   await db.update(checkIns).set({ synced: true }).where(eq(checkIns.id, id));
-}
-
-function normalizeBaseUrl(apiUrl: string): string {
-  return apiUrl.replace(/\/+$/, '');
 }
 
 /**

@@ -5,7 +5,7 @@ import BubbleFooter from '../components/chat/BubbleFooter';
 import DateDividerPill from '../components/chat/DateDividerPill';
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
 import { formatTimestamp, toLocalDateKey } from '../utils/date';
-import type { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 import type { AuroraGradient, ThemeColors } from '../utils/theme';
 
 /**

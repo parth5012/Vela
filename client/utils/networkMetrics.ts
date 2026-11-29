@@ -3,6 +3,7 @@
  */
 
 import { counter, record, snapshot, type MetricsSnapshot } from './metrics';
+import { nowMs } from '../utils/monotonicClock';
 
 export const NETWORK_ENDPOINTS = ['health', 'threads', 'messages', 'tasks', 'sync', 'other'] as const;
 export type NetworkEndpoint = (typeof NETWORK_ENDPOINTS)[number];
@@ -15,12 +16,6 @@ const KEYWORDS: ReadonlyArray<{ key: NetworkEndpoint; needle: string }> = [
   { key: 'sync', needle: 'sync' },
 ];
 
-function nowMs(): number {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
-}
 
 function urlPath(url: unknown): string {
   try {

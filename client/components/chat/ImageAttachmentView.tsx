@@ -9,7 +9,7 @@ import {
   Pressable,
 } from 'react-native';
 import ImagePreview from '../media/ImagePreview';
-import type { ChatAttachment } from '../../store/useChatStore';
+import type { ChatAttachment } from '../../types/chat';
 import PressableScale from '../ui/PressableScale';
 
 export interface ImageAttachmentViewProps {

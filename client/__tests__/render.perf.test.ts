@@ -34,7 +34,7 @@
  */
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
 import { parseContent, clearBlockCache } from '../utils/latexExtractor';
-import type { Message, Thread } from '../store/useChatStore';
+import type { Message, Thread } from '../types/chat';
 import type { TaskRunEntity } from '../db/schema';
 
 const RUNS = 5;

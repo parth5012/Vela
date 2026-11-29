@@ -14,7 +14,8 @@ import {
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { styles } from './threadOptionsStyles';
-import { Thread, useChatStore } from '../../store/useChatStore';
+import { useChatStore } from '../../store/useChatStore';
+import type { Thread } from '../../types/chat';
 import PressableScale from './PressableScale';
 import { DURATIONS, EASING } from '../../utils/motion';
 import { useReducedMotion } from '../../hooks/useReducedMotion';

@@ -27,7 +27,8 @@ import { useActiveStreamStore } from '../store/useActiveStreamStore';
 import { healXmlTags } from '../utils/xmlHealer';
 import { useConfigStore } from '../store/useConfigStore';
 import type { ConnectionMode, SuggestionStarter } from '../store/useConfigStore';
-import { useChatStore, Message, Thread } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Message, Thread } from '../types/chat';
 import { isToolMarked, markToolExecuted } from '../db/chatRepository';
 import { useAurora } from '../hooks/useAurora';
 import RichText from '../components/chat/RichText';
@@ -46,7 +47,7 @@ import { styles } from '../styles/indexStyles';
 import { pickChatImages, uploadChatAttachment, type PickedImageFile } from '../utils/chatAttachments';
 import AttachmentPickerTray from '../components/chat/AttachmentPickerTray';
 import SendStopButton from '../components/chat/SendStopButton';
-import type { ChatAttachment } from '../store/useChatStore';
+import type { ChatAttachment } from '../types/chat';
 import { useRouter } from 'expo-router';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useGoogleAuthStore } from '../store/useGoogleAuthStore';
@@ -84,14 +85,6 @@ import { useVoiceInput } from '../hooks/useVoiceInput';
 import VoiceRecordingBar from '../components/chat/VoiceRecordingBar';
 import VoiceConsentModal from '../components/chat/VoiceConsentModal';
 
-const generateUUID = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
-
 import { resolveAgentPrompt, resolveNewThreadAgent } from '../utils/agents';
 import type { Agent } from '../utils/agents';
 import { overlayRemoteAgents, getCachedAgents } from '../db/agentRepository';
@@ -99,6 +92,7 @@ import { saveMessages } from '../db/chatRepository';
 import { useAgents } from '../hooks/useAgents';
 import { useMessageActions } from '../hooks/useMessageActions';
 import { generateUlid } from '../utils/syncIds';
+import { generateUuidV4 } from '../utils/uuid';
 
 // WF-447-06: the empty chat state is one authored feeling-curve beat, not a
 // generic placeholder. One headline (<= 8 words), one line of subtext
@@ -1407,7 +1401,7 @@ export default function ChatScreen() {
     const index = threadMsgs.findIndex((m) => m.id === message.id);
     if (index === -1) return;
 
-    const newThreadId = generateUUID();
+    const newThreadId = generateUuidV4();
     const parentThread = threads.find((t) => t.id === activeThreadId);
     const title = `Branch of ${parentThread?.title || 'Chat'}`;
 
@@ -1428,7 +1422,7 @@ export default function ChatScreen() {
     // (standalone modes only — server mode still requires credentials).
     if (connectionMode !== 'server' && isSkillCommand(textToSend.trim())) {
       Keyboard.dismiss();
-      const newThreadId = generateUUID();
+      const newThreadId = generateUuidV4();
       const agent = resolveNewThreadAgent(agentId);
       createThread('New Conversation', newThreadId, agent);
       setInput('');
@@ -1454,7 +1448,7 @@ export default function ChatScreen() {
     const attachmentsToUpload = [...stagedAttachments];
     setStagedAttachments([]);
 
-    const newThreadId = generateUUID();
+    const newThreadId = generateUuidV4();
     const agent = resolveNewThreadAgent(agentId);
 
     createThread('New Conversation', newThreadId, agent);

@@ -14,14 +14,7 @@ import { isUserVisibleTask } from '../utils/checkinScheduler';
 import { useAgents } from '../hooks/useAgents';
 import { useConfigStore } from '../store/useConfigStore';
 import { styles } from '../styles/tasksStyles';
-
-const generateId = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
+import { generateUuidV4 } from '../utils/uuid';
 
 export default function TasksScreen() {
   const { colors, sizes, aurora } = useAurora();
@@ -138,7 +131,7 @@ export default function TasksScreen() {
           .where(eq(tasks.id, editingTask.id));
       } else {
         const newTask: TaskEntity = {
-          id: generateId(),
+          id: generateUuidV4(),
           title: formTitle.trim(),
           description: formDescription.trim(),
           recurrence_rule: formRecurrence,
@@ -211,7 +204,7 @@ export default function TasksScreen() {
     if (runningTaskId) return;
     if (!db) return;
 
-    const runId = generateId();
+    const runId = generateUuidV4();
     const startedAt = Date.now();
 
     setRunningTaskId(task.id);

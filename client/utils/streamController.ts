@@ -19,6 +19,7 @@
  */
 
 import { useChatStore } from '../store/useChatStore';
+import { fetchWithTimeout } from './fetchWithTimeout';
 import { useConfigStore } from '../store/useConfigStore';
 import { useActiveStreamStore } from '../store/useActiveStreamStore';
 import { healXmlTags } from './xmlHealer';
@@ -60,20 +61,6 @@ function normalizeUrl(url: string): string {
     formattedUrl = 'https://' + formattedUrl;
   }
   return formattedUrl.replace(/\/+$/, '');
-}
-
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = BACKEND_STOP_TIMEOUT_MS
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export class StreamControllerImpl implements StreamController {

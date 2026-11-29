@@ -17,7 +17,7 @@ import * as parseCacheModule from '../utils/parseCache';
 import type { ChatFeedItem } from '../utils/chatFeed';
 import type { ThemeColors, FontSizes } from '../utils/theme';
 import type { AuroraTheme } from '../hooks/useAurora';
-import type { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 const dummyColors: ThemeColors = {
   background: '#09090b',
