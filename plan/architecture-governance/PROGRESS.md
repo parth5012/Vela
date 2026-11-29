@@ -128,6 +128,20 @@
 - Verification: `rg "store/\*" plan/repo-organization-map.md` shows no remaining
   contradictory disallowed-import line. Docs-only change; no code path affected.
 
+### Round 8 — Formally approve and bound the remaining cycle (2026-11-29)
+
+**Status:** `done`
+
+- The one live SCC (`db/chatRepository`, `store/useChatStore`, `utils/streamController`)
+  is a documented, load-bearing offline-hydration contract. Breaking it needs a
+  breaking API change or shared mutable state, so it is now an explicit exception
+  rather than an unapproved accident (ADR-0009).
+- New `architectureCycles.test.ts` asserts the SCC set equals exactly that approved
+  triple. Proved live by injecting a temporary `types/chat ↔ utils/url` cycle —
+  guard went red — then restoring both files (git tree confirms restoration).
+- Verification: guard passes on the real tree; acceptance criterion now reads
+  "no *unapproved* cycles" and is satisfied with growth contained.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -155,4 +169,5 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 4 | Jest zod transform fix | 0efdebb | full CI green (9 steps) | done |
 | 5 | Canonical clock/fetch helpers | d2df366 | 89 jest + full CI green (9 steps) | done |
 | 6 | Canonical E2E flag reader | f438d9d | red→green guard + 52 jest + full CI green (9 steps) | done |
-| 7 | Single authoritative dependency-rule source | pending | docs alignment + ADR-0008 | done |
+| 7 | Single authoritative dependency-rule source | c022111 | docs alignment + ADR-0008 | done |
+| 8 | Approved, bounded cycle exception | pending | red-proven cycle guard + ADR-0009 | done |

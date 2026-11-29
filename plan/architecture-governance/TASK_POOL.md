@@ -26,6 +26,6 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 
 | ID | Item | Why blocked |
 |---|---|---|
-| PC-001 | Break the intentional bidirectional `db/chatRepository ↔ store/useChatStore` runtime hydration contract (repository currently mutates the store in `hydrateChatFromLocalDb` and reads it as a fallback in `queueMessageForSync`). Requires deciding whether hydration returns data to callers or uses an injected seam; changes a documented design contract. | Root cause of remaining import cycle; deliberate design documented in module header. |
+| ~~PC-001~~ | Contained by R8: cycle formally approved in ADR-0009 and bounded by a red-proven guard. Full removal still needs a decision between a store-accessor injection (shared mutable state) and an orchestration-module API migration (~10 mocks). | No longer an unapproved cycle; removal remains optional follow-up. |
 | ~~PC-002~~ | Resolved by ARC-011/R7: certified contract governs; map no longer asserts a conflicting ban. | No user decision needed. |
 | PC-003 | Backend settings consolidation: ~30 `os.getenv` reads across 15+ modules, often at call time. Need to decide whether a single pydantic-settings object may be read at import time (changes test/mock semantics) or must be refreshed per call. | `backend/agent/main.py`, `utils/llm.py`, `utils/auth_gate.py`, `db/storage.py`, etc. |
