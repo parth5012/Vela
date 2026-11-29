@@ -1,7 +1,7 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import { inArray } from 'drizzle-orm';
-import { useConfigStore } from '../../store/useConfigStore';
+import { useConfigStore, clearConfigRehydrationFailure } from '../../store/useConfigStore';
 import { taskRuns } from '../../db/schema';
 
 jest.mock('drizzle-orm', () => {
@@ -117,6 +117,7 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
     mockTaskRunsList = [];
 
     // Explicitly unset backend server credentials (simulating pure standalone mode)
+    clearConfigRehydrationFailure();
     useConfigStore.setState({
       apiUrl: '',
       apiKey: '',
@@ -377,5 +378,35 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
     await pruneTaskRuns('task-nan', Number.NaN);
     expect(mockTaskRunsDelete).toHaveBeenCalledTimes(1);
     expect(inArray).toHaveBeenCalledWith(taskRuns.id, ['nan-run-2', 'nan-run-1', 'nan-run-0']);
+  });
+
+  it('skips automatic run pruning when config storage rehydration fails via onRehydrateStorage', async () => {
+    const AsyncStorage = require('@react-native-async-storage/async-storage');
+    mockTaskRunsList = Array.from({ length: 60 }, (_, i) => ({
+      id: `keep-run-${i}`,
+      task_id: 'task-hydration-fail',
+      started_at: 3000 + i,
+    }));
+
+    useConfigStore.setState({ hasHydrated: false, taskHistoryRetention: 20 });
+    const persistObj = useConfigStore.persist;
+    const hasHydratedSpy = jest.spyOn(persistObj, 'hasHydrated').mockReturnValue(false);
+    const getItemSpy = jest
+      .spyOn(AsyncStorage, 'getItem')
+      .mockRejectedValueOnce(new Error('Storage read failed'));
+
+    await pruneTaskRuns('task-hydration-fail');
+
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    // Subsequent prune calls in the same failed boot state must also skip deletion
+    await pruneTaskRuns('task-hydration-fail');
+
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    hasHydratedSpy.mockRestore();
+    getItemSpy.mockRestore();
   });
 });

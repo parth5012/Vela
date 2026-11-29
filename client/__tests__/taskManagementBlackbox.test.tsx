@@ -203,6 +203,11 @@ describe('Task Management Full UI Blackbox Tests (#1170)', () => {
     });
     expect(await flushUntil(() => allTexts(mounted.root).some((t) => t.includes('Execution Run History')))).toBe(true);
     expect(allTexts(mounted.root).some((t) => t.includes('Retention: last 20 runs'))).toBe(true);
+    expect(
+      allTexts(mounted.root).some((t) =>
+        t.includes('Lowering retention deletes older runs across all tasks immediately.')
+      )
+    ).toBe(true);
 
     // Change retention to 10 via detail modal control and verify all tasks are pruned
     const pruneSpy = jest.spyOn(backgroundTasks, 'pruneTaskRuns').mockResolvedValue(undefined);

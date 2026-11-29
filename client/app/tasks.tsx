@@ -933,7 +933,7 @@ export default function TasksScreen() {
                   Retention: last {taskHistoryRetention} runs
                 </Text>
               </View>
-              <View style={[styles.retentionControlsRow, { paddingHorizontal: 20, marginBottom: 10 }]}>
+              <View style={[styles.retentionControlsRow, { paddingHorizontal: 20, marginBottom: 4 }]}>
                 <Text style={[styles.historyRetentionText, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
                   Keep:
                 </Text>
@@ -961,6 +961,14 @@ export default function TasksScreen() {
                   );
                 })}
               </View>
+              <Text
+                style={[
+                  styles.historyRetentionText,
+                  { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight, paddingHorizontal: 20, marginBottom: 10 },
+                ]}
+              >
+                Lowering retention deletes older runs across all tasks immediately.
+              </Text>
               <ScrollView style={{ flex: 1, paddingHorizontal: 20 }}>
                 {loadingHistory ? (
                   <ActivityIndicator color={aurora.acc1} style={{ marginVertical: 20 }} />

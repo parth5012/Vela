@@ -284,6 +284,18 @@ const applyRecommendedPreset = (state: ConfigState, autoApplied: boolean): Parti
   };
 };
 
+// Tracks whether the most recent Zustand persist rehydration failed via onRehydrateStorage
+// without calling set() before getItem runs (calling set() pre-hydration triggers setItem).
+let lastRehydrationFailed = false;
+
+export function hasConfigRehydrationFailed(): boolean {
+  return lastRehydrationFailed;
+}
+
+export function clearConfigRehydrationFailure(): void {
+  lastRehydrationFailed = false;
+}
+
 export const useConfigStore = create<ConfigState>()(
   persist(
     (set) => ({
@@ -782,12 +794,16 @@ export const useConfigStore = create<ConfigState>()(
           apiKey: '', // ApiKey stored in SecureStore on native
         };
       },
-      onRehydrateStorage: (state) => (hydratedState, error) => {
-        if (error || !hydratedState) {
-          state?.setHasHydrated(true);
-          return;
-        }
-        // Native: load apiKey and cloudApiKeys from SecureStore after AsyncStorage rehydrated.
+      onRehydrateStorage: () => {
+        lastRehydrationFailed = false;
+        return (hydratedState, error) => {
+          if (error || !hydratedState) {
+            lastRehydrationFailed = true;
+            useConfigStore.getState().setHasHydrated(true);
+            return;
+          }
+          lastRehydrationFailed = false;
+          // Native: load apiKey and cloudApiKeys from SecureStore after AsyncStorage rehydrated.
         if (Platform.OS !== 'web') {
           const loadKeys = async () => {
             try {
@@ -835,6 +851,7 @@ export const useConfigStore = create<ConfigState>()(
           }));
           hydratedState.setHasHydrated(true);
         }
+        };
       }
     }
   )

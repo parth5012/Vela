@@ -6,7 +6,11 @@ import { tasks, taskRuns } from '../db/schema';
 import { eq, and, lte, isNull, or, inArray } from 'drizzle-orm';
 import { runTask } from './taskRunner';
 import { calculateNextCronRun, isCronRule } from './cron';
-import { useConfigStore } from '../store/useConfigStore';
+import {
+  useConfigStore,
+  hasConfigRehydrationFailed,
+  clearConfigRehydrationFailure,
+} from '../store/useConfigStore';
 import {
   isCheckinSchedulerTask,
   gateCheckinTask,
@@ -16,17 +20,25 @@ import {
 
 export const VELA_BACKGROUND_TASK = 'vela-background-task';
 
-export async function ensureConfigStoreHydrated(): Promise<void> {
-  if (useConfigStore.getState().hasHydrated) return;
+export async function ensureConfigStoreHydrated(): Promise<boolean> {
+  if (useConfigStore.getState().hasHydrated) {
+    return !hasConfigRehydrationFailed();
+  }
   if (useConfigStore.persist?.hasHydrated?.()) {
     // AsyncStorage state is already merged; do not flip store hasHydrated early
     // while native SecureStore key loading may still be running in onRehydrateStorage.
-    return;
+    return !hasConfigRehydrationFailed();
   }
   try {
+    clearConfigRehydrationFailure();
     await useConfigStore.persist?.rehydrate?.();
+    const postState = useConfigStore.getState();
+    return (
+      !hasConfigRehydrationFailed() &&
+      (postState.hasHydrated || Boolean(useConfigStore.persist?.hasHydrated?.()))
+    );
   } catch {
-    // fallback to store default
+    return false;
   }
 }
 
@@ -68,7 +80,8 @@ export async function pruneTaskRuns(taskId: string, retentionLimit?: number): Pr
   if (!db) return;
   let resolvedLimit = retentionLimit;
   if (resolvedLimit === undefined) {
-    await ensureConfigStoreHydrated();
+    const hydrated = await ensureConfigStoreHydrated();
+    if (!hydrated) return;
     resolvedLimit = useConfigStore.getState().taskHistoryRetention;
   }
   const limit =
