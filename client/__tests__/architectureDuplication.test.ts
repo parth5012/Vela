@@ -70,4 +70,12 @@ describe('canonical implementation guards', () => {
     );
     expect(readers).toEqual(['utils/e2eConfig.ts']);
   });
+
+  it('has a single UUID v4 generator', () => {
+    const template = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
+    const owners = productionSources().filter((file) =>
+      fs.readFileSync(path.join(CLIENT_ROOT, file), 'utf8').includes(template),
+    );
+    expect(owners).toEqual(['utils/uuid.ts']);
+  });
 });

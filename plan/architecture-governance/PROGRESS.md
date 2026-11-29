@@ -155,6 +155,22 @@
 - Verification: backend CI stack green (pytest 118.5s incl. 3 new tests, ruff 0.4s).
 - Decision recorded in `docs/adr/0010-backend-env-key-registry.md`.
 
+### Round 10 — One UUID v4 generator (2026-11-29)
+
+**Status:** `done`
+
+- Found four byte-identical hand-rolled UUID v4 generators (`app/index.tsx`,
+  `app/tasks.tsx`, `components/ui/DrawerContent.tsx`, `utils/backgroundTasks.ts`)
+  missed by earlier function scanners because they are arrow consts.
+- Red guard added (single owner of the UUID template) — failed with 4 owners.
+- New `utils/uuid.ts#generateUuidV4()` owns the implementation; all live callers
+  migrated and local copies deleted. The unused copy in `DrawerContent.tsx` was
+  deleted outright (deletion over accumulation).
+- `app/index.tsx`'s `generateId` (ULID via `utils/syncIds.ts`) was deliberately
+  kept: different semantics, documented cursor-safety rationale.
+- Verification: 49 Jest tests across 5 suites, `tsc --noEmit`, `arch:check`,
+  targeted eslint (0 errors) clean.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -185,3 +201,4 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 7 | Single authoritative dependency-rule source | c022111 | docs alignment + ADR-0008 | done |
 | 8 | Approved, bounded cycle exception | c00fa43 | red-proven cycle guard + ADR-0009 | done |
 | 9 | Backend env-key registry | 25d5aa3 | red-proven registry guard + full CI green (9 steps) | done |
+| 10 | Single UUID v4 generator | pending | red→green guard + 49 jest + tsc + arch | done |

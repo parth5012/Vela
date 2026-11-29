@@ -20,14 +20,6 @@ import { PRESS_SCALE } from '../../utils/motion';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
 
-const generateId = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
-
 /**
  * Wayfinder #173 Audit — Drawer
  * Recent chats: derived from useChatStore threads sorted pinned-first then updated_at desc (isNaN-guarded).
