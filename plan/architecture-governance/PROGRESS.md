@@ -115,6 +115,19 @@
 - Verification: 52 Jest tests across 5 suites (incl. e2eLoader, e2eSqliteAdapter, db),
   tsc, arch:check, targeted eslint clean; **full CI green** (9 steps, 275.0s).
 
+### Round 7 — One authoritative source for dependency rules (2026-11-29)
+
+**Status:** `done`
+
+- `plan/repo-organization-map.md` asserted `utils/* -> store/*` and `db/* -> store/*`
+  bans that the certified `docs/ARCHITECTURE_CONTRACT.md` does not contain and
+  `arch:check` does not enforce (42 live `utils -> store` edges).
+- Map now declares the certified contract authoritative for all import directions,
+  lists only its prohibitions, and demotes "pass state as args" to stated guidance.
+- Decision recorded in `docs/adr/0008-certified-contract-governs-dependency-rules.md`.
+- Verification: `rg "store/\*" plan/repo-organization-map.md` shows no remaining
+  contradictory disallowed-import line. Docs-only change; no code path affected.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -141,4 +154,5 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 3 | Canonical WebView bridge | f16eb6c | red→green guard + 11 jest + tsc + arch | done |
 | 4 | Jest zod transform fix | 0efdebb | full CI green (9 steps) | done |
 | 5 | Canonical clock/fetch helpers | d2df366 | 89 jest + full CI green (9 steps) | done |
-| 6 | Canonical E2E flag reader | pending | red→green guard + 52 jest + full CI green (9 steps) | done |
+| 6 | Canonical E2E flag reader | f438d9d | red→green guard + 52 jest + full CI green (9 steps) | done |
+| 7 | Single authoritative dependency-rule source | pending | docs alignment + ADR-0008 | done |
