@@ -179,9 +179,14 @@ export default function TasksScreen() {
 
       const now = Date.now();
       if (editingTask) {
-        const nextRunTime = editingTask.status === 'active' 
-          ? calculateNextRun(effectiveRecurrence, editingTask.last_run || now)
+        const nextRunTime = editingTask.status === 'active'
+          ? calculateNextRun(effectiveRecurrence, now)
           : null;
+
+        if (editingTask.status === 'active' && nextRunTime === null) {
+          Alert.alert('Validation Error', 'This cron expression never matches a valid calendar date.');
+          return;
+        }
 
         await db.update(tasks)
           .set({
@@ -324,7 +329,7 @@ export default function TasksScreen() {
             ...(nextRunTime === null ? { status: 'paused' as const } : {}),
           })
           .where(eq(tasks.id, task.id));
-        await pruneTaskRuns(task.id, taskHistoryRetention);
+        await pruneTaskRuns(task.id);
       } catch (scheduleErr) {
         console.warn('[tasks] Failed to advance schedule:', scheduleErr);
       }

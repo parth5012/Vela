@@ -1,6 +1,16 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
+import { inArray } from 'drizzle-orm';
 import { useConfigStore } from '../../store/useConfigStore';
+import { taskRuns } from '../../db/schema';
+
+jest.mock('drizzle-orm', () => {
+  const actual = jest.requireActual('drizzle-orm');
+  return {
+    ...actual,
+    inArray: jest.fn((...args: any[]) => actual.inArray(...args)),
+  };
+});
 import {
   VELA_BACKGROUND_TASK,
   executeVelaBackgroundTask,
@@ -28,13 +38,23 @@ jest.mock('expo-background-task', () => ({
 const mockTaskRunsInsert = jest.fn();
 const mockTaskRunsUpdate = jest.fn();
 const mockTasksUpdate = jest.fn();
+const mockTaskRunsSelect = jest.fn();
+const mockTaskRunsDelete = jest.fn();
 let mockActiveTasks: any[] = [];
+let mockTaskRunsList: any[] = [];
 
 jest.mock('../../db/client', () => {
   const mockDb = {
     select: jest.fn(() => ({
-      from: jest.fn(() => ({
-        where: jest.fn(async () => mockActiveTasks),
+      from: jest.fn((table?: any) => ({
+        where: jest.fn(async () => {
+          const { taskRuns: mockTaskRunsTable } = require('../../db/schema');
+          if (table === mockTaskRunsTable) {
+            mockTaskRunsSelect();
+            return mockTaskRunsList;
+          }
+          return mockActiveTasks;
+        }),
       })),
     })),
     insert: jest.fn(() => ({
@@ -52,6 +72,14 @@ jest.mock('../../db/client', () => {
           }
         }),
       })),
+    })),
+    delete: jest.fn((table?: any) => ({
+      where: jest.fn(async (expr: any) => {
+        const { taskRuns: mockTaskRunsTable } = require('../../db/schema');
+        if (table === mockTaskRunsTable) {
+          mockTaskRunsDelete(expr);
+        }
+      }),
     })),
   };
 
@@ -82,7 +110,10 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
     mockTaskRunsInsert.mockClear();
     mockTaskRunsUpdate.mockClear();
     mockTasksUpdate.mockClear();
+    mockTaskRunsSelect.mockClear();
+    mockTaskRunsDelete.mockClear();
     mockActiveTasks = [];
+    mockTaskRunsList = [];
 
     // Explicitly unset backend server credentials (simulating pure standalone mode)
     useConfigStore.setState({
@@ -255,12 +286,28 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
       created_at: Date.now() - 20000,
     };
     mockActiveTasks = [checkinTask];
+    mockTaskRunsList = Array.from({ length: 28 }, (_, i) => ({
+      id: `run-${i}`,
+      task_id: 'vela-nudge',
+      started_at: 1000 + i,
+    }));
 
     useConfigStore.setState({ hasHydrated: false, taskHistoryRetention: 20 });
     const persistObj = useConfigStore.persist;
     const hasHydratedSpy = jest.spyOn(persistObj, 'hasHydrated').mockReturnValue(false);
-    const rehydrateSpy = jest.spyOn(persistObj, 'rehydrate').mockImplementation(async () => {
-      useConfigStore.setState({ hasHydrated: true, taskHistoryRetention: 25 });
+    let resolveRehydrate!: () => void;
+    let rehydrateSpy: jest.SpyInstance;
+    const rehydrateStarted = new Promise<void>((resolve) => {
+      rehydrateSpy = jest.spyOn(persistObj, 'rehydrate').mockImplementation(
+        () =>
+          new Promise<void>((res) => {
+            resolveRehydrate = () => {
+              useConfigStore.setState({ hasHydrated: true, taskHistoryRetention: 25 });
+              res();
+            };
+            resolve();
+          })
+      );
     });
 
     (checkinScheduler.isCheckinSchedulerTask as unknown as jest.Mock).mockReturnValueOnce(true);
@@ -269,13 +316,24 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
       reason: 'Suppressed for test',
     });
 
-    const result = await executeVelaBackgroundTask({});
+    const executionPromise = executeVelaBackgroundTask({});
+    await rehydrateStarted;
+
+    // Before hydration resolves, pruning must not have queried or deleted task runs.
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    resolveRehydrate();
+    const result = await executionPromise;
+
     expect(result).toBe(BackgroundTask.BackgroundTaskResult.Success);
-    expect(rehydrateSpy).toHaveBeenCalled();
     expect(useConfigStore.getState().taskHistoryRetention).toBe(25);
+    expect(mockTaskRunsSelect).toHaveBeenCalledTimes(1);
+    expect(mockTaskRunsDelete).toHaveBeenCalledTimes(1);
+    expect(inArray).toHaveBeenCalledWith(taskRuns.id, ['run-2', 'run-1', 'run-0']);
 
     hasHydratedSpy.mockRestore();
-    rehydrateSpy.mockRestore();
+    rehydrateSpy!.mockRestore();
   });
 
   it('pauses task with null next_run when cron expression never matches a calendar date', async () => {
