@@ -6,6 +6,7 @@ import uuid
 from fastapi import WebSocket, WebSocketDisconnect, status
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from utils import env_keys
 from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
@@ -13,7 +14,7 @@ logger = StructuredLogger("OmniGateway")
 
 
 async def handle_omni_session(websocket: WebSocket, token: str | None = None):
-    expected_key = os.getenv("VELA_API_KEY", "vela5012")
+    expected_key = os.getenv(env_keys.VELA_API_KEY, "vela5012")
     if (
         not expected_key
         or expected_key.startswith("your_")

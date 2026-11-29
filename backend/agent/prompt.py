@@ -7,6 +7,7 @@ from agent.registry import AGENT_REGISTRY
 from agent.state import AgentState
 from db.models import Conversation, Experience, MemoryVector, SystemPromptFragment
 from db.session import get_db_session
+from utils import env_keys
 from utils.llm import get_embeddings
 
 MAIN_PROMPT = """[Metadata]
@@ -87,7 +88,7 @@ def build_context(state: AgentState) -> str:
     if not db_conv_id or db_conv_id == "conv-123":
         return ""
         
-    api_key = os.getenv("GOOGLE_API_KEY", "")
+    api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
     if not api_key or api_key.startswith("your_"):
         return ""
         

@@ -20,7 +20,8 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 | ARC-011 | P0 | Reconcile conflicting standards: map vs certified contract. | two authoritative standards disagree | docs | **done (R7)** — certified contract declared authoritative; map aligned; ADR-0008. Residual 42 `utils -> store` edges are permitted by the certified contract. |
 | ARC-012 | P0 | Jest cannot transform zod v4 ESM used by `ai`/`@ai-sdk`, making 11 suites (and full CI) red. | full CI red before fix | `client/package.json` jest config | **done (R4)** |
 | ARC-013 | P1 | Canonicalize `nowMs` (4 copies across metrics modules) and `fetchWithTimeout` (2 copies) behind red-first guards. | duplicate symbol scan | utils/metrics modules, history, streamController | **done (R5)** |
-| ARC-014 | P1 | Consolidate backend `os.getenv` reads (~30 sites, 15+ keys) into one pydantic-settings source. Needs decision on read-time vs import-time semantics. | env scatter audit | backend | pending confirmation |
+| ARC-014 | P1 | Authoritative env-key registry: 29 keys / 61 reads migrated to `utils/env_keys.py` with a red-proven CI guard. Defaults and read timing intentionally unchanged. | env scatter audit | backend | **done (R9)** |
+| ARC-015 | P1 | Consolidate env *defaults and read timing* into one settings object. Still needs a decision: import-time singleton breaks tests that patch `os.environ` mid-test. | remaining backend config entropy | backend | pending confirmation |
 
 ## PENDING CONFIRMATION (needs product/architecture decision)
 
@@ -28,4 +29,4 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 |---|---|---|
 | ~~PC-001~~ | Contained by R8: cycle formally approved in ADR-0009 and bounded by a red-proven guard. Full removal still needs a decision between a store-accessor injection (shared mutable state) and an orchestration-module API migration (~10 mocks). | No longer an unapproved cycle; removal remains optional follow-up. |
 | ~~PC-002~~ | Resolved by ARC-011/R7: certified contract governs; map no longer asserts a conflicting ban. | No user decision needed. |
-| PC-003 | Backend settings consolidation: ~30 `os.getenv` reads across 15+ modules, often at call time. Need to decide whether a single pydantic-settings object may be read at import time (changes test/mock semantics) or must be refreshed per call. | `backend/agent/main.py`, `utils/llm.py`, `utils/auth_gate.py`, `db/storage.py`, etc. |
+| PC-003 | Backend settings consolidation (ARC-015): can a single pydantic-settings object be resolved at import time? That changes tests that patch `os.environ` mid-test; a per-call refresh keeps semantics but is not a singleton. Need a decision. | `backend/agent/main.py`, `utils/llm.py`, `utils/auth_gate.py`, `db/storage.py`, etc. |

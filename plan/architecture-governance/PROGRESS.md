@@ -142,6 +142,19 @@
 - Verification: guard passes on the real tree; acceptance criterion now reads
   "no *unapproved* cycles" and is satisfied with growth contained.
 
+### Round 9 — Authoritative backend env-key vocabulary (2026-11-29)
+
+**Status:** `done`
+
+- `backend/utils/env_keys.py` now holds all 29 env key literals; a codemod migrated
+  61 literal reads across 23 backend files to `env_keys.<KEY>` without changing
+  defaults or read timing.
+- Red-first guard `backend/tests/test_env_key_registry.py` fails on any literal env
+  read outside the registry, on stale registry entries, and on name/value drift.
+  Proven red by injecting a `SENTINEL_NEW_KEY` read, then restoring the file.
+- Verification: backend CI stack green (pytest 118.5s incl. 3 new tests, ruff 0.4s).
+- Decision recorded in `docs/adr/0010-backend-env-key-registry.md`.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -171,3 +184,4 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 6 | Canonical E2E flag reader | f438d9d | red→green guard + 52 jest + full CI green (9 steps) | done |
 | 7 | Single authoritative dependency-rule source | c022111 | docs alignment + ADR-0008 | done |
 | 8 | Approved, bounded cycle exception | pending | red-proven cycle guard + ADR-0009 | done |
+| 9 | Backend env-key registry | pending | red-proven registry guard + backend CI green | done |

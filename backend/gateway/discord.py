@@ -1,10 +1,14 @@
-import discord
-import os
 import asyncio
+import os
+
+import discord
 from langchain_core.messages import HumanMessage
+
 from agent.graph import graph
-from utils.logger import StructuredLogger
 from db.database import PostgresDB
+from utils import env_keys
+from utils.logger import StructuredLogger
+
 
 class DiscordGateway:
     def __init__(self, db: PostgresDB):
@@ -58,7 +62,7 @@ class DiscordGateway:
                     self.logger.error("Error handling Discord message", error=str(e))
 
     async def start(self):
-        token = os.getenv("DISCORD_BOT_TOKEN")
+        token = os.getenv(env_keys.DISCORD_BOT_TOKEN)
         if not token or token == "your_discord_bot_token" or token == "mock_token":
             self.logger.warning("DISCORD_BOT_TOKEN is not set or is mock. Discord gateway will not start.")
             return

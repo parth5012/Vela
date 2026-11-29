@@ -1,11 +1,13 @@
 import asyncio
 import json
 import os
+
 from langchain_core.tools import tool
 
 from db.client import DBClient
 from db.models import SystemSetting
 from db.session import get_db_session
+from utils import env_keys
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("Notify")
@@ -34,7 +36,7 @@ def _ensure_firebase_initialized() -> bool:
         if firebase_admin._apps:
             return True
 
-        raw = os.getenv("FCM_SERVICE_ACCOUNT_JSON", "")
+        raw = os.getenv(env_keys.FCM_SERVICE_ACCOUNT_JSON, "")
         if not raw or not raw.strip():
             logger.error("FCM credentials missing: FCM_SERVICE_ACCOUNT_JSON not set")
             return False

@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any
-import urllib.request
 import urllib.error
+import urllib.request
+from typing import Any
+
+from utils import env_keys
 
 JUDGE_PROMPT_TEMPLATE = """You are an impartial, strict evaluation judge grading the response of an AI personal assistant (Vela).
 
@@ -62,7 +64,7 @@ def grade_with_openrouter_judge(
 
     Returns a dict with 'score', 'reasoning', and 'passed' keys.
     """
-    key = api_key or os.getenv("OPENROUTER_API_KEY")
+    key = api_key or os.getenv(env_keys.OPENROUTER_API_KEY)
     if not key:
         # Mock mode when OPENROUTER_API_KEY is not configured (e.g. PR CI or dry runs)
         return {
@@ -188,11 +190,12 @@ def run_nightly_live_eval(
     # Import FastAPI TestClient to get actual live/mock responses
     try:
         from fastapi.testclient import TestClient
+
         from agent.main import app
         client = TestClient(app)
         # NOTE: fallback must match agent/main.py's server-side default ("vela5012")
         # so in-process TestClient auth agrees when VELA_API_KEY is unset.
-        api_key = os.getenv("VELA_API_KEY", "vela5012")
+        api_key = os.getenv(env_keys.VELA_API_KEY, "vela5012")
         headers = {"Authorization": f"Bearer {api_key}"}
     except Exception as e:
         print(f"Warning: could not initialize TestClient ({e}), falling back to direct grading")

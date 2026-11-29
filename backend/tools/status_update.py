@@ -1,6 +1,9 @@
 import os
+
 import httpx
 from langchain_core.tools import tool
+
+from utils import env_keys
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("status_update_tool")
@@ -20,7 +23,7 @@ def send_status_message(chat_id: int, message: str) -> str:
     Returns:
         A confirmation string stating whether the message was sent successfully.
     """
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "mock_token")
+    token = os.getenv(env_keys.TELEGRAM_BOT_TOKEN, "mock_token")
     if not token or token == "mock_token":
         logger.info("Mock sending status message", chat_id=chat_id, status_text=message)
         return f"Mock status message sent: '{message}' to chat_id: {chat_id}"

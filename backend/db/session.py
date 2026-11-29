@@ -3,18 +3,20 @@ Database session management module.
 Configures the SQLAlchemy engine and provides a thread-safe context manager
 for handling session scopes, commits, rollbacks, and clean close operations.
 """
-
 import os
 import sys
 from contextlib import contextmanager
+
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import Session, sessionmaker
+
+from utils import env_keys
 
 load_dotenv(encoding="utf-8")
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-IS_TESTING = "pytest" in sys.modules or "unittest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST") is not None
+DATABASE_URL = os.getenv(env_keys.DATABASE_URL)
+IS_TESTING = "pytest" in sys.modules or "unittest" in sys.modules or os.getenv(env_keys.PYTEST_CURRENT_TEST) is not None
 
 if IS_TESTING:
     DATABASE_URL = "sqlite:///test_vela_backend.db"

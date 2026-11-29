@@ -1,11 +1,15 @@
-from telegram import Update, Bot
-from collections import deque
-from langchain_core.messages import HumanMessage, AIMessage
-from agent.graph import graph
-from utils.logger import StructuredLogger
-from db.database import PostgresDB
-import os
 import asyncio
+import os
+from collections import deque
+
+from langchain_core.messages import AIMessage, HumanMessage
+from telegram import Bot, Update
+
+from agent.graph import graph
+from db.database import PostgresDB
+from utils import env_keys
+from utils.logger import StructuredLogger
+
 
 def _get_message_text(content) -> str:
     if isinstance(content, str):
@@ -28,7 +32,7 @@ class TelegramGateway:
     def __init__(self, db: PostgresDB):
         self.logger = StructuredLogger("TelegramGateway")
         self.db = db
-        token = os.getenv("TELEGRAM_BOT_TOKEN", "mock_token")
+        token = os.getenv(env_keys.TELEGRAM_BOT_TOKEN, "mock_token")
         self.bot = Bot(token=token)
         self.processed_updates = set()
         self.update_history = deque(maxlen=1000)

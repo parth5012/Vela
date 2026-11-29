@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import os
 
+from utils import env_keys
+
 # ``db.session`` decides between the throwaway SQLite test database and the
 # configured DATABASE_URL at import time. Recording must never touch a real
 # database, so claim the pytest session marker before importing app modules.
-os.environ.setdefault("PYTEST_CURRENT_TEST", "corpus.regen")
+os.environ.setdefault(env_keys.PYTEST_CURRENT_TEST, "corpus.regen")
 
 import argparse
 import json

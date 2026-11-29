@@ -63,6 +63,7 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from utils import env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
 from utils.logger import StructuredLogger
@@ -431,7 +432,7 @@ def verify_api_key(request: Request, credentials: HTTPAuthorizationCredentials =
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authenticated"
         )
-    expected_key = os.getenv("VELA_API_KEY", "vela5012")
+    expected_key = os.getenv(env_keys.VELA_API_KEY, "vela5012")
     if not expected_key or expected_key.startswith("your_"):
         logger.error("Authentication failed: VELA_API_KEY is not configured on the server.")
         raise HTTPException(
@@ -895,7 +896,7 @@ async def chat_message(payload: MessagePayload):
             # Retrieve or create thread (offloaded to threadpool)
             normalized_id = normalize_thread_id(payload.thread_id)
 
-            is_eval = os.getenv("VELA_EVAL_MODE") == "1" or str(payload.thread_id).startswith("eval-")
+            is_eval = os.getenv(env_keys.VELA_EVAL_MODE) == "1" or str(payload.thread_id).startswith("eval-")
             thread_uuid, thread_title, thread_agent, experience_id = await asyncio.to_thread(
                 _init_sse_turn_sync,
                 normalized_id,
@@ -1544,15 +1545,14 @@ def oauth_google_authorize(
 
     client_config = {
         "web": {
-            "client_id": os.getenv("GOOGLE_CLIENT_ID", ""),
-            "client_secret": os.getenv("GOOGLE_CLIENT_SECRET", ""),
+            "client_id": os.getenv(env_keys.GOOGLE_CLIENT_ID, ""),
+            "client_secret": os.getenv(env_keys.GOOGLE_CLIENT_SECRET, ""),
             "auth_uri": "https://accounts.google.com/o/oauth2/auth",
             "token_uri": "https://oauth2.googleapis.com/token",
         }
     }
 
-    backend_redirect_uri = os.getenv(
-        "GOOGLE_REDIRECT_URI",
+    backend_redirect_uri = os.getenv(env_keys.GOOGLE_REDIRECT_URI,
         "http://localhost:8000/oauth/callback",
     )
 
@@ -1583,8 +1583,8 @@ def oauth_login(chat_id: int):
     logger.info("Generating Google OAuth login URL (legacy)", chat_id=chat_id)
     client_config = {
         "web": {
-            "client_id": os.getenv("GOOGLE_CLIENT_ID", "mock_id"),
-            "client_secret": os.getenv("GOOGLE_CLIENT_SECRET", "mock_secret"),
+            "client_id": os.getenv(env_keys.GOOGLE_CLIENT_ID, "mock_id"),
+            "client_secret": os.getenv(env_keys.GOOGLE_CLIENT_SECRET, "mock_secret"),
             "auth_uri": "https://accounts.google.com/o/oauth2/auth",
             "token_uri": "https://oauth2.googleapis.com/token"
         }
@@ -1592,7 +1592,7 @@ def oauth_login(chat_id: int):
     flow = Flow.from_client_config(
         client_config,
         scopes=SCOPES,
-        redirect_uri=os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/oauth/callback"),
+        redirect_uri=os.getenv(env_keys.GOOGLE_REDIRECT_URI, "http://localhost:8000/oauth/callback"),
         autogenerate_code_verifier=False,
     )
     authorization_url, state = flow.authorization_url(
@@ -1637,10 +1637,9 @@ def oauth_callback(code: str, state: str):
             raise HTTPException(status_code=400, detail="Invalid state parameter")
 
     # ── Exchange the authorization code for real tokens ──
-    client_id = os.getenv("GOOGLE_CLIENT_ID")
-    client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
-    backend_redirect_uri = os.getenv(
-        "GOOGLE_REDIRECT_URI",
+    client_id = os.getenv(env_keys.GOOGLE_CLIENT_ID)
+    client_secret = os.getenv(env_keys.GOOGLE_CLIENT_SECRET)
+    backend_redirect_uri = os.getenv(env_keys.GOOGLE_REDIRECT_URI,
         "http://localhost:8000/oauth/callback",
     )
 
@@ -2079,7 +2078,7 @@ def _get_redis_client():
     if _redis_rate_state["attempted"]:
         return _redis_rate_state["client"]
     _redis_rate_state["attempted"] = True
-    url = os.getenv("REDIS_URL", "")
+    url = os.getenv(env_keys.REDIS_URL, "")
     if not url:
         return None
     try:

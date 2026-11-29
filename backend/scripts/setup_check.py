@@ -6,10 +6,11 @@ Run this after `uv sync` to verify your environment is correctly configured.
 Usage:
     uv run python scripts/setup_check.py
 """
-
+import io
 import os
 import sys
-import io
+
+from utils import env_keys
 
 # Fix Windows console encoding for emoji output
 if sys.stdout.encoding != "utf-8":
@@ -46,11 +47,11 @@ def check_env_file():
 
 def check_database_connection():
     """Verify the database is reachable and has required tables."""
-    from sqlalchemy import create_engine, inspect, text
     from dotenv import load_dotenv
+    from sqlalchemy import create_engine, inspect, text
     load_dotenv(encoding="utf-8")
 
-    db_url = os.getenv("DATABASE_URL")
+    db_url = os.getenv(env_keys.DATABASE_URL)
     if not db_url or db_url.startswith("your_"):
         return False, "DATABASE_URL not configured"
 
@@ -87,7 +88,7 @@ def check_llm_provider():
     from dotenv import load_dotenv
     load_dotenv(encoding="utf-8")
 
-    google_key = os.getenv("GOOGLE_API_KEY")
+    google_key = os.getenv(env_keys.GOOGLE_API_KEY)
     if google_key and not google_key.startswith("your_"):
         return True, "Gemini (GOOGLE_API_KEY) configured"
 

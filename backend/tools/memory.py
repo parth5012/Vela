@@ -1,8 +1,11 @@
 import os
+
 from langchain_core.tools import tool
-from utils.llm import get_llm, get_embeddings
-from db.session import get_db_session
+
 from db.models import MemoryVector
+from db.session import get_db_session
+from utils import env_keys
+from utils.llm import get_embeddings, get_llm
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("MemoryTools")
@@ -35,7 +38,7 @@ def save_user_memory(conversation_id: str, fact: str) -> str:
     Returns:
         A confirmation status string confirming success.
     """
-    api_key = os.getenv("GOOGLE_API_KEY", "")
+    api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
     if not api_key or api_key.startswith("your_"):
         return "Failed to save memory: GOOGLE_API_KEY is not configured."
 
@@ -127,7 +130,7 @@ def delete_user_memory(conversation_id: str, fact: str) -> str:
     Returns:
         A confirmation status string.
     """
-    api_key = os.getenv("GOOGLE_API_KEY", "")
+    api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
     if not api_key or api_key.startswith("your_"):
         return "Failed to delete memory: GOOGLE_API_KEY not configured."
 
