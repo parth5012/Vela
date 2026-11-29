@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from utils import env_keys
+from utils import config, env_keys
 from utils.logger import StructuredLogger
 from utils.ulid import generate_ulid
 
@@ -36,8 +36,8 @@ def get_supabase_client():
     if _STORAGE_CLIENT_OVERRIDE is not None:
         return _STORAGE_CLIENT_OVERRIDE
 
-    supabase_url = os.getenv(env_keys.SUPABASE_URL)
-    supabase_key = os.getenv(env_keys.SUPABASE_SERVICE_ROLE_KEY) or os.getenv(env_keys.SUPABASE_KEY)
+    supabase_url = config.get(env_keys.SUPABASE_URL)
+    supabase_key = config.get(env_keys.SUPABASE_SERVICE_ROLE_KEY) or config.get(env_keys.SUPABASE_KEY)
 
     if not supabase_url or not supabase_key or supabase_key.startswith("your_"):
         return None
@@ -135,11 +135,11 @@ def upload_chat_attachment(
         except Exception as e:  # noqa: BLE001
             logger.error("Supabase Storage upload failed, falling back to mock storage", error=str(e), path=storage_path)
             _IN_MEMORY_STORAGE[storage_path] = file_bytes
-            supabase_url = os.getenv(env_keys.SUPABASE_URL, "https://mock.supabase.co")
+            supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
             signed_url = f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
     else:
         _IN_MEMORY_STORAGE[storage_path] = file_bytes
-        supabase_url = os.getenv(env_keys.SUPABASE_URL, "https://mock.supabase.co")
+        supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
         signed_url = f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
 
     now_ts = int(time.time() * 1000)
@@ -183,7 +183,7 @@ def create_signed_url(storage_path: str, ttl_seconds: int = DEFAULT_SIGNED_URL_T
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to mint signed URL via Supabase client", error=str(e), path=storage_path)
 
-    supabase_url = os.getenv(env_keys.SUPABASE_URL, "https://mock.supabase.co")
+    supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
     return f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
 
 

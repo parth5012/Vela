@@ -11,12 +11,12 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
-from utils import env_keys
+from utils import config, env_keys
 
 load_dotenv(encoding="utf-8")
 
-DATABASE_URL = os.getenv(env_keys.DATABASE_URL)
-IS_TESTING = "pytest" in sys.modules or "unittest" in sys.modules or os.getenv(env_keys.PYTEST_CURRENT_TEST) is not None
+DATABASE_URL = config.get(env_keys.DATABASE_URL)
+IS_TESTING = "pytest" in sys.modules or "unittest" in sys.modules or config.get(env_keys.PYTEST_CURRENT_TEST) is not None
 
 if IS_TESTING:
     DATABASE_URL = "sqlite:///test_vela_backend.db"

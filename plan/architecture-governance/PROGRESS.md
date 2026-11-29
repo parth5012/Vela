@@ -171,6 +171,25 @@
 - Verification: 49 Jest tests across 5 suites, `tsc --noEmit`, `arch:check`,
   targeted eslint (0 errors) clean.
 
+### Round 11 — Live settings read path (2026-11-29)
+
+**Status:** `done`
+
+- User chose option B from the decision brief: read fresh on each use, keep all
+  current defaults and test-mocking behavior.
+- `backend/utils/config.py#get()` is now the only production env read path; 62
+  reads across 23 files migrated (including three dynamic-key reads in
+  `scripts/setup_check.py`).
+- The helper forwards one argument when no default is supplied, so existing
+  `patch("...os.getenv")` lambdas with a one-arg signature keep working (proved
+  by `test_carbonvoice.py::test_get_google_credentials_fallback`).
+- Red-first guard added: direct `os.getenv`/`os.environ.get` in production code
+  fails the test. Proven red with an injected direct read, then restored.
+- Cleaned 11 stray `\r` characters in `agent/graph.py` that made ruff's line
+  numbering disagree with git's and produced a false gate finding.
+- Verification: backend CI stack green (pytest 83.5s, ruff 0.4s). ADR-0011 records
+  the decision.
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
@@ -202,4 +221,5 @@ test/mock semantics and therefore needs an explicit decision before execution.
 | 8 | Approved, bounded cycle exception | c00fa43 | red-proven cycle guard + ADR-0009 | done |
 | 9 | Backend env-key registry | 25d5aa3 | red-proven registry guard + full CI green (9 steps) | done |
 | 10 | Single UUID v4 generator | 5d8c4c2 | red→green guard + 49 jest + full CI green (9 steps) | done |
-| 9 guards | Anti-regression checks | — | duplication (8), cycles (1), env keys (3), arch backend/client, full CI | active |
+| 11 | Live settings read path | pending | red-proven guard + backend CI green | done |
+| 9 guards | Anti-regression checks | — | duplication (8), cycles (1), env keys (4), arch backend/client, full CI | active |

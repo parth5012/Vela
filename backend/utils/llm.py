@@ -10,7 +10,7 @@ from langchain_openai import ChatOpenAI
 from langchain_openrouter import ChatOpenRouter
 from langchain_voyageai import VoyageAIEmbeddings
 
-from utils import env_keys
+from utils import config, env_keys
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("llm_fallback")
@@ -109,7 +109,7 @@ def get_llm():
             return _LLM_PROVIDER_OVERRIDE()
         return _LLM_PROVIDER_OVERRIDE
 
-    google_api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
+    google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     primary_llm = ChatGoogleGenerativeAI(
         model="gemini-2.5-flash",
         google_api_key=google_api_key,
@@ -119,7 +119,7 @@ def get_llm():
 
     fallbacks = []
 
-    groq_api_key = os.getenv(env_keys.GROQ_API_KEY, "")
+    groq_api_key = config.get(env_keys.GROQ_API_KEY, "")
     if groq_api_key and not groq_api_key.startswith("your_"):
         fallbacks.append(
             ChatGroq(
@@ -130,7 +130,7 @@ def get_llm():
             )
         )
 
-    openrouter_api_key = os.getenv(env_keys.OPENROUTER_API_KEY, "")
+    openrouter_api_key = config.get(env_keys.OPENROUTER_API_KEY, "")
     if openrouter_api_key and not openrouter_api_key.startswith("your_"):
         fallbacks.append(
             ChatOpenRouter(
@@ -143,7 +143,7 @@ def get_llm():
             )
         )
 
-    cohere_api_key = os.getenv(env_keys.COHERE_API_KEY, "")
+    cohere_api_key = config.get(env_keys.COHERE_API_KEY, "")
     if cohere_api_key and not cohere_api_key.startswith("your_"):
         fallbacks.append(
             ChatCohere(
@@ -155,13 +155,13 @@ def get_llm():
             )
         )
 
-    liquid_api_key = os.getenv(env_keys.LIQUID_API_KEY, "")
+    liquid_api_key = config.get(env_keys.LIQUID_API_KEY, "")
     if liquid_api_key and not liquid_api_key.startswith("your_"):
         fallbacks.append(
             ChatOpenAI(
-                model=os.getenv(env_keys.LIQUID_MODEL, "lfm-d1"),
+                model=config.get(env_keys.LIQUID_MODEL, "lfm-d1"),
                 api_key=liquid_api_key,
-                base_url=os.getenv(env_keys.LIQUID_BASE_URL, "https://api.liquid.ai/v1"),
+                base_url=config.get(env_keys.LIQUID_BASE_URL, "https://api.liquid.ai/v1"),
                 callbacks=[FallbackLoggingHandler()],
                 max_retries=3,
             )
@@ -178,7 +178,7 @@ def get_embeddings():
             return _EMBEDDINGS_OVERRIDE()
         return _EMBEDDINGS_OVERRIDE
 
-    google_api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
+    google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     primary_emb = GoogleGenerativeAIEmbeddings(
         model="models/gemini-embedding-2",
         api_key=google_api_key,
@@ -187,7 +187,7 @@ def get_embeddings():
 
     embeddings_list = [primary_emb]
 
-    voyage_api_key = os.getenv(env_keys.VOYAGE_API_KEY, "")
+    voyage_api_key = config.get(env_keys.VOYAGE_API_KEY, "")
     if voyage_api_key and not voyage_api_key.startswith("your_"):
         embeddings_list.append(
             VoyageAIEmbeddings(
@@ -195,7 +195,7 @@ def get_embeddings():
             )
         )
 
-    jina_api_key = os.getenv(env_keys.JINA_API_KEY, "")
+    jina_api_key = config.get(env_keys.JINA_API_KEY, "")
     if jina_api_key and not jina_api_key.startswith("your_"):
         embeddings_list.append(
             JinaEmbeddings(

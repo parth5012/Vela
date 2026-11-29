@@ -1,5 +1,4 @@
 import json
-import os
 import re
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -14,7 +13,7 @@ from db.models import Conversation, Experience
 from db.session import get_db_session
 from skills import skills
 from tools import tools_list
-from utils import env_keys
+from utils import config, env_keys
 from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
@@ -165,7 +164,7 @@ def _normalize_content(content) -> str:
 
 
 async def chatbot_node(state: AgentState) -> dict:
-    api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
+    api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     response_msg = None
     
     # Extract the user's human message from history
@@ -214,17 +213,17 @@ async def chatbot_node(state: AgentState) -> dict:
 
             llm = get_llm().bind_tools(allowed_tools or tools_list)
             system_prompt = await build_system_prompt(state)
-            chunks = []
-            async for chunk in llm.astream(
-                [SystemMessage(content=system_prompt)] + list(state["messages"])
-            ):
-                chunks.append(chunk)
-            if chunks:
-                response_msg = chunks[0]
-                for chunk in chunks[1:]:
-                    response_msg += chunk
-            else:
-                response_msg = AIMessage(content="")
+            chunks = []
+            async for chunk in llm.astream(
+                [SystemMessage(content=system_prompt), *state["messages"]]
+            ):
+                chunks.append(chunk)
+            if chunks:
+                response_msg = chunks[0]
+                for chunk in chunks[1:]:
+                    response_msg += chunk
+            else:
+                response_msg = AIMessage(content="")
         except RuntimeError as e:
             if (
                 "script exhausted" in str(e).lower()
@@ -251,7 +250,7 @@ async def chatbot_node(state: AgentState) -> dict:
     # T3 transaction rule: no session.commit() here; get_db_session owns it.
     db_conv_id = state.get("db_conv_id")
     # In eval mode or if conv_id starts with eval-, bypass persistent Experience creation to avoid memory DB pollution
-    if os.getenv(env_keys.VELA_EVAL_MODE) == "1" or str(db_conv_id).startswith("eval-"):
+    if config.get(env_keys.VELA_EVAL_MODE) == "1" or str(db_conv_id).startswith("eval-"):
         db_conv_id = None
     is_tool_call = bool(getattr(response_msg, "tool_calls", None))
     experience_id = state.get("experience_id")
@@ -295,7 +294,7 @@ async def chatbot_node(state: AgentState) -> dict:
 
 def get_tool_node():
     """Returns the ToolNode for the workflow, wrapping with dry-run/mock interceptor in eval mode."""
-    if os.getenv(env_keys.VELA_EVAL_MODE) == "1" or os.getenv(env_keys.VELA_TOOL_MODE) == "dry_run":
+    if config.get(env_keys.VELA_EVAL_MODE) == "1" or config.get(env_keys.VELA_TOOL_MODE) == "dry_run":
         def dry_run_tool_executor(state: AgentState):
             messages = state["messages"]
             last_message = messages[-1]

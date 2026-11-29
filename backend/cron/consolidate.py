@@ -4,7 +4,7 @@ from typing import List, Tuple
 from cron.briefing import run_daily_briefing
 from db.models import Experience, SystemPromptFragment, utcnow_naive
 from db.session import get_db_session
-from utils import env_keys
+from utils import config, env_keys
 from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
@@ -99,7 +99,7 @@ def run_self_improvement(max_batches: int = MAX_CONSOLIDATION_BATCHES) -> str:
         A status string detailing the result of the consolidation.
     """
     logger.info("Starting run_self_improvement nightly cron job")
-    api_key = os.getenv(env_keys.GOOGLE_API_KEY, "")
+    api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     if not api_key or api_key.startswith("your_"):
         logger.warning("GOOGLE_API_KEY is not set or is mock. Skipping consolidation.")
         return "Consolidation skipped: GOOGLE_API_KEY not configured."

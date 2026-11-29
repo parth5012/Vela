@@ -1,7 +1,6 @@
 import asyncio
-import os
 
-from utils import env_keys
+from utils import config, env_keys
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("Concurrency")
@@ -11,7 +10,7 @@ _semaphore = None
 def get_stream_semaphore() -> asyncio.Semaphore:
     global _semaphore
     if _semaphore is None:
-        limit_str = os.getenv(env_keys.MAX_CONCURRENT_STREAMS, "2")
+        limit_str = config.get(env_keys.MAX_CONCURRENT_STREAMS, "2")
         try:
             limit = int(limit_str)
         except ValueError:

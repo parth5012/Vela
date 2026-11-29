@@ -12,7 +12,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from utils import env_keys
+from utils import config, env_keys
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
 
@@ -80,8 +80,8 @@ def ensure_google_auth(
         return AUTH_REQUIRED
 
     # 2. Build Credentials object
-    client_id = os.getenv(env_keys.GOOGLE_CLIENT_ID)
-    client_secret = os.getenv(env_keys.GOOGLE_CLIENT_SECRET)
+    client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
+    client_secret = config.get(env_keys.GOOGLE_CLIENT_SECRET)
 
     if not client_id or not client_secret:
         logger.error("GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET not set")

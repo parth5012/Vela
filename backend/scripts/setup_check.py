@@ -10,7 +10,7 @@ import io
 import os
 import sys
 
-from utils import env_keys
+from utils import config, env_keys
 
 # Fix Windows console encoding for emoji output
 if sys.stdout.encoding != "utf-8":
@@ -36,7 +36,7 @@ def check_env_file():
     warnings = []
 
     for var, description in required.items():
-        value = os.getenv(var)
+        value = config.get(var)
         if not value or value.startswith("your_"):
             missing.append((var, description))
         elif var == "VELA_API_KEY" and value == "vela5012":
@@ -51,7 +51,7 @@ def check_database_connection():
     from sqlalchemy import create_engine, inspect, text
     load_dotenv(encoding="utf-8")
 
-    db_url = os.getenv(env_keys.DATABASE_URL)
+    db_url = config.get(env_keys.DATABASE_URL)
     if not db_url or db_url.startswith("your_"):
         return False, "DATABASE_URL not configured"
 
@@ -88,13 +88,13 @@ def check_llm_provider():
     from dotenv import load_dotenv
     load_dotenv(encoding="utf-8")
 
-    google_key = os.getenv(env_keys.GOOGLE_API_KEY)
+    google_key = config.get(env_keys.GOOGLE_API_KEY)
     if google_key and not google_key.startswith("your_"):
         return True, "Gemini (GOOGLE_API_KEY) configured"
 
     fallbacks = ["GROQ_API_KEY", "OPENROUTER_API_KEY", "COHERE_API_KEY"]
     for key in fallbacks:
-        val = os.getenv(key)
+        val = config.get(key)
         if val and not val.startswith("your_"):
             return True, f"{key} configured (no primary Gemini key)"
 
@@ -157,7 +157,7 @@ def main():
         "GOOGLE_CLIENT_ID": "Google OAuth (Gmail/Calendar)",
     }
     for var, feature in optional.items():
-        val = os.getenv(var)
+        val = config.get(var)
         if val and not val.startswith("your_"):
             print(f"  ✓ {feature} — enabled")
         else:

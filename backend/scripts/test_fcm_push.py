@@ -26,7 +26,7 @@ import argparse
 import os
 import sys
 
-from utils import env_keys
+from utils import config, env_keys
 
 # Ensure backend/ is on sys.path when run as `python scripts/test_fcm_push.py`
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -85,7 +85,7 @@ def main() -> int:
         print(f"[info] Using explicit token (prefix): {token[:20]}...  len={len(token)}")
     else:
         # Show DB URL host for sanity (never print full URL)
-        db_url = os.getenv(env_keys.DATABASE_URL, "")
+        db_url = config.get(env_keys.DATABASE_URL, "")
         if not db_url:
             print("[error] DATABASE_URL not set. Cannot read token from DB.", file=sys.stderr)
             print("       Set it in backend/.env or export it before running.", file=sys.stderr)
@@ -124,7 +124,7 @@ def main() -> int:
         return 0
 
     # Credentials check (skip for dry-run)
-    raw_creds = os.getenv(env_keys.FCM_SERVICE_ACCOUNT_JSON, "")
+    raw_creds = config.get(env_keys.FCM_SERVICE_ACCOUNT_JSON, "")
     if not raw_creds or not raw_creds.strip():
         print("[error] FCM_SERVICE_ACCOUNT_JSON not set — Firebase cannot initialize.", file=sys.stderr)
         print("       See backend/.env.example and docs/wayfinder/130-fcm-verification.md § Prerequisites.", file=sys.stderr)

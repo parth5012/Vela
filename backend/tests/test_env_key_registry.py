@@ -46,3 +46,15 @@ def test_registry_has_no_stale_keys():
 
 def test_registry_names_match_values():
     assert all(name == value for name, value in REGISTRY_KEYS.items())
+
+
+def test_all_env_reads_go_through_config():
+    """config.get reads live values on every call; direct os reads would drift."""
+    violations = []
+    for path in production_sources():
+        if path.name == "config.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"os\.getenv\(|os\.environ\.get\(", text):
+            violations.append(str(path.relative_to(BACKEND_DIR)))
+    assert not violations, f"Use config.get(...) in: {sorted(violations)}"

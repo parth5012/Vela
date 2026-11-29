@@ -2,7 +2,7 @@ import os
 
 from langchain_core.tools import tool
 
-from utils import env_keys
+from utils import config, env_keys
 
 try:
     from e2b_code_interpreter import Sandbox
@@ -32,7 +32,7 @@ def run_python_code(code: str) -> str:
     Returns:
         A string containing the stdout/stderr of the execution or the error message.
     """
-    api_key = os.getenv(env_keys.E2B_API_KEY, "").strip()
+    api_key = config.get(env_keys.E2B_API_KEY, "").strip()
     if not api_key:
         return f"Mock execution output for code: {code[:30]}..."
 
