@@ -10,6 +10,7 @@ import {
   getE2EDb,
   getE2ERawDb,
 } from './e2eAdapter';
+import { isE2EEnabled } from '../utils/e2eConfig';
 
 export { isE2E, resetE2EDatabase };
 
@@ -62,7 +63,7 @@ export function _resetInitPromiseForTest(): void {
 }
 
 export function initializeDatabase(): Promise<void> {
-  const isE2EActive = isE2E || process.env.EXPO_PUBLIC_E2E === '1';
+  const isE2EActive = isE2E || isE2EEnabled();
   if (isE2EActive && !expoDbInstance) {
     if (initPromise) {
       return initPromise;

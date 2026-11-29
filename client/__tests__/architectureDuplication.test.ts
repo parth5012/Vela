@@ -22,6 +22,10 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+function productionSources(): string[] {
+  return SOURCE_DIRS.flatMap((dir) => sourceFiles(dir));
+}
+
 function declarations(symbol: string): string[] {
   const pattern = new RegExp(
     `(?:export\\s+)?(?:async\\s+)?function\\s+${symbol}\\s*\\(|(?:export\\s+)?const\\s+${symbol}\\s*=`,
@@ -58,5 +62,12 @@ describe('canonical implementation guards', () => {
 
   it('has a single fetch-with-timeout helper', () => {
     expect(declarations('fetchWithTimeout')).toEqual(['utils/fetchWithTimeout.ts']);
+  });
+
+  it('reads EXPO_PUBLIC_E2E only in the canonical config module', () => {
+    const readers = productionSources().filter((file) =>
+      fs.readFileSync(path.join(CLIENT_ROOT, file), 'utf8').includes('process.env.EXPO_PUBLIC_E2E'),
+    );
+    expect(readers).toEqual(['utils/e2eConfig.ts']);
   });
 });

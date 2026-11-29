@@ -14,7 +14,7 @@ Priority: P0 (cycle/contract violation) > P1 (duplication/deep-module) > P2 (con
 | ARC-005 | P1 | Deduplicate `normalizeBaseUrl` into a single shared utility; migrate `db/checkinRepository.ts` and `utils/journal.ts`. | duplicate symbol | db, utils, tests | **done (R2)** |
 | ARC-010 | P1 | Permanent Jest guard asserting one authoritative declaration per shared helper (red→green). | enforceable architecture | `__tests__/architectureDuplication.test.ts` | **done (R2)** |
 | ARC-006 | P1 | Extract shared WebView `handleScriptError` and `sendHeight` snippets into `utils/webViewBridge.ts`. `showError` intentionally kept separate (different semantics). | exact clone scan | components/chat, utils | **done (R3)** |
-| ARC-007 | P2 | Centralize `EXPO_PUBLIC_E2E` into one config module; eliminate scattered reads. | env scatter | app, db, utils | pending |
+| ARC-007 | P2 | Centralize `EXPO_PUBLIC_E2E` into one config module; eliminate scattered reads. | env scatter | app, db, utils | **done (R6)** |
 | ARC-008 | P2 | Audit `client/utils` forwarding modules — `utils/transcription/index.ts` kept: legitimate barrel facade for a 6-file subpackage. | forwarding module | utils | retired (no change) |
 | ARC-009 | P2 | Verify `e2e/loader.ts` vs `e2e/ui/e2e.ts` seed helpers — retired: in-app hook vs Playwright wrapper, distinct layers. | duplicate symbols | e2e | retired (no change) |
 | ARC-011 | P0 | Reconcile conflicting standards: `plan/repo-organization-map.md` bans `utils/* -> store/*` (42 edges) while certified `ARCHITECTURE_CONTRACT.md` and depcruise config do not. Needs a decision; do not silently weaken the ban. | two authoritative standards disagree | docs, utils, store | pending confirmation |

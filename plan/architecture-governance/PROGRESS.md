@@ -101,19 +101,35 @@
 - Verification: 89 Jest tests pass (8 suites), `tsc --noEmit`, `arch:check`, targeted
   eslint clean; **full CI green again** (9 steps, 285.7s).
 
+### Round 6 — Canonical E2E flag reader (2026-11-27)
+
+**Status:** `done`
+
+- Red guard added: exactly one production file may read `process.env.EXPO_PUBLIC_E2E`.
+  It failed with the three live readers (`app/_layout.tsx`, `db/e2eAdapter.ts`, `db/client.ts`).
+- New `utils/e2eConfig.ts` is the sole reader. It exposes live `isE2EEnabled()` for
+  call-time checks and a module-load `isE2E` snapshot for build-time dead-code branches;
+  both derive from the same literal.
+- All three readers migrated. `db/client.ts` keeps its live re-check via `isE2EEnabled()`
+  so late env assignment in tests still behaves exactly as before.
+- Verification: 52 Jest tests across 5 suites (incl. e2eLoader, e2eSqliteAdapter, db),
+  tsc, arch:check, targeted eslint clean; **full CI green** (9 steps, 275.0s).
+
 ## Convergence summary
 
 | Metric | Round 0 | Now |
 |---|---|---|
 | Exact duplicate function bodies (client/backend) | 1 | **0** |
 | Flagged duplicate helper declarations | 8 clusters | **0 guarded clusters** |
-| Machine-enforceable anti-duplication guards | 0 | **6** (in `architectureDuplication.test.ts`) |
+| Machine-enforceable anti-duplication guards | 0 | **7** (in `architectureDuplication.test.ts`) |
+| Production readers of `EXPO_PUBLIC_E2E` | 3 | **1** (`utils/e2eConfig.ts`) |
 | Full CI | red (zod ESM) | **green (9/9 steps)** |
 | Backend import cycles | 0 | 0 |
 
-Remaining work is limited to the two pending-confirmation decisions in `TASK_POOL.md`
-(PC-001 runtime hydration cycle, PC-002 utils→store standard conflict) plus the
-backend env-settings consolidation, which is a broad migration requiring a decision.
+Remaining work is limited to pending-confirmation decisions in `TASK_POOL.md`
+(PC-001 runtime hydration cycle, PC-002 utils→store standard conflict,
+PC-003 backend settings consolidation). Each changes a documented contract or
+test/mock semantics and therefore needs an explicit decision before execution.
 
 ## Ledger of completed rounds
 
@@ -124,4 +140,5 @@ backend env-settings consolidation, which is a broad migration requiring a decis
 | 2 | Canonical URL/timestamp helpers | 41e1346 | red→green guard + 54 jest + tsc + arch | done |
 | 3 | Canonical WebView bridge | f16eb6c | red→green guard + 11 jest + tsc + arch | done |
 | 4 | Jest zod transform fix | 0efdebb | full CI green (9 steps) | done |
-| 5 | Canonical clock/fetch helpers | pending | 89 jest + full CI green (9 steps) | done |
+| 5 | Canonical clock/fetch helpers | d2df366 | 89 jest + full CI green (9 steps) | done |
+| 6 | Canonical E2E flag reader | pending | red→green guard + 52 jest + full CI green (9 steps) | done |
