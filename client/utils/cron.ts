@@ -4,8 +4,7 @@
  */
 
 const PRESETS = new Set(['15m', '1h', '12h', '24h', 'weekly']);
-const MINUTES_PER_DAY = 24 * 60;
-const MAX_ITERATIONS = 5 * 366 * MINUTES_PER_DAY;
+const MAX_SEARCH_MS = 8 * 366 * 24 * 60 * 60 * 1000;
 
 export function isCronRule(rule: string): boolean {
   if (!rule || typeof rule !== 'string') return false;
@@ -117,6 +116,10 @@ export function isValidCron(expression: string): boolean {
   return true;
 }
 
+/**
+ * Calculates the next UTC matching timestamp (Unix epoch ms) strictly after `fromTimestamp`,
+ * bounded to an 8-year horizon so impossible expressions (e.g. Feb 31) return `null`.
+ */
 export function calculateNextCronRun(expression: string, fromTimestamp: number): number | null {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== 5) {
@@ -144,15 +147,14 @@ export function calculateNextCronRun(expression: string, fromTimestamp: number):
   candidate.setUTCSeconds(0, 0);
   candidate.setUTCMinutes(candidate.getUTCMinutes() + 1);
 
-  let iterations = 0;
+  const maxTimestamp = fromTimestamp + MAX_SEARCH_MS;
 
-  while (iterations < MAX_ITERATIONS) {
+  while (candidate.getTime() <= maxTimestamp) {
     const month = candidate.getUTCMonth() + 1;
     if (!monthSet.has(month)) {
       // Advance to next month start
       candidate.setUTCMonth(candidate.getUTCMonth() + 1, 1);
       candidate.setUTCHours(0, 0, 0, 0);
-      iterations += MINUTES_PER_DAY * 28;
       continue;
     }
 
@@ -169,21 +171,18 @@ export function calculateNextCronRun(expression: string, fromTimestamp: number):
     if (!dayMatch) {
       candidate.setUTCDate(candidate.getUTCDate() + 1);
       candidate.setUTCHours(0, 0, 0, 0);
-      iterations += MINUTES_PER_DAY;
       continue;
     }
 
     const hour = candidate.getUTCHours();
     if (!hourSet.has(hour)) {
       candidate.setUTCHours(candidate.getUTCHours() + 1, 0, 0, 0);
-      iterations += 60;
       continue;
     }
 
     const minute = candidate.getUTCMinutes();
     if (!minuteSet.has(minute)) {
       candidate.setUTCMinutes(candidate.getUTCMinutes() + 1);
-      iterations++;
       continue;
     }
 
