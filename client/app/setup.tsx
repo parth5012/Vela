@@ -25,6 +25,7 @@ import {
   DEFAULT_CLOUD_PROVIDERS,
 } from '../store/useConfigStore';
 import { syncHistoryWithBackend } from '../utils/history';
+import { BACKEND_HEALTH_TIMEOUT_MS } from '../utils/healthProbe';
 import { testProviderConnection } from '../utils/providers/models';
 import {
   requestPermission,
@@ -303,14 +304,14 @@ export default function SetupScreen() {
     }
     formattedUrl = formattedUrl.replace(/\/+$/, '');
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), BACKEND_HEALTH_TIMEOUT_MS);
+
     try {
       if (isMounted.current) {
         setIsTesting(true);
         setError('');
       }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const response = await fetch(`${formattedUrl}/health`, {
         method: 'GET',
@@ -352,9 +353,10 @@ export default function SetupScreen() {
         }
       }
     } catch (err: any) {
+      clearTimeout(timeoutId);
       if (isMounted.current) {
         if (err.name === 'AbortError') {
-          setError('Connection timed out. Please verify your URL and network.');
+          setError('Connection timed out. The server may still be waking up; please try again.');
         } else {
           setError(err.message || 'Failed to connect. Please check URL and credentials.');
         }

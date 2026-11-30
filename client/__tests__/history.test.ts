@@ -178,4 +178,28 @@ describe('syncHistoryWithBackend', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://api.param.local/chat/threads', expect.any(Object));
     expect(useChatStore.getState().threads).toEqual(mockThreads);
   });
+
+  it('waits through a backend cold start instead of aborting at 15s', async () => {
+    jest.useFakeTimers();
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFetch: (response: unknown) => void = () => {};
+    globalThis.fetch = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    }) as any;
+
+    try {
+      const pending = syncHistoryWithBackend('https://api.vela.local', 'test-key');
+      await Promise.resolve();
+      jest.advanceTimersByTime(20_000);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      resolveFetch({ ok: true, status: 200, json: () => Promise.resolve([]) });
+      await expect(pending).resolves.toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

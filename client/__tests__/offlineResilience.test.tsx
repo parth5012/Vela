@@ -11,6 +11,7 @@ import {
   probeBackendHealth,
   normalizeHealthUrl,
   healthProbeManager,
+  startHealthProbeService,
 } from '../utils/healthProbe';
 import * as offlineSync from '../utils/offlineSync';
 import { syncDatabase } from '../utils/syncManager';
@@ -234,6 +235,84 @@ describe('Offline Resilience & Health Probe', () => {
       const result = await probeBackendHealth('https://node.vela.ai', 'key', 1000);
       expect(result.ok).toBe(false);
       expect(result.error).toContain('Connection refused');
+    });
+
+    it('waits through a Render cold start before declaring the backend unreachable', async () => {
+      jest.useFakeTimers();
+      let capturedSignal: AbortSignal | undefined;
+      let resolveFetch: (response: Response) => void = () => {};
+      global.fetch = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        });
+      });
+
+      try {
+        // Default timeout must outlast a sleeping Render instance waking up.
+        const pending = probeBackendHealth('https://node.vela.ai', 'key');
+        await Promise.resolve();
+        jest.advanceTimersByTime(45_000);
+        expect(capturedSignal?.aborted).toBe(false);
+
+        resolveFetch({ ok: true, status: 200 } as Response);
+        await expect(pending).resolves.toMatchObject({ ok: true, status: 200 });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('coalesces overlapping triggers and aborts the in-flight probe on stop', async () => {
+      jest.useFakeTimers();
+      let fetchCalls = 0;
+      let capturedSignal: AbortSignal | undefined;
+      global.fetch = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        fetchCalls++;
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      });
+
+      let stop: (() => void) | undefined;
+      try {
+        stop = startHealthProbeService(30_000);
+        await Promise.resolve();
+        expect(fetchCalls).toBe(1);
+
+        // A second trigger (AppState resume, online event or 30s interval)
+        // must join the in-flight cold-start probe instead of starting another.
+        void healthProbeManager.executeProbe();
+        await Promise.resolve();
+        jest.advanceTimersByTime(60_000);
+        await Promise.resolve();
+        expect(fetchCalls).toBe(1);
+
+        stop();
+        stop = undefined;
+        expect(capturedSignal?.aborted).toBe(true);
+      } finally {
+        stop?.();
+        jest.useRealTimers();
+      }
+    });
+
+    it('still aborts an explicitly short probe deadline', async () => {
+      jest.useFakeTimers();
+      let capturedSignal: AbortSignal | undefined;
+      global.fetch = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      });
+
+      try {
+        void probeBackendHealth('https://node.vela.ai', 'key', 1000);
+        await Promise.resolve();
+        jest.advanceTimersByTime(999);
+        expect(capturedSignal?.aborted).toBe(false);
+        jest.advanceTimersByTime(1);
+        expect(capturedSignal?.aborted).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('executeProbe updates useOfflineStore reachability state', async () => {

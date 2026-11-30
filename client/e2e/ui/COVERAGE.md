@@ -8,7 +8,7 @@ This document maps all 20 Vela client-surface features from `docs/e2e-verificati
 
 | # | Feature | Planned Spec Path | What is Asserted | Native-Lane Caveat |
 |---|---------|-------------------|-------------------|--------------------|
-| 1 | Server Setup | `client/e2e/ui/specs/setup.spec.ts` | First-launch wizard flow, server URL/API key validation, connection check, and seeded-config bypass. | None (web-native) |
+| 1 | Server Setup | `client/e2e/ui/specs/setup.spec.ts`, `client/e2e/ui/specs/connect-and-chat.spec.ts` | First-launch wizard flow, server URL/API key validation, connection check, seeded-config bypass, and a full connect-to-running-backend → chat round-trip. | None (web-native) |
 | 2 | Chat Streaming | `client/e2e/ui/specs/chat.spec.ts` | Happy turn stream, SSE error turn (`error`), slow stream (`delay`), exact transcript state and remaining turns counter. | None (web-native) |
 | 3 | Thread Management | `client/e2e/ui/specs/threads.spec.ts` | Thread creation, switching, pinning, renaming, and drawer state reflection via `get*State()`. | None (web-native) |
 | 4 | Rich Rendering | `client/e2e/ui/specs/rich-rendering.spec.ts` | Markdown formatting, LaTeX formulas, Mermaid diagrams, and code block rendering into the DOM. | None (web-native) |
