@@ -365,6 +365,21 @@ export default function TasksScreen() {
         status: 'running',
         started_at: startedAt,
       });
+      // Show the in-flight run on the badge immediately; the final loadTasks()
+      // refresh happens in finally after the result is recorded.
+      if (isMounted.current) {
+        setLatestRunsByTask((prev) => ({
+          ...prev,
+          [task.id]: {
+            id: runId,
+            task_id: task.id,
+            status: 'running',
+            started_at: startedAt,
+            completed_at: null,
+            output: null,
+          },
+        }));
+      }
 
       if (selectedTaskIdRef.current === task.id) {
         loadRunHistory(task.id);
@@ -433,12 +448,18 @@ export default function TasksScreen() {
   const handleChangeRetention = async (limit: number) => {
     setTaskHistoryRetention(limit);
     const openTaskId = selectedTaskIdRef.current;
-    const taskIds = Array.from(
-      new Set([
-        ...taskList.map((t) => t.id),
-        ...(openTaskId ? [openTaskId] : []),
-      ])
-    );
+    // Prune across every task, including headless check-in scheduler rows that
+    // are intentionally hidden from the visible taskList.
+    let taskIds: string[] = taskList.map((t) => t.id);
+    if (db) {
+      try {
+        const allTaskRows = await db.select({ id: tasks.id }).from(tasks);
+        taskIds = allTaskRows.map((row: { id: string }) => row.id);
+      } catch (err) {
+        console.warn('[tasks] Failed to load all task IDs for retention pruning:', err);
+      }
+    }
+    if (openTaskId) taskIds = Array.from(new Set([...taskIds, openTaskId]));
     await Promise.all(taskIds.map((id) => pruneTaskRuns(id, limit)));
     if (isMounted.current && openTaskId && selectedTaskIdRef.current === openTaskId) {
       await loadRunHistory(openTaskId, limit);
