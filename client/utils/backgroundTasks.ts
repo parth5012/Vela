@@ -3,8 +3,14 @@ import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import db from '../db/client';
 import { tasks, taskRuns } from '../db/schema';
-import { eq, and, lte, isNull, or } from 'drizzle-orm';
+import { eq, and, lte, isNull, or, inArray } from 'drizzle-orm';
 import { runTask } from './taskRunner';
+import { calculateNextCronRun, isCronRule } from './cron';
+import {
+  useConfigStore,
+  hasConfigRehydrationFailed,
+  clearConfigRehydrationFailure,
+} from '../store/useConfigStore';
 import {
   isCheckinSchedulerTask,
   gateCheckinTask,
@@ -15,18 +21,45 @@ import { generateUuidV4 } from './uuid';
 
 export const VELA_BACKGROUND_TASK = 'vela-background-task';
 
+export async function ensureConfigStoreHydrated(): Promise<boolean> {
+  if (useConfigStore.getState().hasHydrated) {
+    return !hasConfigRehydrationFailed();
+  }
+  if (useConfigStore.persist?.hasHydrated?.()) {
+    // AsyncStorage state is already merged; do not flip store hasHydrated early
+    // while native SecureStore key loading may still be running in onRehydrateStorage.
+    return !hasConfigRehydrationFailed();
+  }
+  try {
+    clearConfigRehydrationFailure();
+    await useConfigStore.persist?.rehydrate?.();
+    const postState = useConfigStore.getState();
+    return (
+      !hasConfigRehydrationFailed() &&
+      (postState.hasHydrated || Boolean(useConfigStore.persist?.hasHydrated?.()))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function advanceTaskSchedule(taskId: string, recurrenceRule: string, startedAt: number): Promise<void> {
   if (!db) return;
   const nextRunTime = calculateNextRun(recurrenceRule, startedAt);
+  if (nextRunTime === null) {
+    console.warn(`[backgroundTasks] Task ${taskId} has unschedulable recurrence "${recurrenceRule}"; pausing task.`);
+  }
   await db.update(tasks)
     .set({
       last_run: startedAt,
       next_run: nextRunTime,
+      ...(nextRunTime === null ? { status: 'paused' as const } : {}),
     })
     .where(eq(tasks.id, taskId));
+  await pruneTaskRuns(taskId);
 }
 
-export function calculateNextRun(recurrenceRule: string, lastRun: number): number {
+export function calculateNextRun(recurrenceRule: string, lastRun: number): number | null {
   const base = lastRun || Date.now();
   if (recurrenceRule === '15m') {
     return base + 15 * 60 * 1000;
@@ -38,8 +71,43 @@ export function calculateNextRun(recurrenceRule: string, lastRun: number): numbe
     return base + 24 * 60 * 60 * 1000;
   } else if (recurrenceRule === 'weekly') {
     return base + 7 * 24 * 60 * 60 * 1000;
+  } else if (isCronRule(recurrenceRule)) {
+    return calculateNextCronRun(recurrenceRule, base);
   }
   return base + 24 * 60 * 60 * 1000;
+}
+
+export async function pruneTaskRuns(taskId: string, retentionLimit?: number): Promise<void> {
+  if (!db) return;
+  let resolvedLimit = retentionLimit;
+  if (resolvedLimit === undefined) {
+    const hydrated = await ensureConfigStoreHydrated();
+    if (!hydrated) return;
+    resolvedLimit = useConfigStore.getState().taskHistoryRetention;
+  }
+  const limit =
+    typeof resolvedLimit === 'number' && Number.isFinite(resolvedLimit)
+      ? Math.floor(resolvedLimit)
+      : 20;
+  if (limit <= 0) return;
+
+  try {
+    const runs = await db
+      .select({ id: taskRuns.id, started_at: taskRuns.started_at })
+      .from(taskRuns)
+      .where(eq(taskRuns.task_id, taskId));
+
+    if (runs.length <= limit) return;
+
+    const sorted = [...runs].sort((a, b) => Number(b.started_at) - Number(a.started_at));
+    const toPrune = sorted.slice(limit);
+    if (toPrune.length > 0) {
+      await db.delete(taskRuns).where(inArray(taskRuns.id, toPrune.map((r) => r.id)));
+    }
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[backgroundTasks] Failed to prune task runs:', message);
+  }
 }
 
 export async function executeVelaBackgroundTask(body?: any): Promise<BackgroundTask.BackgroundTaskResult> {

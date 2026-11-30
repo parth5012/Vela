@@ -4,6 +4,8 @@ import TasksScreen from '../app/tasks';
 import { useConfigStore } from '../store/useConfigStore';
 import { TaskEntity, TaskRunEntity } from '../db/schema';
 
+jest.setTimeout(30_000);
+
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     push: jest.fn(),

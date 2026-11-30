@@ -1,10 +1,21 @@
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
-import { useConfigStore } from '../../store/useConfigStore';
+import { inArray } from 'drizzle-orm';
+import { useConfigStore, clearConfigRehydrationFailure } from '../../store/useConfigStore';
+import { taskRuns } from '../../db/schema';
+
+jest.mock('drizzle-orm', () => {
+  const actual = jest.requireActual('drizzle-orm');
+  return {
+    ...actual,
+    inArray: jest.fn((...args: any[]) => actual.inArray(...args)),
+  };
+});
 import {
   VELA_BACKGROUND_TASK,
   executeVelaBackgroundTask,
   registerVelaBackgroundTask,
+  pruneTaskRuns,
 } from '../backgroundTasks';
 import * as taskRunner from '../taskRunner';
 import * as checkinScheduler from '../checkinScheduler';
@@ -28,13 +39,23 @@ jest.mock('expo-background-task', () => ({
 const mockTaskRunsInsert = jest.fn();
 const mockTaskRunsUpdate = jest.fn();
 const mockTasksUpdate = jest.fn();
+const mockTaskRunsSelect = jest.fn();
+const mockTaskRunsDelete = jest.fn();
 let mockActiveTasks: any[] = [];
+let mockTaskRunsList: any[] = [];
 
 jest.mock('../../db/client', () => {
   const mockDb = {
     select: jest.fn(() => ({
-      from: jest.fn(() => ({
-        where: jest.fn(async () => mockActiveTasks),
+      from: jest.fn((table?: any) => ({
+        where: jest.fn(async () => {
+          const { taskRuns: mockTaskRunsTable } = require('../../db/schema');
+          if (table === mockTaskRunsTable) {
+            mockTaskRunsSelect();
+            return mockTaskRunsList;
+          }
+          return mockActiveTasks;
+        }),
       })),
     })),
     insert: jest.fn(() => ({
@@ -45,13 +66,21 @@ jest.mock('../../db/client', () => {
     update: jest.fn(() => ({
       set: jest.fn((updates: any) => ({
         where: jest.fn(async () => {
-          if (updates?.status) {
-            mockTaskRunsUpdate(updates);
-          } else if (updates?.next_run !== undefined) {
+          if (updates?.next_run !== undefined || updates?.last_run !== undefined) {
             mockTasksUpdate(updates);
+          } else if (updates?.status) {
+            mockTaskRunsUpdate(updates);
           }
         }),
       })),
+    })),
+    delete: jest.fn((table?: any) => ({
+      where: jest.fn(async (expr: any) => {
+        const { taskRuns: mockTaskRunsTable } = require('../../db/schema');
+        if (table === mockTaskRunsTable) {
+          mockTaskRunsDelete(expr);
+        }
+      }),
     })),
   };
 
@@ -82,9 +111,13 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
     mockTaskRunsInsert.mockClear();
     mockTaskRunsUpdate.mockClear();
     mockTasksUpdate.mockClear();
+    mockTaskRunsSelect.mockClear();
+    mockTaskRunsDelete.mockClear();
     mockActiveTasks = [];
+    mockTaskRunsList = [];
 
     // Explicitly unset backend server credentials (simulating pure standalone mode)
+    clearConfigRehydrationFailure();
     useConfigStore.setState({
       apiUrl: '',
       apiKey: '',
@@ -238,5 +271,142 @@ describe('backgroundTasks scheduler (wayfinder #363)', () => {
 
     // Verifies schedule advances without firing
     expect(mockTasksUpdate).toHaveBeenCalled();
+  });
+
+  it('awaits config store hydration before pruning runs on background execution', async () => {
+    const checkinTask = {
+      id: 'vela-nudge',
+      title: 'Checkin Nudge',
+      description: 'vela:checkin',
+      status: 'active',
+      recurrence_rule: '24h',
+      linked_agent: 'check-in',
+      task_prompt: 'Check in with user',
+      connection_mode: null,
+      last_run: null,
+      next_run: Date.now() - 1000,
+      created_at: Date.now() - 20000,
+    };
+    mockActiveTasks = [checkinTask];
+    mockTaskRunsList = Array.from({ length: 28 }, (_, i) => ({
+      id: `run-${i}`,
+      task_id: 'vela-nudge',
+      started_at: 1000 + i,
+    }));
+
+    useConfigStore.setState({ hasHydrated: false, taskHistoryRetention: 20 });
+    const persistObj = useConfigStore.persist;
+    const hasHydratedSpy = jest.spyOn(persistObj, 'hasHydrated').mockReturnValue(false);
+    let resolveRehydrate!: () => void;
+    let rehydrateSpy: jest.SpyInstance;
+    const rehydrateStarted = new Promise<void>((resolve) => {
+      rehydrateSpy = jest.spyOn(persistObj, 'rehydrate').mockImplementation(
+        () =>
+          new Promise<void>((res) => {
+            resolveRehydrate = () => {
+              useConfigStore.setState({ hasHydrated: true, taskHistoryRetention: 25 });
+              res();
+            };
+            resolve();
+          })
+      );
+    });
+
+    (checkinScheduler.isCheckinSchedulerTask as unknown as jest.Mock).mockReturnValueOnce(true);
+    (checkinScheduler.gateCheckinTask as jest.Mock).mockResolvedValueOnce({
+      fire: false,
+      reason: 'Suppressed for test',
+    });
+
+    const executionPromise = executeVelaBackgroundTask({});
+    await rehydrateStarted;
+
+    // Before hydration resolves, pruning must not have queried or deleted task runs.
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    resolveRehydrate();
+    const result = await executionPromise;
+
+    expect(result).toBe(BackgroundTask.BackgroundTaskResult.Success);
+    expect(useConfigStore.getState().taskHistoryRetention).toBe(25);
+    expect(mockTaskRunsSelect).toHaveBeenCalledTimes(1);
+    expect(mockTaskRunsDelete).toHaveBeenCalledTimes(1);
+    expect(inArray).toHaveBeenCalledWith(taskRuns.id, ['run-2', 'run-1', 'run-0']);
+
+    hasHydratedSpy.mockRestore();
+    rehydrateSpy!.mockRestore();
+  });
+
+  it('pauses task with null next_run when cron expression never matches a calendar date', async () => {
+    const impossibleTask = {
+      id: 'task-impossible-cron',
+      title: 'Impossible Cron',
+      description: null,
+      status: 'active',
+      recurrence_rule: '0 0 31 2 *',
+      linked_agent: 'personal assistant',
+      task_prompt: 'Never runs',
+      connection_mode: 'local',
+      last_run: null,
+      next_run: Date.now() - 1000,
+      created_at: Date.now() - 10000,
+    };
+    mockActiveTasks = [impossibleTask];
+    (taskRunner.runTask as jest.Mock).mockResolvedValueOnce('ok');
+
+    const result = await executeVelaBackgroundTask({});
+    expect(result).toBe(BackgroundTask.BackgroundTaskResult.Success);
+    expect(mockTasksUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        next_run: null,
+        status: 'paused',
+      })
+    );
+  });
+
+  it('sanitizes NaN retention limit so run history is never wiped', async () => {
+    useConfigStore.getState().setTaskHistoryRetention(Number.NaN);
+    expect(useConfigStore.getState().taskHistoryRetention).toBe(20);
+
+    mockTaskRunsList = Array.from({ length: 23 }, (_, i) => ({
+      id: `nan-run-${i}`,
+      task_id: 'task-nan',
+      started_at: 2000 + i,
+    }));
+
+    await pruneTaskRuns('task-nan', Number.NaN);
+    expect(mockTaskRunsDelete).toHaveBeenCalledTimes(1);
+    expect(inArray).toHaveBeenCalledWith(taskRuns.id, ['nan-run-2', 'nan-run-1', 'nan-run-0']);
+  });
+
+  it('skips automatic run pruning when config storage rehydration fails via onRehydrateStorage', async () => {
+    const AsyncStorage = require('@react-native-async-storage/async-storage');
+    mockTaskRunsList = Array.from({ length: 60 }, (_, i) => ({
+      id: `keep-run-${i}`,
+      task_id: 'task-hydration-fail',
+      started_at: 3000 + i,
+    }));
+
+    useConfigStore.setState({ hasHydrated: false, taskHistoryRetention: 20 });
+    const persistObj = useConfigStore.persist;
+    const hasHydratedSpy = jest.spyOn(persistObj, 'hasHydrated').mockReturnValue(false);
+    const getItemSpy = jest
+      .spyOn(AsyncStorage, 'getItem')
+      .mockRejectedValueOnce(new Error('Storage read failed'));
+
+    await pruneTaskRuns('task-hydration-fail');
+
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    // Subsequent prune calls in the same failed boot state must also skip deletion
+    await pruneTaskRuns('task-hydration-fail');
+
+    expect(mockTaskRunsSelect).not.toHaveBeenCalled();
+    expect(mockTaskRunsDelete).not.toHaveBeenCalled();
+
+    hasHydratedSpy.mockRestore();
+    getItemSpy.mockRestore();
   });
 });

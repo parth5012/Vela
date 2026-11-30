@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
@@ -8,7 +8,9 @@ import { tasks, taskRuns, TaskEntity, TaskRunEntity } from '../db/schema';
 import { eq } from 'drizzle-orm';
 import { AuroraScreen, Card, PrimaryButton } from '../components/ui/settingsKit';
 import { useAurora } from '../hooks/useAurora';
-import { calculateNextRun } from '../utils/backgroundTasks';
+import { isDarkTheme } from '../utils/theme';
+import { calculateNextRun, pruneTaskRuns } from '../utils/backgroundTasks';
+import { isValidCron, describeCron, isCronRule, calculateNextCronRun } from '../utils/cron';
 import { runTask } from '../utils/taskRunner';
 import { isUserVisibleTask } from '../utils/checkinScheduler';
 import { useAgents } from '../hooks/useAgents';
@@ -16,20 +18,93 @@ import { useConfigStore } from '../store/useConfigStore';
 import { styles } from '../styles/tasksStyles';
 import { generateUuidV4 } from '../utils/uuid';
 
+const RECENT_RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
+const RETENTION_OPTIONS = [10, 20, 50, 100] as const;
+const CONNECTION_MODE_OPTIONS: readonly { value: 'server' | 'local' | 'cloud' | null; label: string }[] = [
+  { value: null, label: 'App default' },
+  { value: 'server', label: 'Server' },
+  { value: 'local', label: 'Local' },
+  { value: 'cloud', label: 'Cloud' },
+];
+
+const getStatusPalette = (dark: boolean) => ({
+  success: { bg: 'rgba(16, 185, 129, 0.15)', fg: dark ? '#10b981' : '#047857' },
+  running: { bg: 'rgba(59, 130, 246, 0.15)', fg: dark ? '#3b82f6' : '#1d4ed8' },
+  danger: { bg: 'rgba(239, 68, 68, 0.15)', fg: dark ? '#ef4444' : '#b91c1c' },
+});
+
+const getOutcomeBadgeProps = (status: TaskRunEntity['status'] | string, dark: boolean) => {
+  const palette = getStatusPalette(dark);
+  const isCompleted = status === 'completed';
+  const isRunning = status === 'running';
+  const tone = isCompleted ? palette.success : isRunning ? palette.running : palette.danger;
+  return {
+    label: isCompleted ? 'SUCCESS' : status.toUpperCase(),
+    backgroundColor: tone.bg,
+    color: tone.fg,
+  };
+};
+
+const getRunFallbackCopy = (status: TaskRunEntity['status'] | string) => {
+  if (status === 'running') return 'Task is currently running.';
+  if (status === 'failed') return 'Task execution failed.';
+  return 'Task execution completed.';
+};
+
+const formatRunTimestamp = (timestamp: number): string => {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isSameDay) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+const formatNextRun = (timestamp: number, recurrenceRule: string): string => {
+  if (isCronRule(recurrenceRule)) {
+    const formatted = new Date(timestamp).toLocaleString([], {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'UTC',
+    });
+    return `${formatted} (UTC)`;
+  }
+  return new Date(timestamp).toLocaleString([], {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
 export default function TasksScreen() {
-  const { colors, sizes, aurora } = useAurora();
+  const { colors, sizes, aurora, theme } = useAurora();
+  const darkTheme = isDarkTheme(theme);
+  const statusPalette = getStatusPalette(darkTheme);
   const appConnectionMode = useConfigStore((s) => s.connectionMode);
+  const taskHistoryRetention = useConfigStore((s) => s.taskHistoryRetention) ?? 20;
+  const setTaskHistoryRetention = useConfigStore((s) => s.setTaskHistoryRetention);
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'paused'>('all');
   const [taskList, setTaskList] = useState<TaskEntity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [latestRunsByTask, setLatestRunsByTask] = useState<Record<string, TaskRunEntity>>({});
+  const [recentRun, setRecentRun] = useState<TaskRunEntity | null>(null);
+  const [dismissedNotificationId, setDismissedNotificationId] = useState<string | null>(null);
 
   // Form State
   const [isFormModalVisible, setIsFormModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskEntity | null>(null);
   const [formTitle, setFormTitle] = useState('');
   const [formDescription, setFormDescription] = useState('');
-  const [formRecurrence, setFormRecurrence] = useState<'15m' | '1h' | '12h' | '24h' | 'weekly'>('24h');
+  const [formRecurrence, setFormRecurrence] = useState<string>('24h');
+  const [customCronInput, setCustomCronInput] = useState('0 9 * * 1-5');
   const [formPrompt, setFormPrompt] = useState('');
   const [formAgent, setFormAgent] = useState('personal assistant');
   const [formConnectionMode, setFormConnectionMode] = useState<'server' | 'local' | 'cloud' | null>(null);
@@ -41,9 +116,15 @@ export default function TasksScreen() {
   const [taskRunHistory, setTaskRunHistory] = useState<TaskRunEntity[]>([]);
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const isMounted = useRef(true);
+  const selectedTaskIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    isMounted.current = true;
     loadTasks();
+    return () => {
+      isMounted.current = false;
+    };
   }, []);
 
   const loadTasks = async () => {
@@ -52,28 +133,64 @@ export default function TasksScreen() {
       if (db) {
         await initializeDatabase().catch(() => {});
         const result = await db.select().from(tasks);
+        if (!isMounted.current) return;
         // Scheduler rows (description = vela:checkin) run headless; keep them out of the user list.
-        setTaskList(result.filter(isUserVisibleTask));
+        const userTasks = result.filter(isUserVisibleTask);
+        setTaskList(userTasks);
+
+        try {
+          const runs = await db.select().from(taskRuns);
+          if (!isMounted.current) return;
+          const visibleTaskIds = new Set(userTasks.map((t: TaskEntity) => t.id));
+          const visibleRuns = runs.filter((r: TaskRunEntity) => visibleTaskIds.has(r.task_id));
+          const runMap: Record<string, TaskRunEntity> = {};
+          const sortedRuns = [...visibleRuns].sort((a, b) => Number(b.started_at) - Number(a.started_at));
+          if (sortedRuns.length > 0) {
+            const latest = sortedRuns[0];
+            const isRecent = Date.now() - Number(latest.started_at) < RECENT_RUN_WINDOW_MS;
+            setRecentRun(isRecent ? latest : null);
+            for (const run of sortedRuns) {
+              if (!runMap[run.task_id]) {
+                runMap[run.task_id] = run;
+              }
+            }
+          } else {
+            setRecentRun(null);
+          }
+          setLatestRunsByTask(runMap);
+        } catch (runErr) {
+          console.warn('[tasks] Failed to load latest runs:', runErr);
+        }
       }
     } catch (error) {
       console.error('Failed to load tasks:', error);
     } finally {
-      setLoading(false);
+      if (isMounted.current) {
+        setLoading(false);
+      }
     }
   };
 
-  const loadRunHistory = async (taskId: string) => {
+  const loadRunHistory = async (taskId: string, retentionOverride?: number) => {
     try {
       setLoadingHistory(true);
       if (db) {
         const runs = await db.select().from(taskRuns).where(eq(taskRuns.task_id, taskId));
-        const sortedRuns = [...runs].sort((a, b) => b.started_at - a.started_at);
-        setTaskRunHistory(sortedRuns);
+        if (!isMounted.current || selectedTaskIdRef.current !== taskId) return;
+        const rawRetention = retentionOverride ?? useConfigStore.getState().taskHistoryRetention;
+        const limit =
+          typeof rawRetention === 'number' && Number.isFinite(rawRetention)
+            ? Math.max(1, Math.floor(rawRetention))
+            : 20;
+        const sortedRuns = [...runs].sort((a, b) => Number(b.started_at) - Number(a.started_at));
+        setTaskRunHistory(sortedRuns.slice(0, limit));
       }
     } catch (error) {
       console.error('Failed to load run history:', error);
     } finally {
-      setLoadingHistory(false);
+      if (isMounted.current && selectedTaskIdRef.current === taskId) {
+        setLoadingHistory(false);
+      }
     }
   };
 
@@ -82,7 +199,13 @@ export default function TasksScreen() {
       setEditingTask(task);
       setFormTitle(task.title);
       setFormDescription(task.description || '');
-      setFormRecurrence(task.recurrence_rule as any);
+      if (isCronRule(task.recurrence_rule)) {
+        setFormRecurrence('custom');
+        setCustomCronInput(task.recurrence_rule);
+      } else {
+        setFormRecurrence(task.recurrence_rule);
+        setCustomCronInput('0 9 * * 1-5');
+      }
       setFormPrompt(task.task_prompt);
       setFormAgent(task.linked_agent || 'personal assistant');
       setFormConnectionMode(task.connection_mode ?? null);
@@ -91,6 +214,7 @@ export default function TasksScreen() {
       setFormTitle('');
       setFormDescription('');
       setFormRecurrence('24h');
+      setCustomCronInput('0 9 * * 1-5');
       setFormPrompt('');
       setFormAgent('personal assistant');
       setFormConnectionMode(null);
@@ -108,21 +232,40 @@ export default function TasksScreen() {
       return;
     }
 
+    let effectiveRecurrence = formRecurrence;
+    if (formRecurrence === 'custom') {
+      const trimmedCron = customCronInput.trim();
+      if (!isValidCron(trimmedCron)) {
+        Alert.alert('Validation Error', 'Please enter a valid 5-field cron expression (e.g. 0 9 * * 1-5).');
+        return;
+      }
+      if (calculateNextCronRun(trimmedCron, Date.now()) === null) {
+        Alert.alert('Validation Error', 'This cron expression never matches a valid calendar date.');
+        return;
+      }
+      effectiveRecurrence = trimmedCron;
+    }
+
     try {
       if (!db) return;
       await initializeDatabase().catch(() => {});
 
       const now = Date.now();
       if (editingTask) {
-        const nextRunTime = editingTask.status === 'active' 
-          ? calculateNextRun(formRecurrence, editingTask.last_run || now)
+        const nextRunTime = editingTask.status === 'active'
+          ? calculateNextRun(effectiveRecurrence, now)
           : null;
+
+        if (editingTask.status === 'active' && nextRunTime === null) {
+          Alert.alert('Validation Error', 'This cron expression never matches a valid calendar date.');
+          return;
+        }
 
         await db.update(tasks)
           .set({
             title: formTitle.trim(),
             description: formDescription.trim(),
-            recurrence_rule: formRecurrence,
+            recurrence_rule: effectiveRecurrence,
             task_prompt: formPrompt.trim(),
             linked_agent: formAgent.trim(),
             connection_mode: formConnectionMode,
@@ -134,13 +277,13 @@ export default function TasksScreen() {
           id: generateUuidV4(),
           title: formTitle.trim(),
           description: formDescription.trim(),
-          recurrence_rule: formRecurrence,
+          recurrence_rule: effectiveRecurrence,
           task_prompt: formPrompt.trim(),
           linked_agent: formAgent.trim(),
           connection_mode: formConnectionMode,
           status: 'active',
           last_run: null,
-          next_run: calculateNextRun(formRecurrence, now),
+          next_run: calculateNextRun(effectiveRecurrence, now),
           created_at: now,
         };
 
@@ -166,7 +309,8 @@ export default function TasksScreen() {
             if (db) {
               await db.delete(tasks).where(eq(tasks.id, taskId));
               loadTasks();
-              if (selectedTask?.id === taskId) {
+              if (selectedTaskIdRef.current === taskId) {
+                selectedTaskIdRef.current = null;
                 setSelectedTask(null);
               }
             }
@@ -183,9 +327,14 @@ export default function TasksScreen() {
       if (!db) return;
       const newStatus = task.status === 'active' ? 'paused' : 'active';
       const now = Date.now();
-      const nextRunTime = newStatus === 'active' 
-        ? calculateNextRun(task.recurrence_rule, task.last_run || now)
+      const nextRunTime = newStatus === 'active'
+        ? calculateNextRun(task.recurrence_rule, now)
         : null;
+
+      if (newStatus === 'active' && nextRunTime === null) {
+        Alert.alert('Invalid Schedule', 'This cron expression never matches a valid calendar date.');
+        return;
+      }
 
       await db.update(tasks)
         .set({
@@ -216,8 +365,23 @@ export default function TasksScreen() {
         status: 'running',
         started_at: startedAt,
       });
+      // Show the in-flight run on the badge immediately; the final loadTasks()
+      // refresh happens in finally after the result is recorded.
+      if (isMounted.current) {
+        setLatestRunsByTask((prev) => ({
+          ...prev,
+          [task.id]: {
+            id: runId,
+            task_id: task.id,
+            status: 'running',
+            started_at: startedAt,
+            completed_at: null,
+            output: null,
+          },
+        }));
+      }
 
-      if (selectedTask?.id === task.id) {
+      if (selectedTaskIdRef.current === task.id) {
         loadRunHistory(task.id);
       }
 
@@ -229,14 +393,16 @@ export default function TasksScreen() {
           output,
         })
         .where(eq(taskRuns.id, runId));
-    } catch (err: any) {
-      Alert.alert('Task failed', err.name === 'TypeError' ? 'Network unavailable' : (err.message || 'Execution failed'));
+    } catch (err: unknown) {
+      const errObj = err instanceof Error ? err : new Error(String(err));
+      const message = errObj.name === 'TypeError' ? 'Network unavailable' : (errObj.message || 'Execution failed');
+      Alert.alert('Task failed', message);
       try {
         await db.update(taskRuns)
           .set({
             status: 'failed',
             completed_at: Date.now(),
-            output: err.name === 'TypeError' ? 'Network unavailable' : (err.message || 'Execution failed'),
+            output: message,
           })
           .where(eq(taskRuns.id, runId));
       } catch (rowErr) {
@@ -249,23 +415,55 @@ export default function TasksScreen() {
           .set({
             last_run: startedAt,
             next_run: nextRunTime,
+            ...(nextRunTime === null ? { status: 'paused' as const } : {}),
           })
           .where(eq(tasks.id, task.id));
+        await pruneTaskRuns(task.id);
       } catch (scheduleErr) {
         console.warn('[tasks] Failed to advance schedule:', scheduleErr);
       }
 
-      setRunningTaskId(null);
-      loadTasks();
-      if (selectedTask?.id === task.id) {
-        loadRunHistory(task.id);
+      if (isMounted.current) {
+        setRunningTaskId(null);
+        loadTasks();
+        if (selectedTaskIdRef.current === task.id) {
+          loadRunHistory(task.id);
+        }
       }
     }
   };
 
   const handleOpenDetail = (task: TaskEntity) => {
+    selectedTaskIdRef.current = task.id;
     setSelectedTask(task);
+    setTaskRunHistory([]);
     loadRunHistory(task.id);
+  };
+
+  const handleCloseDetail = () => {
+    selectedTaskIdRef.current = null;
+    setSelectedTask(null);
+  };
+
+  const handleChangeRetention = async (limit: number) => {
+    setTaskHistoryRetention(limit);
+    const openTaskId = selectedTaskIdRef.current;
+    // Prune across every task, including headless check-in scheduler rows that
+    // are intentionally hidden from the visible taskList.
+    let taskIds: string[] = taskList.map((t) => t.id);
+    if (db) {
+      try {
+        const allTaskRows = await db.select({ id: tasks.id }).from(tasks);
+        taskIds = allTaskRows.map((row: { id: string }) => row.id);
+      } catch (err) {
+        console.warn('[tasks] Failed to load all task IDs for retention pruning:', err);
+      }
+    }
+    if (openTaskId) taskIds = Array.from(new Set([...taskIds, openTaskId]));
+    await Promise.all(taskIds.map((id) => pruneTaskRuns(id, limit)));
+    if (isMounted.current && openTaskId && selectedTaskIdRef.current === openTaskId) {
+      await loadRunHistory(openTaskId, limit);
+    }
   };
 
   const filteredTasks = taskList.filter((task) => {
@@ -280,12 +478,75 @@ export default function TasksScreen() {
       case '12h': return 'Every 12 hours';
       case '24h': return 'Daily';
       case 'weekly': return 'Weekly';
-      default: return rule;
+      default:
+        if (isCronRule(rule)) return `${describeCron(rule)} (UTC)`;
+        return rule;
     }
   };
 
+  const isCustomCronValid = isValidCron(customCronInput);
+  const isCustomCronSchedulable =
+    isFormModalVisible &&
+    formRecurrence === 'custom' &&
+    isCustomCronValid &&
+    calculateNextCronRun(customCronInput, Date.now()) !== null;
+
+  const recentTask = recentRun ? taskList.find((t) => t.id === recentRun.task_id) : null;
+
   return (
     <AuroraScreen title="Task Scheduler" showHeader={false}>
+      {/* Recent Task Run Notification Banner */}
+      {recentRun && dismissedNotificationId !== recentRun.id && (
+        <View style={[styles.notificationBanner, { backgroundColor: colors.glass, borderColor: colors.glassBorder }]}>
+          <View style={styles.notificationHeader}>
+            <View style={styles.notificationTitleRow}>
+              <Text style={[styles.notificationTitle, { color: colors.text, fontSize: sizes.text, lineHeight: sizes.lineHeight }]}>
+                🔔 Recent Run Notification
+              </Text>
+              {(() => {
+                const badge = getOutcomeBadgeProps(recentRun.status, darkTheme);
+                return (
+                  <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+                    {badge.label}
+                  </Text>
+                );
+              })()}
+            </View>
+            <PressableScale
+              onPress={() => setDismissedNotificationId(recentRun.id)}
+              accessibilityLabel="Dismiss notification"
+              hitSlop={10}
+              style={[styles.notificationBtn, { borderColor: colors.glassBorder }]}
+            >
+              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }}>✕</Text>
+            </PressableScale>
+          </View>
+          <Text
+            style={[
+              styles.notificationBody,
+              { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight, letterSpacing: sizes.letterSpacing },
+            ]}
+            numberOfLines={2}
+          >
+            {recentTask ? `${recentTask.title}: ` : ''}{recentRun.output || getRunFallbackCopy(recentRun.status)}
+          </Text>
+          <View style={styles.notificationActions}>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }}>
+              📅 {formatRunTimestamp(recentRun.started_at)}
+            </Text>
+            {recentTask && (
+              <PressableScale
+                onPress={() => handleOpenDetail(recentTask)}
+                accessibilityLabel="View run logs"
+                style={[styles.notificationBtn, { borderColor: aurora.acc1 + '40', backgroundColor: aurora.acc1 + '1A' }]}
+              >
+                <Text style={[styles.notificationBtnText, { color: aurora.acc1, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>View Run Logs</Text>
+              </PressableScale>
+            )}
+          </View>
+        </View>
+      )}
+
       {/* Filter Tabs */}
       <View style={[styles.filterContainer, { backgroundColor: colors.glass, borderColor: colors.glassBorder }]}>
         {(['all', 'active', 'paused'] as const).map((filter) => {
@@ -363,13 +624,21 @@ export default function TasksScreen() {
                     </Text>
                   ) : null}
                 </View>
-                <View style={styles.statusIndicator}>
+                <View style={styles.statusBadgesRow}>
                   <Text style={[styles.badge, { 
-                    backgroundColor: task.status === 'active' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                    color: task.status === 'active' ? '#10b981' : '#ef4444'
+                    backgroundColor: task.status === 'active' ? statusPalette.success.bg : statusPalette.danger.bg,
+                    color: task.status === 'active' ? statusPalette.success.fg : statusPalette.danger.fg
                   }]}>
                     {task.status.toUpperCase()}
                   </Text>
+                  {latestRunsByTask[task.id] && (() => {
+                    const badge = getOutcomeBadgeProps(latestRunsByTask[task.id].status, darkTheme);
+                    return (
+                      <Text style={[styles.outcomeBadge, { backgroundColor: badge.backgroundColor, color: badge.color, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+                        {badge.label}
+                      </Text>
+                    );
+                  })()}
                 </View>
               </PressableScale>
 
@@ -377,6 +646,11 @@ export default function TasksScreen() {
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
                   ⏰ {getRecurrenceLabel(task.recurrence_rule)}
                 </Text>
+                {task.status === 'active' && task.next_run ? (
+                  <Text style={[styles.metaText, { color: colors.textMuted }]}>
+                    ⏭ {formatNextRun(task.next_run, task.recurrence_rule)}
+                  </Text>
+                ) : null}
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
                   🤖 {task.linked_agent || 'personal assistant'}
                 </Text>
@@ -487,15 +761,15 @@ export default function TasksScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Recurrence Schedule</Text>
-              <View style={styles.recurrencePills}>
-                {['15m', '1h', '12h', '24h', 'weekly'].map((r) => (
+              <View style={styles.recurrencePillsWrap}>
+                {['15m', '1h', '12h', '24h', 'weekly', 'custom'].map((r) => (
                   <PressableScale
                     key={r}
-                    onPress={() => setFormRecurrence(r as any)}
+                    onPress={() => setFormRecurrence(r)}
                     accessibilityState={{ selected: formRecurrence === r }}
                     accessibilityLabel={r}
                     style={({ pressed }) => [
-                      styles.rPill,
+                      styles.rPillWrap,
                       formRecurrence === r && { backgroundColor: aurora.acc1, borderColor: aurora.acc1 },
                       pressed && { opacity: 0.85 }
                     ]}
@@ -506,6 +780,41 @@ export default function TasksScreen() {
                   </PressableScale>
                 ))}
               </View>
+              {formRecurrence === 'custom' && (
+                <View style={styles.customCronContainer}>
+                  <TextInput
+                    value={customCronInput}
+                    onChangeText={setCustomCronInput}
+                    placeholder="0 9 * * 1-5"
+                    placeholderTextColor={colors.textDark}
+                    accessibilityLabel="Custom cron expression"
+                    style={[
+                      styles.textInput,
+                      {
+                        color: colors.text,
+                        borderColor: isCustomCronSchedulable ? colors.glassBorder : statusPalette.danger.fg,
+                        backgroundColor: 'rgba(0,0,0,0.25)',
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.cronHelperText,
+                      {
+                        color: isCustomCronSchedulable ? statusPalette.success.fg : colors.textMuted,
+                        fontSize: sizes.sub,
+                        lineHeight: sizes.subLineHeight,
+                      },
+                    ]}
+                  >
+                    {isCustomCronSchedulable
+                      ? `✓ ${describeCron(customCronInput)} (UTC)`
+                      : isCustomCronValid
+                      ? 'No valid calendar date matches this cron expression'
+                      : '5-field cron (UTC): minute (0-59) hour (0-23) dom (1-31) month (1-12) dow (0-7)'}
+                  </Text>
+                </View>
+              )}
             </View>
 
             <View style={styles.inputGroup}>
@@ -549,15 +858,10 @@ export default function TasksScreen() {
             <View style={styles.inputGroup}>
               <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Connection Mode</Text>
               <View style={styles.recurrencePills}>
-                {[
-                  { value: null, label: 'App default' },
-                  { value: 'server', label: 'Server' },
-                  { value: 'local', label: 'Local' },
-                  { value: 'cloud', label: 'Cloud' },
-                ].map((opt) => (
+                {CONNECTION_MODE_OPTIONS.map((opt) => (
                   <PressableScale
                     key={opt.label}
-                    onPress={() => setFormConnectionMode(opt.value as any)}
+                    onPress={() => setFormConnectionMode(opt.value)}
                     accessibilityState={{ selected: formConnectionMode === opt.value }}
                     accessibilityLabel={opt.label}
                     style={({ pressed }) => [
@@ -637,7 +941,48 @@ export default function TasksScreen() {
                 </View>
               </View>
 
-              <Text style={[styles.historyTitle, { color: colors.text }]}>Execution Run History</Text>
+              <View style={styles.historyHeaderRow}>
+                <Text style={[styles.historyTitle, { color: colors.text, paddingHorizontal: 0 }]}>Execution Run History</Text>
+                <Text style={[styles.historyRetentionText, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+                  Retention: last {taskHistoryRetention} runs
+                </Text>
+              </View>
+              <View style={[styles.retentionControlsRow, { paddingHorizontal: 20, marginBottom: 4 }]}>
+                <Text style={[styles.historyRetentionText, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+                  Keep:
+                </Text>
+                {RETENTION_OPTIONS.map((opt) => {
+                  const selected = taskHistoryRetention === opt;
+                  return (
+                    <PressableScale
+                      key={opt}
+                      onPress={() => handleChangeRetention(opt)}
+                      accessibilityLabel={`Keep ${opt} runs`}
+                      accessibilityState={{ selected }}
+                      hitSlop={8}
+                      style={[
+                        styles.retentionPill,
+                        {
+                          borderColor: selected ? aurora.acc1 : colors.glassBorder,
+                          backgroundColor: selected ? aurora.acc1 + '1A' : colors.glass,
+                        },
+                      ]}
+                    >
+                      <Text style={{ color: selected ? aurora.acc1 : colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }}>
+                        {opt}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+              <Text
+                style={[
+                  styles.historyRetentionText,
+                  { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight, paddingHorizontal: 20, marginBottom: 10 },
+                ]}
+              >
+                Lowering retention deletes older runs across all tasks immediately.
+              </Text>
               <ScrollView style={{ flex: 1, paddingHorizontal: 20 }}>
                 {loadingHistory ? (
                   <ActivityIndicator color={aurora.acc1} style={{ marginVertical: 20 }} />
@@ -652,12 +997,14 @@ export default function TasksScreen() {
                         <Text style={{ color: colors.text, fontSize: 13, fontWeight: 'bold' }}>
                           📅 {new Date(run.started_at).toLocaleString()}
                         </Text>
-                        <Text style={[styles.badge, {
-                          backgroundColor: run.status === 'completed' ? 'rgba(16, 185, 129, 0.15)' : run.status === 'running' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                          color: run.status === 'completed' ? '#10b981' : run.status === 'running' ? '#3b82f6' : '#ef4444'
-                        }]}>
-                          {run.status.toUpperCase()}
-                        </Text>
+                        {(() => {
+                          const badge = getOutcomeBadgeProps(run.status, darkTheme);
+                          return (
+                            <Text style={[styles.badge, { backgroundColor: badge.backgroundColor, color: badge.color }]}>
+                              {badge.label}
+                            </Text>
+                          );
+                        })()}
                       </View>
                       {run.completed_at ? (
                         <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 8 }}>
@@ -695,7 +1042,7 @@ export default function TasksScreen() {
               </ScrollView>
 
               <View style={{ paddingHorizontal: 20, paddingVertical: 10 }}>
-                <PrimaryButton label="Close Details" onPress={() => setSelectedTask(null)} />
+                <PrimaryButton label="Close Details" onPress={handleCloseDetail} />
               </View>
             </View>
           )}
