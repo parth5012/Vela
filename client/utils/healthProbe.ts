@@ -9,6 +9,14 @@ export interface HealthProbeResult {
   latencyMs?: number;
 }
 
+/**
+ * A sleeping Render instance takes tens of seconds to answer its first
+ * request. `sse.ts` already budgets 90s for the same cold start; every
+ * connectivity check must use the same budget or the app declares the backend
+ * unreachable while it is merely waking up.
+ */
+export const BACKEND_HEALTH_TIMEOUT_MS = 90_000;
+
 export function normalizeHealthUrl(apiUrl: string): string {
   let formatted = apiUrl.trim();
   if (!/^https?:\/\//i.test(formatted)) {
@@ -18,12 +26,12 @@ export function normalizeHealthUrl(apiUrl: string): string {
 }
 
 /**
- * Checks connectivity to the backend /health endpoint with a strict timeout.
+ * Checks connectivity to the backend /health endpoint, tolerating a cold start.
  */
 export async function checkBackendHealth(
   apiUrl: string,
   apiKey?: string,
-  timeoutMs: number = 3000
+  timeoutMs: number = BACKEND_HEALTH_TIMEOUT_MS
 ): Promise<boolean> {
   const result = await probeBackendHealth(apiUrl, apiKey, timeoutMs);
   return result.ok;
@@ -35,7 +43,8 @@ export async function checkBackendHealth(
 export async function probeBackendHealth(
   apiUrl: string,
   apiKey?: string,
-  timeoutMs: number = 3000
+  timeoutMs: number = BACKEND_HEALTH_TIMEOUT_MS,
+  externalSignal?: AbortSignal
 ): Promise<HealthProbeResult> {
   if (!apiUrl) {
     return { ok: false, error: 'No API URL provided' };
@@ -45,6 +54,12 @@ export async function probeBackendHealth(
   const start = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener('abort', onExternalAbort);
+  }
 
   try {
     const headers: Record<string, string> = {
@@ -60,7 +75,6 @@ export async function probeBackendHealth(
       signal: controller.signal,
     });
 
-    clearTimeout(timer);
     const latencyMs = Date.now() - start;
 
     return {
@@ -69,7 +83,6 @@ export async function probeBackendHealth(
       latencyMs,
     };
   } catch (err: any) {
-    clearTimeout(timer);
     const latencyMs = Date.now() - start;
     const isTimeout = err?.name === 'AbortError';
     return {
@@ -77,6 +90,9 @@ export async function probeBackendHealth(
       error: isTimeout ? `Timed out after ${timeoutMs}ms` : err?.message || 'Network request failed',
       latencyMs,
     };
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -89,7 +105,9 @@ class HealthProbeManager {
   private onlineListener: (() => void) | null = null;
   private offlineListener: (() => void) | null = null;
   private intervalMs: number = 30000;
-  private probeSeq = 0;
+  private probeInFlight: Promise<boolean> | null = null;
+  private probeAbortController: AbortController | null = null;
+  private probeConfigKey: string | null = null;
   private onConnectivityRestored: (() => void) | null = null;
 
   setOnConnectivityRestored(callback: (() => void) | null) {
@@ -162,6 +180,13 @@ class HealthProbeManager {
 
   stop() {
     this.isRunning = false;
+    this.probeAbortController?.abort();
+    // Clear synchronously: a transport may never settle its fetch on abort,
+    // and executeProbe() must not join a dead promise on the next start().
+    this.probeAbortController = null;
+    this.probeInFlight = null;
+    this.probeConfigKey = null;
+    useOfflineStore.getState().setIsChecking(false);
     this.stopInterval();
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -193,6 +218,33 @@ class HealthProbeManager {
   }
 
   async executeProbe(): Promise<boolean> {
+    // A cold-start probe can outlive several 30s intervals and AppState
+    // resumes. Coalesce every trigger onto the one in-flight request instead
+    // of piling up /health calls. A different backend configuration must start
+    // a fresh probe: never let the old backend's result answer the new one.
+    const config = useConfigStore.getState();
+    const configKey = `${config.connectionMode}|${config.apiUrl ?? ''}|${config.apiKey ?? ''}`;
+    if (this.probeInFlight) {
+      if (this.probeConfigKey === configKey) return this.probeInFlight;
+      this.probeAbortController?.abort();
+    }
+    const controller = new AbortController();
+    this.probeAbortController = controller;
+    this.probeConfigKey = configKey;
+    const probe = this.runProbe(controller.signal);
+    this.probeInFlight = probe;
+    try {
+      return await probe;
+    } finally {
+      if (this.probeInFlight === probe) {
+        this.probeInFlight = null;
+        this.probeConfigKey = null;
+      }
+      if (this.probeAbortController === controller) this.probeAbortController = null;
+    }
+  }
+
+  private async runProbe(externalSignal: AbortSignal): Promise<boolean> {
     const config = useConfigStore.getState();
     const offlineStore = useOfflineStore.getState();
 
@@ -209,10 +261,14 @@ class HealthProbeManager {
       return false;
     }
 
-    const currentSeq = ++this.probeSeq;
     offlineStore.setIsChecking(true);
-    const result = await probeBackendHealth(config.apiUrl, config.apiKey);
-    if (currentSeq !== this.probeSeq) {
+    const result = await probeBackendHealth(
+      config.apiUrl,
+      config.apiKey,
+      BACKEND_HEALTH_TIMEOUT_MS,
+      externalSignal
+    );
+    if (externalSignal.aborted) {
       return result.ok;
     }
     const currentOffline = useOfflineStore.getState();

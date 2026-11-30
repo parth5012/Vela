@@ -2,8 +2,11 @@ import { useChatStore } from '../store/useChatStore';
 import type { Thread, Message } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
 import { fetchWithTimeout } from './fetchWithTimeout';
+import { BACKEND_HEALTH_TIMEOUT_MS } from './healthProbe';
 
-const FETCH_TIMEOUT_MS = 15000;
+// A manual refresh can be the first request after a Render instance wakes;
+// it needs the same cold-start budget as the connectivity checks.
+const FETCH_TIMEOUT_MS = BACKEND_HEALTH_TIMEOUT_MS;
 
 /**
  * Synchronizes chat history with the backend.

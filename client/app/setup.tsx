@@ -25,6 +25,7 @@ import {
   DEFAULT_CLOUD_PROVIDERS,
 } from '../store/useConfigStore';
 import { syncHistoryWithBackend } from '../utils/history';
+import { BACKEND_HEALTH_TIMEOUT_MS } from '../utils/healthProbe';
 import { testProviderConnection } from '../utils/providers/models';
 import {
   requestPermission,
@@ -162,6 +163,9 @@ export default function SetupScreen() {
   });
   const [guideVisible, setGuideVisible] = useState(false);
   const pendingTransition = useRef<(() => void | Promise<void>) | null>(null);
+  // The 90s health check must be cancelled if the user leaves the server step;
+  // otherwise a late response can overwrite a Local AI choice made meanwhile.
+  const serverAttempt = useRef<AbortController | null>(null);
 
   // #557: Google Workspace integration row state (server mode only).
   const [googleStatus, setGoogleStatus] = useState<'unknown' | 'checking' | 'connected' | 'not_connected'>('checking');
@@ -303,14 +307,15 @@ export default function SetupScreen() {
     }
     formattedUrl = formattedUrl.replace(/\/+$/, '');
 
+    const controller = new AbortController();
+    serverAttempt.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), BACKEND_HEALTH_TIMEOUT_MS);
+
     try {
       if (isMounted.current) {
         setIsTesting(true);
         setError('');
       }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const response = await fetch(`${formattedUrl}/health`, {
         method: 'GET',
@@ -322,6 +327,8 @@ export default function SetupScreen() {
       });
 
       clearTimeout(timeoutId);
+      // User may have gone Back and chosen another mode during the cold start.
+      if (serverAttempt.current !== controller) return;
 
       if (response.ok) {
         if (isMounted.current) {
@@ -352,14 +359,17 @@ export default function SetupScreen() {
         }
       }
     } catch (err: any) {
+      clearTimeout(timeoutId);
+      if (serverAttempt.current !== controller) return;
       if (isMounted.current) {
         if (err.name === 'AbortError') {
-          setError('Connection timed out. Please verify your URL and network.');
+          setError('Connection timed out. The server may still be waking up; please try again.');
         } else {
           setError(err.message || 'Failed to connect. Please check URL and credentials.');
         }
       }
     } finally {
+      if (serverAttempt.current === controller) serverAttempt.current = null;
       if (isMounted.current) {
         setIsTesting(false);
       }
@@ -769,7 +779,15 @@ export default function SetupScreen() {
 
           {step === 'server' && (
             <View style={styles.formContainer}>
-              <Pressable onPress={() => { setStep('fork'); setError(''); }} style={styles.backButton}>
+              <Pressable
+                onPress={() => {
+                  serverAttempt.current?.abort();
+                  serverAttempt.current = null;
+                  setStep('fork');
+                  setError('');
+                }}
+                style={styles.backButton}
+              >
                 <Text style={styles.backButtonText}>‹ Back</Text>
               </Pressable>
 
