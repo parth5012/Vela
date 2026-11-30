@@ -23,6 +23,7 @@
  */
 
 import { counter, record, type MetricsSnapshot } from './metrics';
+import { nowMs } from '../utils/monotonicClock';
 
 export const FRAME_DROPPED_METRIC = 'frames.dropped';
 export const LONG_TASK_COUNT_METRIC = 'tasks.long.count';
@@ -83,13 +84,6 @@ let activeSession: FrameTrackingSession | null = null;
 type ScheduleFn = (cb: () => void) => unknown;
 type CancelFn = (id: unknown) => void;
 
-/** Monotonic clock; mirrors utils/metrics.ts. */
-function nowMs(): number {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
-}
 
 /**
  * Scheduling is rAF-based when available (device runtime, instrumented in

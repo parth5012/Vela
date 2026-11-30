@@ -4,7 +4,7 @@ import { ChatFeedItem } from '../chat/chatFeedTypes';
 import { ThemeColors, FontSizes } from '../../utils/theme';
 import { AuroraTheme } from '../../hooks/useAurora';
 import type { ThemeName } from '../../utils/theme';
-import { Message } from '../../store/useChatStore';
+import type { Message } from '../../types/chat';
 import DateDividerPill from './DateDividerPill';
 import RichText from './RichText';
 import BubbleFooter from './BubbleFooter';

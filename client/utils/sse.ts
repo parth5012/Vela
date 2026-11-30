@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import type { ChatAttachment } from '../store/useChatStore';
+import type { ChatAttachment } from '../types/chat';
 import { stripReasoning, EMPTY_RESPONSE_ERROR_HINT } from './reasoning';
 import { withRetry, isTransientError } from './retry';
 import { streamController } from './streamController';

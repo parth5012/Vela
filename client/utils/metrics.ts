@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { nowMs } from '../utils/monotonicClock';
 
 /**
  * Client-side metrics module (WF-499-01 / WF-500).
@@ -50,13 +51,6 @@ export interface MetricsSnapshot {
   stats: Record<string, MetricStats>;
 }
 
-/** Monotonic clock for timer spans; performance.now() when available. */
-function nowMs(): number {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
-}
 
 function isValidNumber(value: number): boolean {
   return typeof value === 'number' && Number.isFinite(value);

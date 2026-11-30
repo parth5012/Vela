@@ -9,6 +9,15 @@
 const reactHooks = require('eslint-plugin-react-hooks');
 const tsParser = require('@typescript-eslint/parser');
 
+// Architecture lint gates (rounds 1-11). These run at edit time, before tests.
+// Each rule has exactly one canonical owner file; see docs/adr/0006..0011.
+const singleOwnerFunctions = [
+  'formatTimestamp', // utils/date.ts
+  'normalizeBaseUrl', // utils/url.ts
+  'nowMs', // utils/monotonicClock.ts
+  'fetchWithTimeout', // utils/fetchWithTimeout.ts
+];
+
 module.exports = [
   {
     ignores: [
@@ -39,5 +48,39 @@ module.exports = [
       'no-unreachable': 'error',
       'no-constant-condition': ['error', { checkLoops: false }],
     },
+  },
+  {
+    // Architecture invariants as lint rules: one canonical owner per pattern.
+    // All selectors must live in ONE rule object — ESLint merges repeated
+    // rule names across config blocks, so separate blocks would shadow each other.
+    files: ['**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...singleOwnerFunctions.map((name) => ({
+          selector: `FunctionDeclaration[id.name='${name}']`,
+          message: `Define ${name} once in its canonical utils module.`,
+        })),
+        {
+          selector: "Literal[value='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx']",
+          message: 'Use generateUuidV4 from utils/uuid instead.',
+        },
+        {
+          selector: "FunctionDeclaration[id.name='generateUUID']",
+          message: 'Use generateUuidV4 from utils/uuid instead.',
+        },
+        {
+          selector:
+            "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='EXPO_PUBLIC_E2E']",
+          message: 'Read the E2E flag from utils/e2eConfig instead.',
+        },
+      ],
+    },
+  },
+  {
+    // Tests and e2e fixtures legitimately set env flags and define local
+    // helpers; the architecture guards above are for production code.
+    files: ['**/__tests__/**', '**/e2e/**'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
 ];

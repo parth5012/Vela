@@ -1,6 +1,6 @@
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
 import { toLocalDateKey } from '../utils/date';
-import type { Message } from '../store/useChatStore';
+import type { Message } from '../types/chat';
 
 function makeMessage(id: string, created_at?: string): Message {
   return { id, role: 'user', content: id, ...(created_at === undefined ? {} : { created_at }) };

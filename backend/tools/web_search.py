@@ -1,11 +1,13 @@
 import os
+
+from langchain_community.tools import DuckDuckGoSearchResults
 from langchain_core.tools import tool
 from langchain_tavily import TavilySearch
-from langchain_community.tools import DuckDuckGoSearchResults
 
+from utils import config, env_keys
 
 # Ensure your environment variable is set
-os.environ["TAVILY_API_KEY"] = os.getenv("TAVILY_API_KEY", "") or "mock_key"
+os.environ[env_keys.TAVILY_API_KEY] = config.get(env_keys.TAVILY_API_KEY, "") or "mock_key"
 
 # Instantiate the tool with your desired defaults
 tavily_tool = TavilySearch(

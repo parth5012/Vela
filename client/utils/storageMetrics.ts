@@ -40,6 +40,7 @@
 
 import { counter, record, type MetricsSnapshot } from './metrics';
 import * as FileSystem from 'expo-file-system';
+import { nowMs } from '../utils/monotonicClock';
 
 export const STORAGE_QUERY_COUNT_METRIC = 'storage.query.count';
 export const STORAGE_QUERY_DURATION_METRIC = 'storage.query.duration';
@@ -63,13 +64,6 @@ export interface StorageBudgetViolations {
   pass: boolean;
 }
 
-/** Monotonic clock for query spans; mirrors utils/metrics.ts. */
-function nowMs(): number {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
-}
 
 export interface DatabaseSizeInfo {
   hasDbFile: boolean;

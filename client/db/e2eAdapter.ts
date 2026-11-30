@@ -10,7 +10,7 @@ function getDrizzle() {
   return drizzleFn;
 }
 
-export const isE2E = process.env.EXPO_PUBLIC_E2E === '1';
+export { isE2E } from '../utils/e2eConfig';
 
 let SQLModule: any = null;
 let rawDbInstance: any = null;

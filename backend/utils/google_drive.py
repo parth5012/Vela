@@ -7,6 +7,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
+from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
@@ -22,9 +23,9 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
     logger.info("Retrieving Google OAuth credentials", conversation_id=conversation_id)
     
     # 1. Check for global environment variables fallback first
-    global_refresh_token = os.getenv("GOOGLE_REFRESH_TOKEN")
-    client_id = os.getenv("GOOGLE_CLIENT_ID")
-    client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
+    global_refresh_token = config.get(env_keys.GOOGLE_REFRESH_TOKEN)
+    client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
+    client_secret = config.get(env_keys.GOOGLE_CLIENT_SECRET)
     
     if global_refresh_token and client_id and client_secret:
         logger.info("Using global Google refresh token from environment variables")
@@ -125,7 +126,7 @@ def upload_to_google_drive(credentials: Credentials, file_name: str, file_bytes:
         service = build("drive", "v3", credentials=credentials)
         
         # 1. Resolve folder_id
-        global_folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
+        global_folder_id = config.get(env_keys.GOOGLE_DRIVE_FOLDER_ID)
         if global_folder_id:
             folder_id = global_folder_id
             logger.info("Using global Google Drive folder ID from environment variables", folder_id=folder_id)

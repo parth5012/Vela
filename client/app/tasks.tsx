@@ -16,6 +16,7 @@ import { isUserVisibleTask } from '../utils/checkinScheduler';
 import { useAgents } from '../hooks/useAgents';
 import { useConfigStore } from '../store/useConfigStore';
 import { styles } from '../styles/tasksStyles';
+import { generateUuidV4 } from '../utils/uuid';
 
 const RECENT_RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RETENTION_OPTIONS = [10, 20, 50, 100] as const;
@@ -79,14 +80,6 @@ const formatNextRun = (timestamp: number, recurrenceRule: string): string => {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-  });
-};
-
-const generateId = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
   });
 };
 
@@ -281,7 +274,7 @@ export default function TasksScreen() {
           .where(eq(tasks.id, editingTask.id));
       } else {
         const newTask: TaskEntity = {
-          id: generateId(),
+          id: generateUuidV4(),
           title: formTitle.trim(),
           description: formDescription.trim(),
           recurrence_rule: effectiveRecurrence,
@@ -360,7 +353,7 @@ export default function TasksScreen() {
     if (runningTaskId) return;
     if (!db) return;
 
-    const runId = generateId();
+    const runId = generateUuidV4();
     const startedAt = Date.now();
 
     setRunningTaskId(task.id);

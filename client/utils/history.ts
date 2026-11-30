@@ -1,17 +1,9 @@
-import { useChatStore, Thread, Message } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Thread, Message } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 const FETCH_TIMEOUT_MS = 15000;
-
-async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
 
 /**
  * Synchronizes chat history with the backend.
@@ -43,7 +35,7 @@ export async function syncHistoryWithBackend(apiUrl?: string, apiKey?: string): 
         'Authorization': `Bearer ${effectiveApiKey}`,
         'Accept': 'application/json',
       },
-    });
+    }, FETCH_TIMEOUT_MS);
 
     if (!response.ok) {
       console.error(`[syncHistoryWithBackend] Failed to fetch threads. Status: ${response.status}`);
@@ -66,7 +58,7 @@ export async function syncHistoryWithBackend(apiUrl?: string, apiKey?: string): 
                 'Authorization': `Bearer ${effectiveApiKey}`,
                 'Accept': 'application/json',
               },
-            });
+            }, FETCH_TIMEOUT_MS);
         if (res.ok) {
           const messages: Message[] = await res.json();
           const isStreaming = useChatStore.getState().isThreadStreaming(thread.id);

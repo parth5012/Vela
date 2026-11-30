@@ -10,7 +10,8 @@ import { styles } from './drawerContentStyles';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useNavigation } from 'expo-router';
 import { useConfigStore } from '../../store/useConfigStore';
-import { useChatStore, Thread } from '../../store/useChatStore';
+import { useChatStore } from '../../store/useChatStore';
+import type { Thread } from '../../types/chat';
 import { useBrowserStore } from '../../store/useBrowserStore';
 import ThreadOptionsModal from './ThreadOptionsModal';
 import ThreadRow from './ThreadRow';
@@ -18,14 +19,6 @@ import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
-
-const generateId = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
 
 /**
  * Wayfinder #173 Audit — Drawer

@@ -107,6 +107,7 @@ export interface FormatDateOptions {
   hour12?: boolean;
 }
 
+// eslint-disable-next-line no-restricted-syntax -- canonical owner (ADR-0006..0011)
 export function formatTimestamp(
   raw: string | number | undefined | null,
   options: FormatDateOptions = {},

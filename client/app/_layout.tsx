@@ -19,11 +19,12 @@ import {
   handleWebViewMessage,
 } from '../store/useBrowserStore';
 import { registerVelaBackgroundTask } from '../utils/backgroundTasks';
+import { isE2E } from '../utils/e2eConfig';
 
-// Dev-only Playwright control channel (#495). `EXPO_PUBLIC_E2E` is inlined at
-// build time, so in a normal build this branch is dead code and the loader is
-// never installed (no `globalThis.__VELA_E2E__`, no extra runtime work).
-if (process.env.EXPO_PUBLIC_E2E === '1') {
+// Dev-only Playwright control channel (#495). The flag is read once through
+// the canonical config module (build-time inlined), so in a normal build this
+// branch is dead code and the loader is never installed.
+if (isE2E) {
   require('../e2e/loader').installE2ELoader();
 }
 import * as Notifications from 'expo-notifications';

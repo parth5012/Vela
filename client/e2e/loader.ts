@@ -26,7 +26,8 @@
  * `require` branch below folds away in production bundles.
  */
 import { router } from 'expo-router';
-import { useChatStore, type Message, type Thread } from '../store/useChatStore';
+import { useChatStore } from '../store/useChatStore';
+import type { Message, Thread } from '../types/chat';
 import { useConfigStore, type ConnectionMode } from '../store/useConfigStore';
 import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogleAuthStore';
 import { useBrowserStore } from '../store/useBrowserStore';

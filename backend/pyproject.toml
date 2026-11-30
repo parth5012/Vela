@@ -83,5 +83,15 @@ select = [
     "ASYNC",  # flake8-async (asyncio hazards)
     "BLE",    # flake8-blind-except (bare except Exception: pass)
     "RUF",    # ruff-specific rules
+    "TID",    # flake8-tidy-imports (banned APIs)
 ]
 ignore = ["E501"]
+
+# Architecture guard (ADR-0011): every settings read goes through
+# utils.config.get. The registry test covers cross-file drift; this lint
+# makes the same rule visible at edit time.
+[tool.ruff.lint.flake8-tidy-imports]
+banned-api = { "os.getenv" = { msg = "Use utils.config.get instead (ADR-0011)." }, "os.environ.get" = { msg = "Use utils.config.get instead (ADR-0011)." } }
+
+[tool.ruff.lint.per-file-ignores]
+"utils/config.py" = ["TID251"]

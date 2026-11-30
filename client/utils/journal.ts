@@ -1,4 +1,5 @@
 import { loadCheckins, saveCheckinLocal, markCheckinSynced } from '../db/checkinRepository';
+import { normalizeBaseUrl } from './url';
 
 export interface RemoteCheckin {
   id: string;
@@ -16,10 +17,6 @@ export interface CheckinSummary {
   summary: string;
   avg_mood: number | null;
   avg_energy: number | null;
-}
-
-function normalizeBaseUrl(apiUrl: string): string {
-  return apiUrl.replace(/\/+$/, '');
 }
 
 function authHeaders(apiKey: string): Record<string, string> {
