@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { useConfigStore, ConnectionMode } from '../../store/useConfigStore';
 import { useBrowserStore } from '../../store/useBrowserStore';
 import { syncHistoryWithBackend } from '../../utils/history';
+import { BACKEND_HEALTH_TIMEOUT_MS } from '../../utils/healthProbe';
 import { getAllCookies, clearAll } from '../../utils/cookieSync';
 import {
   getUnsyncedLocalCount,
@@ -153,12 +154,12 @@ export default function ConnectionScreen() {
     }
     formattedUrl = formattedUrl.replace(/\/+$/, '');
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), BACKEND_HEALTH_TIMEOUT_MS);
+
     try {
       setIsTesting(true);
       setError('');
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const response = await fetch(`${formattedUrl}/health`, {
         method: 'GET',
@@ -179,9 +180,10 @@ export default function ConnectionScreen() {
         setError(`Connection failed. Server returned status: ${response.status}`);
       }
     } catch (err: any) {
+      clearTimeout(timeoutId);
       setSuccess(false);
       if (err.name === 'AbortError') {
-        setError('Connection timed out. Please verify your URL and network.');
+        setError('Connection timed out. The server may still be waking up; please try again.');
       } else {
         setError(err.message || 'Failed to connect. Please check URL and credentials.');
       }

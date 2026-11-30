@@ -148,6 +148,17 @@ repro_steps = [
 ]
 notes = "In Expo SDK 57 expo-modules-core, AppContext.reactContext is typed as android.content.Context?, not ReactContext?. Safe-casted to com.facebook.react.bridge.ReactContext before calling getJSModule in emitVolumeKeyEvent()."
 
+[BUG-client-190]
+title = "Backend marked unreachable during a Render cold start because connectivity checks timed out in 3s/8s"
+status = "fixed"
+failing_test = "client/__tests__/offlineResilience.test.tsx::waits through a Render cold start before declaring the backend unreachable"
+repro_steps = [
+  "Let the Render-hosted backend spin down, or delay GET /health by ~45s",
+  "Launch Vela in server mode and watch the background health probe and setup connection check",
+  "Observe: connection/offline banner reports the backend unreachable (or 'Connection timed out') although /health returns 200 once the instance wakes"
+]
+notes = "Introduced one authoritative BACKEND_HEALTH_TIMEOUT_MS = 90s in utils/healthProbe, matching the SSE cold-start budget; the background probe, setup, connection screens and manual history refresh now share it. Abort timers clear on every path, overlapping probe triggers are coalesced, and stop() aborts and clears the in-flight probe."
+
 
 
 
