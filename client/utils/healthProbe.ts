@@ -107,6 +107,7 @@ class HealthProbeManager {
   private intervalMs: number = 30000;
   private probeInFlight: Promise<boolean> | null = null;
   private probeAbortController: AbortController | null = null;
+  private probeConfigKey: string | null = null;
   private onConnectivityRestored: (() => void) | null = null;
 
   setOnConnectivityRestored(callback: (() => void) | null) {
@@ -184,6 +185,8 @@ class HealthProbeManager {
     // and executeProbe() must not join a dead promise on the next start().
     this.probeAbortController = null;
     this.probeInFlight = null;
+    this.probeConfigKey = null;
+    useOfflineStore.getState().setIsChecking(false);
     this.stopInterval();
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -217,16 +220,26 @@ class HealthProbeManager {
   async executeProbe(): Promise<boolean> {
     // A cold-start probe can outlive several 30s intervals and AppState
     // resumes. Coalesce every trigger onto the one in-flight request instead
-    // of piling up /health calls.
-    if (this.probeInFlight) return this.probeInFlight;
+    // of piling up /health calls. A different backend configuration must start
+    // a fresh probe: never let the old backend's result answer the new one.
+    const config = useConfigStore.getState();
+    const configKey = `${config.connectionMode}|${config.apiUrl ?? ''}|${config.apiKey ?? ''}`;
+    if (this.probeInFlight) {
+      if (this.probeConfigKey === configKey) return this.probeInFlight;
+      this.probeAbortController?.abort();
+    }
     const controller = new AbortController();
     this.probeAbortController = controller;
+    this.probeConfigKey = configKey;
     const probe = this.runProbe(controller.signal);
     this.probeInFlight = probe;
     try {
       return await probe;
     } finally {
-      if (this.probeInFlight === probe) this.probeInFlight = null;
+      if (this.probeInFlight === probe) {
+        this.probeInFlight = null;
+        this.probeConfigKey = null;
+      }
       if (this.probeAbortController === controller) this.probeAbortController = null;
     }
   }
@@ -256,7 +269,6 @@ class HealthProbeManager {
       externalSignal
     );
     if (externalSignal.aborted) {
-      useOfflineStore.getState().setIsChecking(false);
       return result.ok;
     }
     const currentOffline = useOfflineStore.getState();

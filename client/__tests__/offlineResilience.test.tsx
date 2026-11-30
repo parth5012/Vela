@@ -295,6 +295,38 @@ describe('Offline Resilience & Health Probe', () => {
       }
     });
 
+    it('does not let an old backend probe answer a new configuration', async () => {
+      jest.useFakeTimers();
+      const signals: AbortSignal[] = [];
+      const resolvers: Array<(response: Response) => void> = [];
+      global.fetch = jest.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        signals.push(init?.signal ?? new AbortController().signal);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      });
+
+      try {
+        const staleProbe = healthProbeManager.executeProbe();
+        await Promise.resolve();
+        expect(signals[0].aborted).toBe(false);
+
+        useConfigStore.setState({ apiUrl: 'https://new-node.vela.ai' });
+        void healthProbeManager.executeProbe();
+        await Promise.resolve();
+        expect(signals[0].aborted).toBe(true);
+        expect((global.fetch as jest.Mock).mock.calls).toHaveLength(2);
+
+        // The aborted old response must not overwrite reachability.
+        useOfflineStore.getState().setBackendReachable(true);
+        resolvers[0]({ ok: false, status: 503 } as Response);
+        await staleProbe;
+        expect(useOfflineStore.getState().isBackendReachable).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('still aborts an explicitly short probe deadline', async () => {
       jest.useFakeTimers();
       let capturedSignal: AbortSignal | undefined;
