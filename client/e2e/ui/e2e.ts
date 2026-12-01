@@ -28,6 +28,7 @@ export interface ConfigState {
   apiUrl: string;
   hasApiKey: boolean;
   isConfigured: boolean;
+  hasCompletedOnboarding: boolean;
   hasHydrated: boolean;
   theme?: string;
   accentColor?: string;

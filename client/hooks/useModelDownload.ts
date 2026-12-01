@@ -38,6 +38,14 @@ export interface UseModelDownloadArgs {
   isMounted: { current: boolean };
 }
 
+export interface DownloadModelOptions {
+  modelName?: string;
+  skipCellularPrompt?: boolean;
+  suppressAlerts?: boolean;
+  onSuccess?: (modelName: string) => void;
+  onError?: (message: string) => void;
+}
+
 export function useModelDownload({ customModels, needleHasNative, isMounted }: UseModelDownloadArgs) {
   const localModelName = useConfigStore((s) => s.localModelName);
   const setLocalModelDownloadProgress = useConfigStore((s) => s.setLocalModelDownloadProgress);
@@ -55,6 +63,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   // user cancels — the pauseAsync rejection / aborted downloadAsync surfaces
   // through the same catch path as a real network failure.
   const isCancelledRef = useRef(false);
+  const downloadGenerationRef = useRef(0);
+  const activeDownloadModelRef = useRef<string | null>(null);
+  const isDownloadInFlightRef = useRef(false);
 
   // Keep the "loaded in RAM" badge in sync with the engine's actual state.
   useEffect(() => {
@@ -151,165 +162,219 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     }
   };
 
-  const handleDownloadModel = async () => {
-    if (isLocalLlmDown) {
-      Alert.alert('Local Model Down', 'The local LLM is currently down/unavailable.');
-      return;
-    }
+  const handleDownloadModel = async (options?: DownloadModelOptions) => {
+    if (isDownloadInFlightRef.current) return;
+    isDownloadInFlightRef.current = true;
+    const targetModelName = options?.modelName ?? localModelName;
 
-    const selectedModel = LOCAL_MODELS.find((m) => m.name === localModelName);
-    if (!selectedModel) {
-      Alert.alert('Error', 'Selected model not found.');
-      return;
-    }
-
-    // Check space
-    try {
-      const freeBytes = await FileSystem.getFreeDiskStorageAsync();
-      const freeGB = freeBytes / (1024 * 1024 * 1024);
-      const sizeMatch = selectedModel.size.match(/([\d.]+)/);
-      const requiredSpace = sizeMatch ? parseFloat(sizeMatch[1]) * 1.2 : 2.0;
-
-      if (freeGB < requiredSpace) {
-        Alert.alert(
-          'Low Storage Space',
-          `You need at least ${requiredSpace.toFixed(1)}GB free space to download the ${localModelName} model.`
-        );
-        return;
-      }
-    } catch (err) {
-      console.warn('Failed to verify free space:', err);
-    }
-
-    const downloadModel = async () => {
-      isCancelledRef.current = false;
-      const modelDir = `${FileSystem.documentDirectory}models/`;
-      const modelUri = `${modelDir}${selectedModel.filename}`;
-
-      try {
-        const dirInfo = await FileSystem.getInfoAsync(modelDir);
-        if (!dirInfo.exists) {
-          await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
-        }
-
-        setLocalModelDownloadProgress(0);
-
-        const downloadResumable = FileSystem.createDownloadResumable(
-          selectedModel.downloadUrl,
-          modelUri,
-          { headers: { Accept: 'application/octet-stream' } },
-          (downloadProgress) => {
-            const { totalBytesWritten, totalBytesExpectedToWrite } = downloadProgress;
-            if (!isMounted.current || totalBytesExpectedToWrite <= 0) return;
-            const progress = Math.min(
-              100,
-              Math.round((totalBytesWritten / totalBytesExpectedToWrite) * 100)
-            );
-            setLocalModelDownloadProgress(progress);
-          }
-        );
-        downloadResumableRef.current = downloadResumable;
-
-        const result = await downloadResumable.downloadAsync();
-        downloadResumableRef.current = null;
-
-        // CodeReview #234: user-cancelled — skip success handling AND the
-        // 'Download Failed' alert; progress already reset by handleCancelDownload.
-        if (isCancelledRef.current) {
-          isCancelledRef.current = false;
-          if (isMounted.current) {
-            setLocalModelDownloadProgress(null);
-          }
-          return;
-        }
-
-        if (result && result.status === 200) {
-          const info = await FileSystem.getInfoAsync(modelUri);
-          const bytes = info.exists && 'size' in info ? (info.size as number) : 0;
-          const MIN_MODEL_BYTES = 10 * 1024 * 1024;
-          if (bytes < MIN_MODEL_BYTES) {
-            await FileSystem.deleteAsync(modelUri, { idempotent: true });
-            throw new Error(
-              `The server returned ${bytes} bytes instead of a model file. The repository may require authentication.`
-            );
-          }
-
-          await AsyncStorage.setItem(localModelStorageKey(localModelName), 'true');
-          await AsyncStorage.setItem(`${localModelStorageKey(localModelName)}_path`, modelUri);
-
-          if (isMounted.current) {
-            setDownloadedModels((prev) => ({ ...prev, [localModelName]: true }));
-            setLocalModelDownloadProgress(null);
-          }
-          Alert.alert('Download Complete', `${localModelName} model downloaded and ready for offline inference.`);
-        } else {
-          const status = result?.status ?? 'unknown';
-          const reason =
-            status === 401 || status === 403
-              ? 'the model repository requires authentication or accepting a license'
-              : status === 404
-              ? 'the model file no longer exists at that URL'
-              : `the server responded with status ${status}`;
-          throw new Error(`Download refused because ${reason}.`);
-        }
-      } catch (downloadError: any) {
-        console.error('[handleDownloadModel] Download failed:', downloadError);
-        downloadResumableRef.current = null;
-        // CodeReview #234: pauseAsync/abort during cancel rejects here — not a
-        // real failure, so reset progress silently without the alert.
-        if (isCancelledRef.current) {
-          isCancelledRef.current = false;
-          if (isMounted.current) {
-            setLocalModelDownloadProgress(null);
-          }
-          return;
-        }
-        try {
-          const partial = await FileSystem.getInfoAsync(modelUri);
-          if (partial.exists) {
-            await FileSystem.deleteAsync(modelUri, { idempotent: true });
-          }
-        } catch (cleanupError) {
-          console.warn('[handleDownloadModel] Failed to clean up partial file:', cleanupError);
-        }
-        if (isMounted.current) {
-          setLocalModelDownloadProgress(null);
-        }
-        Alert.alert(
-          'Download Failed',
-          `Failed to download ${localModelName}: ${downloadError.message || 'Network error'}. Please check your connection and try again.`
-        );
+    const reportError = (title: string, message: string) => {
+      options?.onError?.(message);
+      if (!options?.suppressAlerts) {
+        Alert.alert(title, message);
       }
     };
 
-    if (wifiOnlyDownload) {
-      Alert.alert(
-        'Confirm Cellular Download',
-        `You are on a cellular connection. Continuing will download ${selectedModel.size} (${selectedModel.filename}). Proceed?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Download', onPress: downloadModel },
-        ]
-      );
-    } else {
-      await downloadModel();
+    let deferredCellularPrompt = false;
+    try {
+      if (isLocalLlmDown) {
+        reportError('Local Model Down', 'The local LLM is currently down/unavailable.');
+        return;
+      }
+
+      const selectedModel = LOCAL_MODELS.find((m) => m.name === targetModelName);
+      if (!selectedModel) {
+        reportError('Error', 'Selected model not found.');
+        return;
+      }
+
+      // Check space
+      try {
+        const freeBytes = await FileSystem.getFreeDiskStorageAsync();
+        const freeGB = freeBytes / (1024 * 1024 * 1024);
+        const sizeMatch = selectedModel.size.match(/([\d.]+)/);
+        const requiredSpace = sizeMatch ? parseFloat(sizeMatch[1]) * 1.2 : 2.0;
+
+        if (freeGB < requiredSpace) {
+          reportError(
+            'Low Storage Space',
+            `You need at least ${requiredSpace.toFixed(1)}GB free space to download the ${targetModelName} model.`
+          );
+          return;
+        }
+      } catch (err) {
+        console.warn('Failed to verify free space:', err);
+      }
+
+      const downloadModel = async () => {
+        const generation = ++downloadGenerationRef.current;
+        isCancelledRef.current = false;
+        activeDownloadModelRef.current = targetModelName;
+        const modelDir = `${FileSystem.documentDirectory}models/`;
+        const modelUri = `${modelDir}${selectedModel.filename}`;
+
+        try {
+          const dirInfo = await FileSystem.getInfoAsync(modelDir);
+          if (!dirInfo.exists) {
+            await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+          }
+          if (downloadGenerationRef.current !== generation) return;
+
+          setLocalModelDownloadProgress(0);
+
+          const downloadResumable = FileSystem.createDownloadResumable(
+            selectedModel.downloadUrl,
+            modelUri,
+            { headers: { Accept: 'application/octet-stream' } },
+            (downloadProgress) => {
+              const { totalBytesWritten, totalBytesExpectedToWrite } = downloadProgress;
+              if (
+                downloadGenerationRef.current !== generation ||
+                !isMounted.current ||
+                totalBytesExpectedToWrite <= 0
+              ) {
+                return;
+              }
+              const progress = Math.min(
+                100,
+                Math.round((totalBytesWritten / totalBytesExpectedToWrite) * 100)
+              );
+              setLocalModelDownloadProgress(progress);
+            }
+          );
+          downloadResumableRef.current = downloadResumable;
+
+          const result = await downloadResumable.downloadAsync();
+          if (downloadGenerationRef.current !== generation) {
+            return;
+          }
+          downloadResumableRef.current = null;
+
+          // CodeReview #234: user-cancelled — skip success handling AND the
+          // 'Download Failed' alert; progress already reset by handleCancelDownload.
+          if (isCancelledRef.current) {
+            isCancelledRef.current = false;
+            setLocalModelDownloadProgress(null);
+            return;
+          }
+
+          if (result && result.status === 200) {
+            const info = await FileSystem.getInfoAsync(modelUri);
+            if (downloadGenerationRef.current !== generation) return;
+            const bytes = info.exists && 'size' in info ? (info.size as number) : 0;
+            const MIN_MODEL_BYTES = 10 * 1024 * 1024;
+            if (bytes < MIN_MODEL_BYTES) {
+              await FileSystem.deleteAsync(modelUri, { idempotent: true });
+              throw new Error(
+                `The server returned ${bytes} bytes instead of a model file. The repository may require authentication.`
+              );
+            }
+
+            await AsyncStorage.setItem(localModelStorageKey(targetModelName), 'true');
+            await AsyncStorage.setItem(`${localModelStorageKey(targetModelName)}_path`, modelUri);
+            if (downloadGenerationRef.current !== generation) return;
+
+            setLocalModelDownloadProgress(null);
+            activeDownloadModelRef.current = null;
+            if (isMounted.current) {
+              setDownloadedModels((prev) => ({ ...prev, [targetModelName]: true }));
+            }
+            options?.onSuccess?.(targetModelName);
+            if (!options?.suppressAlerts) {
+              Alert.alert('Download Complete', `${targetModelName} model downloaded and ready for offline inference.`);
+            }
+          } else {
+            const status = result?.status ?? 'unknown';
+            const reason =
+              status === 401 || status === 403
+                ? 'the model repository requires authentication or accepting a license'
+                : status === 404
+                ? 'the model file no longer exists at that URL'
+                : `the server responded with status ${status}`;
+            throw new Error(`Download refused because ${reason}.`);
+          }
+        } catch (downloadError: any) {
+          if (downloadGenerationRef.current !== generation) {
+            return;
+          }
+          console.error('[handleDownloadModel] Download failed:', downloadError);
+          downloadResumableRef.current = null;
+          // CodeReview #234: pauseAsync/abort during cancel rejects here — not a
+          // real failure, so reset progress silently without the alert.
+          if (isCancelledRef.current) {
+            isCancelledRef.current = false;
+            setLocalModelDownloadProgress(null);
+            return;
+          }
+          try {
+            const partial = await FileSystem.getInfoAsync(modelUri);
+            if (partial.exists && downloadGenerationRef.current === generation) {
+              await FileSystem.deleteAsync(modelUri, { idempotent: true });
+            }
+          } catch (cleanupError) {
+            console.warn('[handleDownloadModel] Failed to clean up partial file:', cleanupError);
+          }
+          if (downloadGenerationRef.current === generation) {
+            activeDownloadModelRef.current = null;
+            setLocalModelDownloadProgress(null);
+            reportError(
+              'Download Failed',
+              `Failed to download ${targetModelName}: ${downloadError.message || 'Network error'}. Please check your connection and try again.`
+            );
+          }
+        }
+      };
+
+      if (wifiOnlyDownload && !options?.skipCellularPrompt) {
+        deferredCellularPrompt = true;
+        Alert.alert(
+          'Confirm Cellular Download',
+          `You are on a cellular connection. Continuing will download ${selectedModel.size} (${selectedModel.filename}). Proceed?`,
+          [
+            {
+              text: 'Cancel',
+              style: 'cancel',
+              onPress: () => {
+                isDownloadInFlightRef.current = false;
+              },
+            },
+            {
+              text: 'Download',
+              onPress: () => {
+                void downloadModel().finally(() => {
+                  isDownloadInFlightRef.current = false;
+                });
+              },
+            },
+          ]
+        );
+      } else {
+        await downloadModel();
+      }
+    } finally {
+      if (!deferredCellularPrompt) {
+        isDownloadInFlightRef.current = false;
+      }
     }
   };
 
   // Spec #174 cancel flow: pause the resumable, delete the partial file, reset progress.
   const handleCancelDownload = async () => {
+    const cancelTargetName = activeDownloadModelRef.current ?? localModelName;
+    downloadGenerationRef.current += 1;
     isCancelledRef.current = true;
+    isDownloadInFlightRef.current = false;
+    activeDownloadModelRef.current = null;
     const resumable = downloadResumableRef.current;
+    downloadResumableRef.current = null;
     if (resumable) {
       try {
         await resumable.pauseAsync();
       } catch {
         // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
       }
-      downloadResumableRef.current = null;
     }
     try {
-      const selectedModel = LOCAL_MODELS.find((m) => m.name === localModelName);
+      const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
       if (selectedModel) {
         const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
         const partial = await FileSystem.getInfoAsync(modelUri);
@@ -320,9 +385,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     } catch (err) {
       console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
     }
-    if (isMounted.current) {
-      setLocalModelDownloadProgress(null);
-    }
+    setLocalModelDownloadProgress(null);
   };
 
   const handleDeleteModel = () => {

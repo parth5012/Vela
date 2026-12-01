@@ -15,7 +15,7 @@ test.describe('Advisory Visual Baselines (360x640)', () => {
   test('setup', async ({ page }) => {
     await page.goto('/?e2e_seed=setup');
     await waitForControlHook(page);
-    await expect(page.getByText('Get Started with Vela').first()).toBeVisible();
+    await expect(page.getByText('Welcome to Vela').first()).toBeVisible();
     await expect(page).toHaveScreenshot('setup.png');
   });
 

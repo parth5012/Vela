@@ -1,6 +1,6 @@
 import '@stardazed/streams-text-encoding';
 import { useEffect, useRef } from 'react';
-import { useRouter, useSegments, useRootNavigationState, Slot } from 'expo-router';
+import { useRouter, useSegments, useRootNavigationState, useGlobalSearchParams, Slot } from 'expo-router';
 import { Drawer } from 'expo-router/drawer';
 import { ActivityIndicator, View, StyleSheet, Pressable, Text, AppState, InteractionManager, Animated } from 'react-native';
 import { useConfigStore } from '../store/useConfigStore';
@@ -142,11 +142,15 @@ function HeaderRightActions() {
 
 export default function RootLayout() {
   const isConfigured = useConfigStore((state) => state.isConfigured);
+  const hasCompletedOnboarding = useConfigStore((state) => state.hasCompletedOnboarding);
+  const storeReplaying = useConfigStore((state) => state.isReplayingOnboarding);
   const hasHydrated = useConfigStore((state) => state.hasHydrated);
   const chatHasHydrated = useChatStore((state) => state.hasHydrated);
 
   const segments = useSegments();
   const router = useRouter();
+  const { replay } = useGlobalSearchParams<{ replay?: string }>();
+  const isReplayingOnboarding = storeReplaying || replay === 'true';
   const navigationState = useRootNavigationState();
   const isRouterReady = navigationState?.key !== undefined;
 
@@ -330,20 +334,22 @@ export default function RootLayout() {
 
     const inSetupGroup = segments[0] === 'setup';
     const isOAuthCallback = segments[0] === 'oauth-callback';
+    const needsOnboarding = !isConfigured || !hasCompletedOnboarding;
 
-    if (!isConfigured && !inSetupGroup && !isOAuthCallback) {
-      // User not configured and not in setup/oauth-callback, redirect to /setup
+    if (needsOnboarding && !inSetupGroup && !isOAuthCallback) {
+      // User not configured/onboarded and not in setup/oauth-callback, redirect to /setup
       router.replace('/setup');
-    } else if (isConfigured && inSetupGroup) {
-      // User configured and in setup, redirect back home /
+    } else if (!needsOnboarding && inSetupGroup && !isReplayingOnboarding) {
+      // User onboarded and in setup (and not replaying from Settings), redirect back home /
       router.replace('/');
     }
-  }, [isConfigured, hasHydrated, isRouterReady, segments]);
+  }, [isConfigured, hasCompletedOnboarding, hasHydrated, isRouterReady, segments, isReplayingOnboarding, router]);
 
   const inSetupGroup = segments[0] === 'setup';
   const isOAuthCallback = segments[0] === 'oauth-callback';
+  const needsOnboarding = !isConfigured || !hasCompletedOnboarding;
 
-  if (!hasHydrated || !chatHasHydrated || !isRouterReady || (!isConfigured && !inSetupGroup && !isOAuthCallback) || (isConfigured && inSetupGroup)) {
+  if (!hasHydrated || !chatHasHydrated || !isRouterReady || (needsOnboarding && !inSetupGroup && !isOAuthCallback) || (!needsOnboarding && inSetupGroup && !isReplayingOnboarding)) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#801D78" />
@@ -351,8 +357,10 @@ export default function RootLayout() {
     );
   }
 
-  // If we are in the setup screen, render it directly without the Drawer UI
-  if (inSetupGroup || isOAuthCallback) {
+  // If we are in first-launch setup or OAuth callback, render directly without Drawer.
+  // During Settings replay (isConfigured && isReplayingOnboarding), keep Drawer mounted
+  // so pushing /setup?replay=true does not swap the root navigator mid-session.
+  if ((inSetupGroup && (!isReplayingOnboarding || needsOnboarding)) || isOAuthCallback) {
     return <Slot />;
   }
 
@@ -461,6 +469,14 @@ export default function RootLayout() {
           name="gallery"
           options={{
             headerShown: false,
+          }}
+        />
+        <Drawer.Screen
+          name="setup"
+          options={{
+            headerShown: false,
+            swipeEnabled: false,
+            drawerItemStyle: { display: 'none' },
           }}
         />
       </Drawer>

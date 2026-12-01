@@ -9,9 +9,32 @@ import * as permissionManager from '../utils/permissionManager';
 import { getMissingSetupPermissions } from '../utils/setupPermissions';
 import DeviceAgentNative from '../modules/device-agent';
 
+import * as FileSystem from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
+import { LOCAL_MODELS } from '../utils/localLlm';
+
 // #556: the wizard owns push registration when notifications are granted.
 jest.mock('../utils/pushRegistration', () => ({
   registerAndPostToken: jest.fn(async () => 'ExponentPushToken[test-token]'),
+}));
+
+jest.mock('expo-file-system/legacy', () => ({
+  documentDirectory: 'file:///mock-doc-dir/',
+  getInfoAsync: jest.fn(async () => ({ exists: true, size: 120 * 1024 * 1024 })),
+  makeDirectoryAsync: jest.fn(async () => {}),
+  deleteAsync: jest.fn(async () => {}),
+  getFreeDiskStorageAsync: jest.fn(async () => 20 * 1024 * 1024 * 1024),
+  createDownloadResumable: jest.fn((_url, _uri, _opts, cb) => ({
+    downloadAsync: jest.fn(async () => {
+      cb?.({ totalBytesWritten: 100, totalBytesExpectedToWrite: 100 });
+      return { status: 200 };
+    }),
+    pauseAsync: jest.fn(async () => {}),
+  })),
+}));
+
+jest.mock('../modules/needle', () => ({
+  hasNativeLibrary: jest.fn(() => false),
 }));
 
 // #557: the Google integration row opens the backend OAuth session through
@@ -41,10 +64,14 @@ const webBrowserMocks = require('expo-web-browser') as {
 
 // Mock expo-router
 const mockReplace = jest.fn();
+const mockBack = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     replace: mockReplace,
+    back: mockBack,
+    canGoBack: () => false,
   }),
+  useLocalSearchParams: () => ({}),
 }));
 
 // Per-test override of the global always-granted expo-notifications mock
@@ -77,6 +104,16 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 describe('SetupScreen', () => {
+  const mounted: renderer.ReactTestRenderer[] = [];
+  const createTracked = (el: React.ReactElement): { root: any; unmount: () => void } => {
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(el);
+    });
+    mounted.push(tree);
+    return tree as unknown as { root: any; unmount: () => void };
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
     notificationMocks.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
@@ -84,9 +121,32 @@ describe('SetupScreen', () => {
     shizukuMocks.getShizukuStatus.mockResolvedValue(null);
     shizukuMocks.requestShizukuPermission.mockResolvedValue('denied');
     webBrowserMocks.openAuthSessionAsync.mockResolvedValue({ type: 'cancel' });
-    useConfigStore.getState().clearConfig();
-    useGoogleAuthStore.getState().clearAuth();
+    const fsMock = FileSystem as unknown as {
+      getInfoAsync: jest.Mock;
+      createDownloadResumable: jest.Mock;
+    };
+    fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: 120 * 1024 * 1024 });
+    fsMock.createDownloadResumable.mockImplementation((_url, _uri, _opts, cb) => ({
+      downloadAsync: jest.fn(async () => {
+        cb?.({ totalBytesWritten: 100, totalBytesExpectedToWrite: 100 });
+        return { status: 200 };
+      }),
+      pauseAsync: jest.fn(async () => {}),
+    }));
+    act(() => {
+      useConfigStore.getState().clearConfig();
+      useGoogleAuthStore.getState().clearAuth();
+    });
     (globalThis as any).fetch = jest.fn();
+  });
+
+  afterEach(() => {
+    while (mounted.length > 0) {
+      const tree = mounted.pop()!;
+      act(() => {
+        tree.unmount();
+      });
+    }
   });
 
   // Walks up from a Text node to the nearest Pressable with onPress and presses it.
@@ -104,8 +164,9 @@ describe('SetupScreen', () => {
     });
   };
 
-  // Fork → server form → verified → the permissions step (#556).
+  // Welcome -> Fork → server form → verified → the permissions step (#556).
   const reachPermissionsStepViaServer = async (root: any) => {
+    await pressButtonWithText(root, 'Get started');
     await pressButtonWithText(root, 'Connect to Server');
     const textInputs = root.findAllByType('TextInput');
     act(() => {
@@ -120,8 +181,7 @@ describe('SetupScreen', () => {
     await pressButtonWithText(root, 'Connect & Save');
   };
 
-  // #557: permissions → integrations step (Google row on server paths only,
-  // Shizuku row on every path). Finish on the integrations step finalizes.
+  // #557: permissions → integrations → local model download → feature tour → done.
   const continueToIntegrations = async (root: any) => {
     await pressButtonWithText(root, 'Continue');
     await act(async () => {}); // flush integration-row mount effects
@@ -129,7 +189,19 @@ describe('SetupScreen', () => {
 
   const finishFromPermissions = async (root: any) => {
     await continueToIntegrations(root);
-    await pressButtonWithText(root, 'Finish setup');
+    // Advance from integrations -> local model stage
+    await pressButtonWithText(root, 'Continue');
+    await act(async () => {});
+    if (Platform.OS === 'web') {
+      await pressA11y(root, 'Confirm web runtime');
+    } else {
+      const compactModel = LOCAL_MODELS[1];
+      await pressA11y(root, `Select ${compactModel.name}`);
+      await pressA11y(root, `Download ${compactModel.name}`);
+    }
+    await pressA11y(root, 'Continue to feature tour');
+    await pressButtonWithText(root, 'Skip tour');
+    await pressButtonWithText(root, 'Open Vela Chat');
   };
 
   // Presses by accessibility label (rows can repeat the same visible text).
@@ -172,11 +244,7 @@ describe('SetupScreen', () => {
   };
 
   it('should call setConfig on successful 200 response for server path', async () => {
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
-
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 
@@ -208,12 +276,10 @@ describe('SetupScreen', () => {
       message: 'Verified',
     });
 
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
-
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
+
+    await pressButtonWithText(root, 'Get started');
 
     // Click "Run Standalone" card/button
     const standaloneBtnText = root.find(
@@ -291,12 +357,10 @@ describe('SetupScreen', () => {
   });
 
   it('configures standalone local AI mode', async () => {
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
-
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
+
+    await pressButtonWithText(root, 'Get started');
 
     // Click "Run Standalone" card/button
     const standaloneBtnText = root.find(
@@ -348,11 +412,10 @@ describe('SetupScreen', () => {
   });
 
   it('allows navigating back from server step to fork screen', async () => {
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
+
+    await pressButtonWithText(root, 'Get started');
 
     // Go to server step
     const serverBtnText = root.find(
@@ -396,11 +459,10 @@ describe('SetupScreen', () => {
     });
     (globalThis as any).fetch = mockFetch;
 
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
+
+    await pressButtonWithText(root, 'Get started');
 
     // Go to server step
     const serverBtnText = root.find(
@@ -439,10 +501,7 @@ describe('SetupScreen', () => {
   // #556: onboarding permissions step
   // ------------------------------------------------------------------
   it('renders independent permission rows with rationales and accessibility entry', async () => {
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 
@@ -461,10 +520,7 @@ describe('SetupScreen', () => {
     notificationMocks.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
     notificationMocks.requestPermissionsAsync.mockResolvedValue({ status: 'granted' });
 
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 
@@ -496,10 +552,7 @@ describe('SetupScreen', () => {
       .spyOn(permissionManager, 'checkPermission')
       .mockResolvedValue('denied');
     try {
-      let component: any;
-      act(() => {
-        component = renderer.create(<SetupScreen />);
-      });
+      const component = createTracked(<SetupScreen />);
       const root = component.root;
       await reachPermissionsStepViaServer(root);
 
@@ -517,10 +570,7 @@ describe('SetupScreen', () => {
   it('skip path: "Not now" skips only that permission and does not register push', async () => {
     notificationMocks.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
 
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 
@@ -547,10 +597,7 @@ describe('SetupScreen', () => {
     notificationMocks.getPermissionsAsync.mockResolvedValue({ status: 'undetermined' });
     notificationMocks.requestPermissionsAsync.mockResolvedValue({ status: 'denied' });
 
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 
@@ -575,10 +622,7 @@ describe('SetupScreen', () => {
   });
 
   it('is never blocked: Finish is available without touching any permission', async () => {
-    let component: any;
-    act(() => {
-      component = renderer.create(<SetupScreen />);
-    });
+    const component = createTracked(<SetupScreen />);
     const root = component.root;
     await reachPermissionsStepViaServer(root);
 

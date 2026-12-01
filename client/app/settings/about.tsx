@@ -8,6 +8,7 @@ import {
   AuroraScreen,
   Card,
   Label,
+  SecondaryButton,
   DangerButton,
   useAurora,
 } from '../../components/ui/settingsKit';
@@ -57,6 +58,16 @@ export default function AboutScreen() {
           Cloud inference via your own self-hosted server, or fully on-device with a
           downloaded LiteRT model.
         </Text>
+        <View style={{ marginTop: 12 }}>
+          <SecondaryButton
+            label="Replay Onboarding"
+            onPress={() => {
+              useConfigStore.getState().setIsReplayingOnboarding(true);
+              router.push('/setup?replay=true' as never);
+            }}
+            accessibilityLabel="Replay Onboarding walkthrough"
+          />
+        </View>
       </Card>
 
       <Card style={styles.dangerCard}>

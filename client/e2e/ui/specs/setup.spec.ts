@@ -4,30 +4,34 @@ import {
   BACKEND_API_KEY,
   COMPOSER,
   configState,
+  goTo,
   waitForControlHook,
   resetWorld,
 } from '../e2e';
 
-test.describe('Server Setup Flow', () => {
+test.describe('Server Setup & Onboarding Flow', () => {
   test.beforeEach(async ({ page, request }) => {
     await resetWorld(page, request);
   });
 
-  test('redirects unconfigured client to setup wizard', async ({ page }) => {
+  test('redirects unconfigured client to onboarding welcome step', async ({ page }) => {
     await page.goto('/?e2e_unconfigured=1');
     await waitForControlHook(page);
 
     await expect(page.getByText('VELA').first()).toBeVisible();
-    await expect(page.getByText('Connect to Server')).toBeVisible();
+    await expect(page.getByText('Welcome to Vela').first()).toBeVisible();
+    await expect(page.getByText('Step 1 of 5').first()).toBeVisible();
 
     const config = await configState(page);
     expect(config.isConfigured).toBe(false);
+    expect(config.hasCompletedOnboarding).toBe(false);
   });
 
   test('validates required fields on server setup', async ({ page }) => {
     await page.goto('/?e2e_unconfigured=1');
     await waitForControlHook(page);
 
+    await page.getByText('Get started').click();
     await page.getByText('Connect to Server').click();
     await expect(page.getByPlaceholder('https://api.vela.local')).toBeVisible();
 
@@ -39,6 +43,7 @@ test.describe('Server Setup Flow', () => {
     await page.goto('/?e2e_unconfigured=1');
     await waitForControlHook(page);
 
+    await page.getByText('Get started').click();
     await page.getByText('Connect to Server').click();
     const urlInput = page.getByPlaceholder('https://api.vela.local');
     const keyInput = page.getByPlaceholder('Enter your API access token');
@@ -59,6 +64,34 @@ test.describe('Server Setup Flow', () => {
 
     const config = await configState(page);
     expect(config.isConfigured).toBe(true);
+    expect(config.hasCompletedOnboarding).toBe(true);
     expect(config.hasApiKey).toBe(true);
+  });
+
+  test('replays onboarding from Settings without clearing saved config', async ({ page }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    await goTo(page, '/settings');
+    await page.getByText('Replay Onboarding').first().click();
+
+    await expect(page.getByText('Welcome to Vela').first()).toBeVisible();
+    await page.getByText('Get started').click();
+    await expect(page.getByText('Current connection').first()).toBeVisible();
+    await page.getByLabel('Keep current connection and continue').click();
+
+    await expect(page.getByText('Step 3 of 5').first()).toBeVisible();
+    await page.getByLabel('Continue to feature tour').click();
+
+    await expect(page.getByText('Step 4 of 5').first()).toBeVisible();
+    await page.getByText('Skip tour').click();
+
+    await expect(page.getByText('Step 5 of 5').first()).toBeVisible();
+    await page.getByText('Finish replay').click();
+
+    await expect(page.getByPlaceholder(COMPOSER)).toBeVisible();
+    const config = await configState(page);
+    expect(config.isConfigured).toBe(true);
+    expect(config.apiUrl).toBe(BACKEND_URL);
   });
 });
