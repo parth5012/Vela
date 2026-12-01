@@ -27,23 +27,35 @@ test.describe('Connect to a running backend and chat', () => {
     await page.goto('/?e2e_unconfigured=1');
     await waitForControlHook(page);
 
-    // Connect through the UI — this exercises the /health check and config save.
+    // Welcome -> Connect through the UI (exercises /health check and config save).
+    await page.getByText('Get started').click();
     await page.getByText('Connect to Server').click();
     await page.getByPlaceholder('https://api.vela.local').fill(BACKEND_URL);
     await page.getByPlaceholder('Enter your API access token').fill(BACKEND_API_KEY);
     await page.getByText('Connect & Save').click();
     await expect(page.getByText(/Connected/).first()).toBeVisible({ timeout: 30_000 });
 
-    // Finish the wizard; the pending connection transition is applied here.
+    // Permissions -> Integrations -> Local Model -> Feature Tour -> Done.
     await expect(page.getByText('Continue')).toBeVisible();
     await page.getByText('Continue').click();
-    await expect(page.getByText('Finish setup')).toBeVisible();
-    await page.getByText('Finish setup').click();
+    await expect(page.getByLabel('Continue to local model download')).toBeVisible();
+    await page.getByLabel('Continue to local model download').click();
+
+    await expect(page.getByLabel('Confirm web runtime')).toBeVisible();
+    await page.getByLabel('Confirm web runtime').click();
+    await page.getByLabel('Continue to feature tour').click();
+
+    await expect(page.getByText('Skip tour')).toBeVisible();
+    await page.getByText('Skip tour').click();
+
+    await expect(page.getByRole('button', { name: 'Open Vela Chat' })).toBeVisible();
+    await page.getByRole('button', { name: 'Open Vela Chat' }).click();
 
     const config = await configState(page);
     expect(config.connectionMode).toBe('server');
     expect(config.apiUrl).toBe(BACKEND_URL);
     expect(config.isConfigured).toBe(true);
+    expect(config.hasCompletedOnboarding).toBe(true);
 
     // Chat against the live backend, not a seeded store.
     const composer = page.getByPlaceholder(COMPOSER);

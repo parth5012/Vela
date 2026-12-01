@@ -20,6 +20,7 @@ test.describe('Settings Hub & Sub-screen Navigation', () => {
     await expect(page.getByText('CONNECTION & ACCOUNTS').first()).toBeVisible();
     await expect(page.getByText('APPEARANCE').first()).toBeVisible();
     await expect(page.getByText('AGENT', { exact: true })).toBeVisible();
+    await expect(page.getByText('Replay Onboarding').first()).toBeVisible();
   });
 
   test('navigates to connection settings and verifies fields', async ({ page }) => {

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Svg, { Path, Rect } from 'react-native-svg';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   View,
   Text,
@@ -48,15 +49,25 @@ import DeviceAgentNative from '../modules/device-agent';
 import {
   deriveShizukuState,
   describeShizukuState,
-  SHIZUKU_SETUP_GUIDE,
-  type ShizukuState,
   type ShizukuStatus,
 } from '../utils/shizuku';
 import { useGoogleAuthStore } from '../store/useGoogleAuthStore';
 import { parseOAuthCallbackUrl } from '../utils/oauthCallback';
+import { StepDots } from '../components/onboarding/StepDots';
+import { LocalModelStep } from '../components/onboarding/LocalModelStep';
+import { FeatureTour } from '../components/onboarding/FeatureTour';
 
+type WalkthroughStage = 'welcome' | 'connect' | 'local_model' | 'tour' | 'done';
 type SetupStep = 'fork' | 'server' | 'standalone' | 'permissions' | 'integrations';
 type StandaloneSubtype = 'cloud' | 'local';
+
+const STAGE_NUMBERS: Record<WalkthroughStage, number> = {
+  welcome: 1,
+  connect: 2,
+  local_model: 3,
+  tour: 4,
+  done: 5,
+};
 
 // #556: the wizard asks notifications, camera and microphone as INDEPENDENT
 // OS dialogs (each individually skippable, never blocking, no cascade), in
@@ -88,14 +99,14 @@ const CLOUD_OPTIONS: { slug: ProviderSlug; label: string }[] = [
 // individually skippable asks instead of a silent prompt; the verify success
 // lines = Turn (effort converts into "Opening your chat."); the chat screen's
 // empty state = Substance; the first send = Commitment.
-const HEADER_TEXTS: Record<SetupStep, { title: string; subtitle: string }> = {
+const CONNECT_HEADER_TEXTS: Record<SetupStep, { title: string; subtitle: string }> = {
   fork: {
-    title: 'Get Started with Vela',
-    subtitle: 'One decision first: how should Vela run on this device?',
+    title: 'Connect Your Assistant',
+    subtitle: 'Choose how Vela should run on this device. This step is required.',
   },
   server: {
     title: 'Connect to Server',
-    subtitle: 'Enter your self-hosted Vela address and key. Vela verifies them before opening your chat.',
+    subtitle: 'Enter your self-hosted Vela address and key. Vela verifies them before continuing.',
   },
   standalone: {
     title: 'Run Standalone',
@@ -129,6 +140,13 @@ const forkCardMotion = (value: Animated.Value, reduceMotion: boolean) => [
 ];
 
 export default function SetupScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ replay?: string }>();
+  const storeReplaying = useConfigStore((state) => state.isReplayingOnboarding);
+  const setIsReplayingOnboarding = useConfigStore((state) => state.setIsReplayingOnboarding);
+  const isReplay = storeReplaying || params?.replay === 'true';
+
+  const [stage, setStage] = useState<WalkthroughStage>('welcome');
   const [step, setStep] = useState<SetupStep>('fork');
   const [standaloneSubtype, setStandaloneSubtype] = useState<StandaloneSubtype>('cloud');
   // #557: which connection path the wizard took, so the integrations step
@@ -166,6 +184,16 @@ export default function SetupScreen() {
   // The 90s health check must be cancelled if the user leaves the server step;
   // otherwise a late response can overwrite a Local AI choice made meanwhile.
   const serverAttempt = useRef<AbortController | null>(null);
+  const cloudAttempt = useRef(0);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const isFinishingRef = useRef(false);
+
+  const clearPendingStepTimer = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
 
   // #557: Google Workspace integration row state (server mode only).
   const [googleStatus, setGoogleStatus] = useState<'unknown' | 'checking' | 'connected' | 'not_connected'>('checking');
@@ -241,7 +269,7 @@ export default function SetupScreen() {
   const forkEntrances = useRef([new Animated.Value(0), new Animated.Value(0)]).current;
 
   useEffect(() => {
-    if (step !== 'fork') return;
+    if (stage !== 'connect' || step !== 'fork') return;
     if (reduceMotion) {
       forkEntrances.forEach((value) => value.setValue(1));
       return;
@@ -258,7 +286,7 @@ export default function SetupScreen() {
         })
       )
     ).start();
-  }, [step, reduceMotion, forkEntrances]);
+  }, [stage, step, reduceMotion, forkEntrances]);
 
   useEffect(() => {
     isMounted.current = true;
@@ -267,9 +295,14 @@ export default function SetupScreen() {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
       }
+      useConfigStore.getState().setIsReplayingOnboarding(false);
     };
   }, []);
 
+  const isConfigured = useConfigStore((state) => state.isConfigured);
+  const connectionMode = useConfigStore((state) => state.connectionMode);
+  const savedApiUrl = useConfigStore((state) => state.apiUrl);
+  const activeCloudProvider = useConfigStore((state) => state.activeCloudProvider);
   const setConfig = useConfigStore((state) => state.setConfig);
   const setConnectionMode = useConfigStore((state) => state.setConnectionMode);
   const setActiveCloudProvider = useConfigStore((state) => state.setActiveCloudProvider);
@@ -277,6 +310,7 @@ export default function SetupScreen() {
   const setCloudApiKey = useConfigStore((state) => state.setCloudApiKey);
   const localModelName = useConfigStore((state) => state.localModelName);
   const setOSPermission = useConfigStore((state) => state.setOSPermission);
+  const setHasCompletedOnboarding = useConfigStore((state) => state.setHasCompletedOnboarding);
 
   const handleSelectProvider = (slug: ProviderSlug) => {
     setCloudProvider(slug);
@@ -300,6 +334,9 @@ export default function SetupScreen() {
       if (isMounted.current) setError('API Key is required');
       return;
     }
+
+    clearPendingStepTimer();
+    setSuccess(false);
 
     let formattedUrl = apiUrl.trim();
     if (!/^https?:\/\//i.test(formattedUrl)) {
@@ -384,6 +421,10 @@ export default function SetupScreen() {
       return;
     }
 
+    clearPendingStepTimer();
+    setSuccess(false);
+    const attemptId = ++cloudAttempt.current;
+
     let normalizedBaseUrl = customBaseUrl.trim();
     if (cloudProvider === 'custom') {
       if (!normalizedBaseUrl) {
@@ -414,6 +455,8 @@ export default function SetupScreen() {
         normalizedBaseUrl
       );
 
+      if (cloudAttempt.current !== attemptId || !isMounted.current) return;
+
       if (!testResult.ok) {
         if (isMounted.current) {
           setError(testResult.message || 'Connection test failed');
@@ -430,20 +473,13 @@ export default function SetupScreen() {
       }
 
       const transition = async () => {
-        try {
-          await setCloudApiKey(cloudProvider, cloudKey.trim());
-          setCloudProviderConfig(cloudProvider, {
-            model: cloudModel.trim() || DEFAULT_CLOUD_PROVIDERS[cloudProvider].model,
-            baseUrl: cloudProvider === 'custom' ? normalizedBaseUrl : undefined,
-          });
-          setActiveCloudProvider(cloudProvider);
-          setConnectionMode('cloud');
-        } catch (err: any) {
-          if (isMounted.current) {
-            setError(err?.message || 'Failed to save cloud credentials');
-            setIsTesting(false);
-          }
-        }
+        await setCloudApiKey(cloudProvider, cloudKey.trim());
+        setCloudProviderConfig(cloudProvider, {
+          model: cloudModel.trim() || DEFAULT_CLOUD_PROVIDERS[cloudProvider].model,
+          baseUrl: cloudProvider === 'custom' ? normalizedBaseUrl : undefined,
+        });
+        setActiveCloudProvider(cloudProvider);
+        setConnectionMode('cloud');
       };
 
       // #556: don't finalize yet — the permissions step runs before the
@@ -459,7 +495,7 @@ export default function SetupScreen() {
         setError(err.message || 'Failed to connect to cloud provider.');
       }
     } finally {
-      if (isMounted.current && !success) {
+      if (isMounted.current && cloudAttempt.current === attemptId) {
         setIsTesting(false);
       }
     }
@@ -545,12 +581,6 @@ export default function SetupScreen() {
         if (!cancelled) setShizukuChecking(false);
       }
     };
-
-    // Record that the wizard showed the Google step so the chat banner can
-    // surface a gap if it stays unconnected.
-    if (wizardMode === 'server') {
-      useConfigStore.getState().setGoogleSetupPending(true);
-    }
 
     void checkGoogle();
     void checkShizuku();
@@ -684,37 +714,125 @@ export default function SetupScreen() {
   // requests the dialog, so this is the single canonical request point.
   // NEVER blocks: Finish is available no matter what was skipped or denied.
   const handleFinishSetup = async () => {
-    // Persist the accessibility outcome too — it is guide-only (granted in
-    // system Settings), so the wizard re-checks on finish to keep the chat
-    // banner invariant wizard-owned.
+    if (isFinishingRef.current) return;
+    isFinishingRef.current = true;
+    if (isMounted.current) {
+      setIsFinishing(true);
+      setError('');
+    }
     try {
-      const accessibilityStatus = await checkPermission('accessibility');
-      setOSPermission('accessibility', accessibilityStatus);
-    } catch {
-      // ignore — the _layout polling effect records the OS state as fallback
-    }
-
-    const transition = pendingTransition.current;
-    if (transition) {
-      await transition();
-      if (useConfigStore.getState().isConfigured) {
-        pendingTransition.current = null;
+      // Persist the accessibility outcome too — it is guide-only (granted in
+      // system Settings), so the wizard re-checks on finish to keep the chat
+      // banner invariant wizard-owned.
+      try {
+        const accessibilityStatus = await checkPermission('accessibility');
+        setOSPermission('accessibility', accessibilityStatus);
+      } catch {
+        // ignore — the _layout polling effect records the OS state as fallback
       }
-    }
-    // Token registration is a server-mode concern: standalone-cloud/local
-    // intentionally do not register push (no backend to post the token to).
-    // The gate is explicit here rather than relying on the util's internal
-    // apiUrl skip, so the intent is visible.
-    if (
-      useConfigStore.getState().connectionMode === 'server' &&
-      useConfigStore.getState().osPermissions.notifications === 'granted'
-    ) {
-      void registerAndPostToken();
+
+      const transition = pendingTransition.current;
+      if (transition) {
+        try {
+          await transition();
+        } catch (err: any) {
+          if (isMounted.current) {
+            setError(err?.message || 'Failed to save credentials');
+          }
+          return;
+        }
+        if (useConfigStore.getState().isConfigured) {
+          pendingTransition.current = null;
+        } else {
+          if (isMounted.current) {
+            setError('Connection configuration is incomplete. Please go back and try again.');
+          }
+          return;
+        }
+      }
+
+      if (wizardMode === 'server') {
+        useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
+      }
+
+      setHasCompletedOnboarding(true);
+      // Token registration is a server-mode concern: standalone-cloud/local
+      // intentionally do not register push (no backend to post the token to).
+      // The gate is explicit here rather than relying on the util's internal
+      // apiUrl skip, so the intent is visible.
+      if (
+        useConfigStore.getState().connectionMode === 'server' &&
+        useConfigStore.getState().osPermissions.notifications === 'granted'
+      ) {
+        void registerAndPostToken();
+      }
+
+      if (isReplay) {
+        setIsReplayingOnboarding(false);
+        router.replace('/');
+      }
+    } finally {
+      isFinishingRef.current = false;
+      if (isMounted.current) {
+        setIsFinishing(false);
+      }
     }
   };
 
-  const header = HEADER_TEXTS[step];
+  const handleCloseReplay = () => {
+    setIsReplayingOnboarding(false);
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
+  const getHeaderTexts = (): { title: string; subtitle: string } => {
+    switch (stage) {
+      case 'welcome':
+        return {
+          title: 'Welcome to Vela',
+          subtitle: 'Your personal AI assistant across server, cloud, and on-device models.',
+        };
+      case 'connect':
+        return CONNECT_HEADER_TEXTS[step];
+      case 'local_model':
+        return {
+          title: 'Download Local Model',
+          subtitle: 'Choose and download an on-device model for private offline inference.',
+        };
+      case 'tour':
+        return {
+          title: 'Feature Tour',
+          subtitle: 'Swipe through core capabilities or skip any card at your own pace.',
+        };
+      case 'done':
+        return {
+          title: isReplay ? 'Walkthrough Complete' : 'You Are All Set',
+          subtitle: isReplay
+            ? 'Your connection and preferences remain active.'
+            : 'Everything is ready. Open Vela Chat to start your first thread.',
+        };
+    }
+  };
+
+  const header = getHeaderTexts();
   const inputEditable = !isTesting && !success;
+  const activeStageNumber = STAGE_NUMBERS[stage];
+
+  const activeConnectionSummary =
+    wizardMode === 'server'
+      ? `Server (${apiUrl.trim() || savedApiUrl || 'configured'})`
+      : wizardMode === 'cloud'
+      ? `Cloud API (${cloudProvider})`
+      : wizardMode === 'local'
+      ? 'On-Device Local AI'
+      : connectionMode === 'server'
+      ? `Server (${savedApiUrl || 'configured'})`
+      : connectionMode === 'cloud'
+      ? `Cloud API (${activeCloudProvider})`
+      : 'On-Device Local AI';
 
   return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
@@ -723,14 +841,90 @@ export default function SetupScreen() {
         style={styles.container}
       >
         <ScrollView contentContainerStyle={styles.innerContainer} keyboardShouldPersistTaps="handled">
+          {isReplay ? (
+            <View style={styles.topNavRow}>
+              <View />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close onboarding replay"
+                onPress={handleCloseReplay}
+                style={styles.closeReplayBtn}
+              >
+                <Text style={styles.closeReplayText}>Close</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <View style={styles.headerContainer}>
             <Text style={styles.logo}>VELA</Text>
             <Text style={styles.title}>{header.title}</Text>
             <Text style={styles.subtitle}>{header.subtitle}</Text>
           </View>
 
-          {step === 'fork' && (
+          {stage === 'welcome' && (
+            <View style={styles.heroCard}>
+              <View style={styles.heroBadge}>
+                <Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke="#801D78" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 2L2 7l10 5 10-5-10-5z" />
+                  <Path d="M2 17l10 5 10-5" />
+                  <Path d="M2 12l10 5 10-5" />
+                </Svg>
+              </View>
+              <Text style={styles.heroTitle}>Guided Setup and Tour</Text>
+              <Text style={styles.heroBody}>
+                Connect your backend or cloud key, prepare an on-device model, and preview key workflows in a few steps.
+              </Text>
+              <View style={styles.heroStepsPreview}>
+                <Text style={styles.heroStepItem}>1. Connect Server or Standalone (required)</Text>
+                <Text style={styles.heroStepItem}>2. Download Local Model (required)</Text>
+                <Text style={styles.heroStepItem}>3. Feature Tour (skippable cards)</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Get started"
+                style={({ pressed }) => [styles.button, { width: '100%' }, pressed && styles.buttonPressed]}
+                onPress={() => setStage('connect')}
+              >
+                <Text style={styles.buttonText}>Get started</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Skip to setup"
+                style={styles.ghostBtn}
+                onPress={() => setStage('connect')}
+              >
+                <Text style={styles.ghostBtnText}>Skip to setup</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {stage === 'connect' && step === 'fork' && (
             <View style={styles.forkContainer}>
+              <Pressable onPress={() => setStage('welcome')} style={styles.backButton}>
+                <Text style={styles.backButtonText}>‹ Back</Text>
+              </Pressable>
+
+              {isReplay && isConfigured ? (
+                <View style={styles.replayStatusCard}>
+                  <Text style={styles.replayStatusTitle}>Current connection</Text>
+                  <Text style={styles.replayStatusSub}>
+                    {`Active mode: ${activeConnectionSummary}. Keep it or pick an option below to reconfigure.`}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Keep current connection and continue"
+                    style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
+                    onPress={() => {
+                      pendingTransition.current = null;
+                      setWizardMode(null);
+                      setStage('local_model');
+                    }}
+                  >
+                    <Text style={styles.buttonText}>Continue</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
               <Animated.View style={forkCardMotion(forkEntrances[0], reduceMotion)}>
                 <Pressable
                   style={({ pressed }) => [styles.forkCard, styles.forkCardRecommended, pressed && styles.forkCardPressed]}
@@ -777,12 +971,15 @@ export default function SetupScreen() {
             </View>
           )}
 
-          {step === 'server' && (
+          {stage === 'connect' && step === 'server' && (
             <View style={styles.formContainer}>
               <Pressable
                 onPress={() => {
                   serverAttempt.current?.abort();
                   serverAttempt.current = null;
+                  clearPendingStepTimer();
+                  setSuccess(false);
+                  setIsTesting(false);
                   setStep('fork');
                   setError('');
                 }}
@@ -851,9 +1048,19 @@ export default function SetupScreen() {
             </View>
           )}
 
-          {step === 'standalone' && (
+          {stage === 'connect' && step === 'standalone' && (
             <View style={styles.formContainer}>
-              <Pressable onPress={() => { setStep('fork'); setError(''); }} style={styles.backButton}>
+              <Pressable
+                onPress={() => {
+                  cloudAttempt.current += 1;
+                  clearPendingStepTimer();
+                  setSuccess(false);
+                  setIsTesting(false);
+                  setStep('fork');
+                  setError('');
+                }}
+                style={styles.backButton}
+              >
                 <Text style={styles.backButtonText}>‹ Back</Text>
               </Pressable>
 
@@ -1027,8 +1234,19 @@ export default function SetupScreen() {
             </View>
           )}
 
-          {step === 'permissions' && (
+          {stage === 'connect' && step === 'permissions' && (
             <View style={styles.formContainer}>
+              <Pressable
+                onPress={() => {
+                  clearPendingStepTimer();
+                  setSuccess(false);
+                  setStep(wizardMode === 'server' ? 'server' : 'standalone');
+                  setError('');
+                }}
+                style={styles.backButton}
+              >
+                <Text style={styles.backButtonText}>‹ Back</Text>
+              </Pressable>
               {/* #556: three independent OS dialogs, each individually
                   skippable, never blocking. No cascade — one tap, one dialog. */}
               {REQUESTABLE_ROWS.map(({ perm, label, icon }) => (
@@ -1090,7 +1308,7 @@ export default function SetupScreen() {
             </View>
           )}
 
-          {step === 'integrations' && (
+          {stage === 'connect' && step === 'integrations' && (
             <View style={styles.formContainer}>
               <Pressable onPress={() => setStep('permissions')} style={styles.backButton}>
                 <Text style={styles.backButtonText}>‹ Back</Text>
@@ -1204,14 +1422,82 @@ export default function SetupScreen() {
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Continue to local model download"
                 style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-                onPress={() => void handleFinishSetup()}
+                onPress={() => setStage('local_model')}
               >
-                <Text style={styles.buttonText}>Finish setup</Text>
+                <Text style={styles.buttonText}>Continue</Text>
               </Pressable>
             </View>
           )}
 
+          {stage === 'local_model' && (
+            <LocalModelStep
+              isReplay={isReplay && isConfigured}
+              detectedRamBytes={detectedRamBytes}
+              gpuVendor={setupGpuVendor}
+              freeStorageBytes={setupFreeStorageBytes}
+              onContinue={() => setStage('tour')}
+              onBack={() => setStage('connect')}
+            />
+          )}
+
+          {stage === 'tour' && (
+            <FeatureTour
+              onCompleteTour={() => setStage('done')}
+              onBack={() => setStage('local_model')}
+            />
+          )}
+
+          {stage === 'done' && (
+            <View style={styles.heroCard}>
+              <Pressable
+                onPress={() => setStage('tour')}
+                accessibilityRole="button"
+                accessibilityLabel="Back to feature tour"
+                style={[styles.backButton, { marginBottom: 0 }]}
+              >
+                <Text style={styles.backButtonText}>‹ Back</Text>
+              </Pressable>
+              <View style={styles.heroBadge}>
+                <Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M20 6L9 17l-5-5" />
+                </Svg>
+              </View>
+              <Text style={styles.heroTitle}>
+                {isReplay ? 'Onboarding Replay Complete' : 'Ready to Chat'}
+              </Text>
+              <Text style={styles.heroBody}>
+                {isReplay
+                  ? 'You can replay this walkthrough anytime from Settings under About and Danger.'
+                  : 'Your connection and local model setup are complete. You can replay this tour anytime from Settings.'}
+              </Text>
+              <View style={styles.summaryCard}>
+                <Text style={styles.summaryRow}>{`Connection: ${activeConnectionSummary}`}</Text>
+                <Text style={styles.summaryRow}>{`Local model: ${localModelName}`}</Text>
+              </View>
+              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isReplay ? 'Finish replay' : 'Open Vela Chat'}
+                disabled={isFinishing}
+                style={({ pressed }) => [
+                  styles.button,
+                  { width: '100%' },
+                  pressed && styles.buttonPressed,
+                  isFinishing && styles.buttonDisabled,
+                ]}
+                onPress={() => void handleFinishSetup()}
+              >
+                <Text style={styles.buttonText}>
+                  {isReplay ? 'Finish replay' : 'Open Vela Chat'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          <StepDots currentStep={activeStageNumber} totalSteps={5} />
         </ScrollView>
 
         <AccessibilityGuide visible={guideVisible} onClose={() => setGuideVisible(false)} />

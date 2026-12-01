@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AuroraScreen, Card, useAurora } from '../../components/ui/settingsKit';
+import { useConfigStore } from '../../store/useConfigStore';
 
 type CategoryGroup = {
   title: string;
@@ -69,6 +70,7 @@ const GROUPS: CategoryGroup[] = [
   {
     title: 'About & Danger',
     rows: [
+      { icon: '🧭', label: 'Replay Onboarding', hint: 'Walk through setup and feature tour', route: '/setup?replay=true' },
       { icon: 'ℹ️', label: 'About', hint: 'App info', route: '/settings/about' },
       { icon: '⚠️', label: 'Danger Zone', hint: 'Reset server connection', route: '/settings/about' },
     ],
@@ -95,7 +97,12 @@ export default function SettingsIndexScreen() {
                   i > 0 && { borderTopWidth: 1, borderTopColor: colors.glassBorder },
                   pressed && { backgroundColor: 'rgba(255, 255, 255, 0.04)', opacity: 0.85 },
                 ]}
-                onPress={() => router.push(row.route as never)}
+                onPress={() => {
+                  if (row.route.startsWith('/setup?replay=true')) {
+                    useConfigStore.getState().setIsReplayingOnboarding(true);
+                  }
+                  router.push(row.route as never);
+                }}
               >
                 <View style={[styles.rowIcon, { borderColor: colors.glassBorder, backgroundColor: 'rgba(0, 0, 0, 0.2)' }]}>
                   <Text style={{ fontSize: sizes.sub + 4 }}>{row.icon}</Text>

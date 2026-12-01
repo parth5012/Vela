@@ -61,6 +61,7 @@ export interface E2EConfigState {
   apiUrl: string;
   hasApiKey: boolean;
   isConfigured: boolean;
+  hasCompletedOnboarding: boolean;
   hasHydrated: boolean;
   theme?: string;
   accentColor?: string;
@@ -203,6 +204,7 @@ export async function configure(input: E2EConfigInput = {}): Promise<E2EConfigSt
   const apply = () => {
     useConfigStore.getState().setConnectionMode('server');
     useConfigStore.getState().setConfig(apiUrl, apiKey);
+    useConfigStore.getState().setHasCompletedOnboarding(true);
   };
 
   apply();
@@ -320,6 +322,7 @@ export function getConfigState(): E2EConfigState {
     apiUrl: state.apiUrl,
     hasApiKey: Boolean(state.apiKey),
     isConfigured: state.isConfigured,
+    hasCompletedOnboarding: state.hasCompletedOnboarding,
     hasHydrated: state.hasHydrated,
     theme: state.theme,
     accentColor: state.accentColor,
@@ -345,6 +348,7 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
   if (settings.connectionMode) store.setConnectionMode(settings.connectionMode);
   if (settings.apiUrl !== undefined && settings.apiKey !== undefined) {
     store.setConfig(settings.apiUrl, settings.apiKey);
+    store.setHasCompletedOnboarding(true);
   }
   return getConfigState();
 }

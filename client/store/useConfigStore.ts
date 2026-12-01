@@ -153,9 +153,13 @@ interface ConfigState {
   apiUrl: string;
   apiKey: string;
   isConfigured: boolean;
+  hasCompletedOnboarding: boolean;
+  isReplayingOnboarding: boolean;
   hasHydrated: boolean;
   setConfig: (url: string, key: string) => void;
   clearConfig: () => void;
+  setHasCompletedOnboarding: (val: boolean) => void;
+  setIsReplayingOnboarding: (val: boolean) => void;
   setHasHydrated: (val: boolean) => void;
   theme: ThemeName;
   fontSize: 'small' | 'medium' | 'large';
@@ -302,6 +306,8 @@ export const useConfigStore = create<ConfigState>()(
       apiUrl: '',
       apiKey: '',
       isConfigured: false,
+      hasCompletedOnboarding: false,
+      isReplayingOnboarding: false,
       hasHydrated: false,
       theme: 'berry',
       fontSize: 'medium',
@@ -378,6 +384,8 @@ export const useConfigStore = create<ConfigState>()(
           apiUrl: '',
           apiKey: '',
           isConfigured: false,
+          hasCompletedOnboarding: false,
+          isReplayingOnboarding: false,
           theme: 'berry',
           fontSize: 'medium',
           accentColor: 'berry',
@@ -437,6 +445,8 @@ export const useConfigStore = create<ConfigState>()(
           console.error('[useConfigStore] Failed to clear LiteRT crash keys:', err);
         });
       },
+      setHasCompletedOnboarding: (val) => set({ hasCompletedOnboarding: val }),
+      setIsReplayingOnboarding: (val) => set({ isReplayingOnboarding: val }),
       setHasHydrated: (val) => set({ hasHydrated: val }),
       setTheme: (theme) => set({ theme }),
       setFontSize: (fontSize) => set({ fontSize }),
@@ -679,7 +689,8 @@ export const useConfigStore = create<ConfigState>()(
       // v9 (WF-447-01): scroll-craft theme roles & cold silver/chrome addition;
       // legacy oled users cleanly migrate to noir.
       // v10 (#612, #615): RAM auto-config UI & per-model overrides.
-      version: 10,
+      // v11 (#620, #623): multi-step onboarding completion flag.
+      version: 11,
       migrate: (persistedState: any, fromVersion: number) => {
         if (persistedState) {
           if (fromVersion < 10) {
@@ -780,12 +791,26 @@ export const useConfigStore = create<ConfigState>()(
           if (persistedState.floatingOverlay === undefined) {
             persistedState.floatingOverlay = { ...DEFAULT_FLOATING_OVERLAY_CONFIG };
           }
+          if (fromVersion < 11 && persistedState.hasCompletedOnboarding === undefined) {
+            const configuredAlready = Boolean(persistedState.isConfigured);
+            persistedState.hasCompletedOnboarding = configuredAlready;
+            if (!configuredAlready) {
+              persistedState._v11ReconcileOnboarding = true;
+            }
+          }
         }
         return persistedState;
       },
       partialize: (state) => {
-        // Exclude runtime-only probes/session state (hasHydrated, detectedRamBytes).
-        const { hasHydrated, cloudApiKeys, detectedRamBytes, ...rest } = state;
+        // Exclude runtime-only probes/session state (hasHydrated, detectedRamBytes, isReplayingOnboarding, localModelDownloadProgress).
+        const {
+          hasHydrated,
+          cloudApiKeys,
+          detectedRamBytes,
+          isReplayingOnboarding: _replaying,
+          localModelDownloadProgress: _downloadProgress,
+          ...rest
+        } = state;
         if (Platform.OS === 'web') {
           return { ...rest, cloudApiKeys };
         }
@@ -832,11 +857,20 @@ export const useConfigStore = create<ConfigState>()(
 
               useConfigStore.setState((s) => {
                 const apiKey = secureKey ?? s.apiKey;
-                return {
+                const nextConfigured = computeIsConfigured({ ...s, apiKey, cloudApiKeys: cloudKeys });
+                const needsReconcile = Boolean((s as any)._v11ReconcileOnboarding);
+                const nextState: Record<string, unknown> = {
                   apiKey,
                   cloudApiKeys: cloudKeys,
-                  isConfigured: computeIsConfigured({ ...s, apiKey, cloudApiKeys: cloudKeys }),
+                  isConfigured: nextConfigured,
                 };
+                if (needsReconcile) {
+                  nextState._v11ReconcileOnboarding = undefined;
+                  if (nextConfigured) {
+                    nextState.hasCompletedOnboarding = true;
+                  }
+                }
+                return nextState as Partial<ConfigState>;
               });
             } catch (err) {
               console.error('[useConfigStore] SecureStore load error:', err);
@@ -846,9 +880,20 @@ export const useConfigStore = create<ConfigState>()(
           };
           loadKeys();
         } else {
-          useConfigStore.setState((s) => ({
-            isConfigured: computeIsConfigured(s),
-          }));
+          useConfigStore.setState((s) => {
+            const nextConfigured = computeIsConfigured(s);
+            const needsReconcile = Boolean((s as any)._v11ReconcileOnboarding);
+            const nextState: Record<string, unknown> = {
+              isConfigured: nextConfigured,
+            };
+            if (needsReconcile) {
+              nextState._v11ReconcileOnboarding = undefined;
+              if (nextConfigured) {
+                nextState.hasCompletedOnboarding = true;
+              }
+            }
+            return nextState as Partial<ConfigState>;
+          });
           hydratedState.setHasHydrated(true);
         }
         };

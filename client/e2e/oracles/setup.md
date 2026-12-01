@@ -24,6 +24,17 @@ The wizard now has a permissions step between connection and chat:
 - The silent post-setup notification prompt was removed — the notifications
   OS dialog only fires when the user taps "Allow" in the wizard.
 
+## Addendum (#620 / #623 — 5-stage onboarding walkthrough)
+
+The `/setup` route is now a 5-stage walkthrough with bottom dot indicators (`Step X of 5`):
+
+1. **Welcome**: "Welcome to Vela" + "Get started" / "Skip to setup".
+2. **Connect (compulsory)**: Server / Standalone (Cloud / Local) → Permissions → Integrations.
+3. **Download Local Model (compulsory)**: Requires at least one downloaded usable model on native (`Confirm Web Runtime` on web preview); no skip on first launch.
+4. **Feature Tour**: Horizontal swipeable cards, individually skippable ("Skip" per card, "Next" / "Got it", plus top-right "Skip tour").
+5. **Done**: Summary + "Open Vela Chat" (sets `hasCompletedOnboarding: true`).
+- **Replay**: Settings → About & Danger → "Replay Onboarding" opens `/setup?replay=true` without clearing config/chats.
+
 ## Fail Conditions
 
 - Setup screen never appears (app crash → check logcat for `ReactNativeJS|Hermes|SQLite`)
