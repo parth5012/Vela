@@ -42,6 +42,7 @@ import { RecommendationBanner } from '../components/ui/RecommendationBanner';
 import {
   detectRamBytes,
   detectGpuVendor,
+  getOptimalSettingsForRam,
   type GpuVendor,
 } from '../utils/ramDetection';
 import { styles } from '../styles/setupStyles';
@@ -143,7 +144,6 @@ const useSafeFocusEffect: typeof ExpoRouter.useFocusEffect =
   typeof ExpoRouter.useFocusEffect === 'function'
     ? ExpoRouter.useFocusEffect
     : ((effect) => {
-        // eslint-disable-next-line react-hooks/exhaustive-deps
         useEffect(() => {
           const cleanup = effect();
           return typeof cleanup === 'function' ? cleanup : undefined;
@@ -154,9 +154,10 @@ export default function SetupScreen() {
   const router = ExpoRouter.useRouter();
   const params = ExpoRouter.useLocalSearchParams<{ replay?: string }>();
   const isConfigured = useConfigStore((state) => state.isConfigured);
+  const hasCompletedOnboarding = useConfigStore((state) => state.hasCompletedOnboarding);
   const storeReplaying = useConfigStore((state) => state.isReplayingOnboarding);
   const setIsReplayingOnboarding = useConfigStore((state) => state.setIsReplayingOnboarding);
-  const isReplay = (storeReplaying || params?.replay === 'true') && isConfigured;
+  const isReplay = (storeReplaying || params?.replay === 'true') && isConfigured && hasCompletedOnboarding;
 
   const [stage, setStage] = useState<WalkthroughStage>('welcome');
   const [step, setStep] = useState<SetupStep>('fork');
@@ -200,6 +201,8 @@ export default function SetupScreen() {
   // otherwise a late response can overwrite a Local AI choice made meanwhile.
   const serverAttempt = useRef<AbortController | null>(null);
   const cloudAttempt = useRef(0);
+  const finishAttemptRef = useRef(0);
+  const stage3ChosenModelRef = useRef<string | null>(null);
   const [isFinishing, setIsFinishing] = useState(false);
   const isFinishingRef = useRef(false);
 
@@ -319,8 +322,12 @@ export default function SetupScreen() {
     useCallback(() => {
       setIsScreenFocused(true);
       return () => {
+        finishAttemptRef.current += 1;
+        isFinishingRef.current = false;
+        setIsFinishing(false);
         cancelPendingConnectionWork();
         pendingTransition.current = null;
+        stage3ChosenModelRef.current = null;
         setLocalRecDraftApplied(false);
         useConfigStore.getState().setIsReplayingOnboarding(false);
         setStage('welcome');
@@ -339,8 +346,11 @@ export default function SetupScreen() {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
+      finishAttemptRef.current += 1;
+      isFinishingRef.current = false;
       cancelPendingConnectionWork();
       pendingTransition.current = null;
+      stage3ChosenModelRef.current = null;
       useConfigStore.getState().setIsReplayingOnboarding(false);
     };
   }, [cancelPendingConnectionWork]);
@@ -423,7 +433,6 @@ export default function SetupScreen() {
         const transition = () => {
           setConfig(formattedUrl, apiKey.trim());
           setConnectionMode('server');
-          syncHistoryWithBackend(formattedUrl, apiKey.trim());
         };
 
         // #556: don't finalize yet — the permissions step runs before the
@@ -765,6 +774,7 @@ export default function SetupScreen() {
   const handleFinishSetup = async () => {
     if (isFinishingRef.current) return;
     isFinishingRef.current = true;
+    const attempt = ++finishAttemptRef.current;
     if (isMounted.current) {
       setIsFinishing(true);
       setError('');
@@ -775,43 +785,56 @@ export default function SetupScreen() {
       // banner invariant wizard-owned.
       try {
         const accessibilityStatus = await checkPermission('accessibility');
+        if (finishAttemptRef.current !== attempt || !isMounted.current) return;
         setOSPermission('accessibility', accessibilityStatus);
       } catch {
         // ignore — the _layout polling effect records the OS state as fallback
       }
+      if (finishAttemptRef.current !== attempt || !isMounted.current) return;
 
       const transition = pendingTransition.current;
       if (transition) {
         try {
           await transition();
         } catch (err: any) {
-          if (isMounted.current) {
-            setError(err?.message || 'Failed to save credentials');
-          }
+          if (finishAttemptRef.current !== attempt || !isMounted.current) return;
+          setError(err?.message || 'Failed to save credentials');
           return;
         }
+        if (finishAttemptRef.current !== attempt || !isMounted.current) return;
         if (useConfigStore.getState().isConfigured) {
           pendingTransition.current = null;
         } else {
-          if (isMounted.current) {
-            setError('Connection configuration is incomplete. Please go back and try again.');
-          }
+          setError('Connection configuration is incomplete. Please go back and try again.');
           return;
         }
       }
+
+      // Preserve a newer Stage 3 model choice if Stage 2 also staged a recommendation.
+      if (
+        stage3ChosenModelRef.current &&
+        useConfigStore.getState().localModelName !== stage3ChosenModelRef.current
+      ) {
+        useConfigStore.getState().setLocalModelName(stage3ChosenModelRef.current);
+      }
+      stage3ChosenModelRef.current = null;
 
       if (wizardMode === 'server') {
         useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
       }
 
       setHasCompletedOnboarding(true);
+      const finalState = useConfigStore.getState();
+      if (finalState.connectionMode === 'server' && finalState.apiUrl && finalState.apiKey) {
+        syncHistoryWithBackend(finalState.apiUrl, finalState.apiKey);
+      }
       // Token registration is a server-mode concern: standalone-cloud/local
       // intentionally do not register push (no backend to post the token to).
       // The gate is explicit here rather than relying on the util's internal
       // apiUrl skip, so the intent is visible.
       if (
-        useConfigStore.getState().connectionMode === 'server' &&
-        useConfigStore.getState().osPermissions.notifications === 'granted'
+        finalState.connectionMode === 'server' &&
+        finalState.osPermissions.notifications === 'granted'
       ) {
         void registerAndPostToken();
       }
@@ -821,9 +844,11 @@ export default function SetupScreen() {
         router.replace('/');
       }
     } finally {
-      isFinishingRef.current = false;
-      if (isMounted.current) {
-        setIsFinishing(false);
+      if (finishAttemptRef.current === attempt) {
+        isFinishingRef.current = false;
+        if (isMounted.current) {
+          setIsFinishing(false);
+        }
       }
     }
   };
@@ -861,8 +886,12 @@ export default function SetupScreen() {
   };
 
   const handleCloseReplay = () => {
+    finishAttemptRef.current += 1;
+    isFinishingRef.current = false;
+    setIsFinishing(false);
     cancelPendingConnectionWork();
     pendingTransition.current = null;
+    stage3ChosenModelRef.current = null;
     setLocalRecDraftApplied(false);
     setIsReplayingOnboarding(false);
     setStage('welcome');
@@ -1522,7 +1551,10 @@ export default function SetupScreen() {
               detectedRamBytes={detectedRamBytes}
               gpuVendor={setupGpuVendor}
               freeStorageBytes={setupFreeStorageBytes}
-              onContinue={() => setStage('tour')}
+              onContinue={(chosenModel) => {
+                stage3ChosenModelRef.current = chosenModel ?? null;
+                setStage('tour');
+              }}
               onBack={() => setStage('connect')}
             />
           )}
@@ -1559,7 +1591,14 @@ export default function SetupScreen() {
               </Text>
               <View style={styles.summaryCard}>
                 <Text style={styles.summaryRow}>{`Connection: ${activeConnectionSummary}`}</Text>
-                <Text style={styles.summaryRow}>{`Local model: ${localModelName}`}</Text>
+                <Text style={styles.summaryRow}>
+                  {`Local model: ${
+                    stage3ChosenModelRef.current ??
+                    (localRecDraftApplied && typeof detectedRamBytes === 'number' && Number.isFinite(detectedRamBytes) && detectedRamBytes > 0
+                      ? getOptimalSettingsForRam(detectedRamBytes).modelName
+                      : localModelName)
+                  }`}
+                </Text>
               </View>
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
               <Pressable

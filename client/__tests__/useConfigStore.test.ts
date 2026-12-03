@@ -14,6 +14,7 @@ jest.mock('expo-secure-store', () => ({
   }),
 }));
 
+import { Platform } from 'react-native';
 import { useConfigStore } from '../store/useConfigStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -538,6 +539,108 @@ describe('useConfigStore', () => {
       useConfigStore.getState().clearConfig();
       expect(useConfigStore.getState().floatingOverlay.enabled).toBe(false);
       expect(useConfigStore.getState().floatingOverlay.dockSide).toBe('right');
+    });
+  });
+
+  describe('v11 onboarding hydration reconciliation (persist.rehydrate)', () => {
+    it('reconciles configured and unconfigured v10 snapshots across native SecureStore and web', async () => {
+      const originalPlatform = Platform.OS;
+
+      try {
+        // Native configured v10 snapshot (apiKey resides in SecureStore)
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        mockSecureStore['vela-api-key'] = 'restored-native-key';
+        await AsyncStorage.setItem(
+          'vela-config-storage',
+          JSON.stringify({
+            state: {
+              ...useConfigStore.getState(),
+              hasCompletedOnboarding: undefined,
+              connectionMode: 'server',
+              apiUrl: 'https://native.vela.local',
+              apiKey: '',
+              isConfigured: false,
+            },
+            version: 10,
+          })
+        );
+        await useConfigStore.persist.rehydrate();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+
+        // Native unconfigured snapshot
+        mockSecureStore = {};
+        useConfigStore.getState().clearConfig();
+        await AsyncStorage.setItem(
+          'vela-config-storage',
+          JSON.stringify({
+            state: {
+              ...useConfigStore.getState(),
+              hasCompletedOnboarding: undefined,
+              connectionMode: 'server',
+              apiUrl: '',
+              apiKey: '',
+              isConfigured: false,
+            },
+            version: 10,
+          })
+        );
+        await useConfigStore.persist.rehydrate();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(useConfigStore.getState().isConfigured).toBe(false);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+
+        // Web configured and unconfigured snapshots
+        Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+        await AsyncStorage.setItem(
+          'vela-config-storage',
+          JSON.stringify({
+            state: {
+              ...useConfigStore.getState(),
+              hasCompletedOnboarding: undefined,
+              _v11ReconcileOnboarding: true,
+              connectionMode: 'server',
+              apiUrl: 'https://web.vela.local',
+              apiKey: 'web-key',
+              isConfigured: false,
+            },
+            version: 11,
+          })
+        );
+        await useConfigStore.persist.rehydrate();
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+
+        useConfigStore.getState().clearConfig();
+        await AsyncStorage.setItem(
+          'vela-config-storage',
+          JSON.stringify({
+            state: {
+              ...useConfigStore.getState(),
+              hasCompletedOnboarding: undefined,
+              _v11ReconcileOnboarding: true,
+              connectionMode: 'server',
+              apiUrl: '',
+              apiKey: '',
+              isConfigured: false,
+            },
+            version: 11,
+          })
+        );
+        await useConfigStore.persist.rehydrate();
+        expect(useConfigStore.getState().isConfigured).toBe(false);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+      } finally {
+        await AsyncStorage.removeItem('vela-config-storage');
+        mockSecureStore = {};
+        useConfigStore.getState().clearConfig();
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
     });
   });
 });

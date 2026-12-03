@@ -3,9 +3,14 @@ import renderer, { act } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Platform } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 import { useConfigStore } from '../store/useConfigStore';
 import { LOCAL_MODELS, localModelStorageKey } from '../utils/localLlm';
+
+const mockSyncHistoryWithBackend = jest.fn();
+jest.mock('../utils/history', () => ({
+  syncHistoryWithBackend: (...args: any[]) => mockSyncHistoryWithBackend(...args),
+}));
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -294,40 +299,48 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
     it('syncs card index from web/drag scroll events, completes on Got it or final Skip, and realigns on width change', async () => {
       const { FeatureTour, TOUR_CARDS } = require('../components/onboarding/FeatureTour');
       const onComplete = jest.fn();
-      const tree = mount(<FeatureTour onCompleteTour={onComplete} />);
-      const scrollView = tree.root.find((n) => n.props.horizontal === true);
-      const scrollToSpy = jest.fn();
-      (scrollView.instance as any) = { ...(scrollView.instance || {}), scrollTo: scrollToSpy };
+      const scrollToSpy = jest
+        .spyOn(ScrollView.prototype as unknown as { scrollTo: (...args: any[]) => void }, 'scrollTo')
+        .mockImplementation(() => {});
 
-      act(() => {
-        scrollView.props.onScroll?.({ nativeEvent: { contentOffset: { x: 2 * 312 } } });
-      });
-      expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
+      try {
+        const tree = mount(<FeatureTour onCompleteTour={onComplete} />);
+        const scrollView = tree.root.find((n) => n.props.horizontal === true);
 
-      // Viewport width resize keeps card 3 aligned
-      const viewport = tree.root.find((n) => typeof n.props.onLayout === 'function');
-      act(() => {
-        viewport.props.onLayout({ nativeEvent: { layout: { width: 360 } } });
-      });
-      expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
-
-      // Advance to final card and tap Got it
-      await pressA11y(tree.root, 'Next feature card');
-      expect(hasText(tree.root, 'Got it')).toBe(true);
-      await pressA11y(tree.root, 'Got it');
-      expect(onComplete).toHaveBeenCalledTimes(1);
-
-      // Skipping on the final card also completes the tour
-      const onCompleteLastSkip = jest.fn();
-      const tree2 = mount(<FeatureTour onCompleteTour={onCompleteLastSkip} />);
-      const sv2 = tree2.root.find((n) => n.props.horizontal === true);
-      act(() => {
-        sv2.props.onScrollEndDrag?.({
-          nativeEvent: { contentOffset: { x: (TOUR_CARDS.length - 1) * 312 } },
+        act(() => {
+          scrollView.props.onScroll?.({ nativeEvent: { contentOffset: { x: 2 * 312 } } });
         });
-      });
-      await pressA11y(tree2.root, `Skip ${TOUR_CARDS[TOUR_CARDS.length - 1].title}`);
-      expect(onCompleteLastSkip).toHaveBeenCalledTimes(1);
+        expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
+
+        // Viewport width resize keeps card 3 aligned after slide widths commit
+        const viewport = tree.root.find((n) => typeof n.props.onLayout === 'function');
+        scrollToSpy.mockClear();
+        act(() => {
+          viewport.props.onLayout({ nativeEvent: { layout: { width: 360 } } });
+        });
+        expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
+        expect(scrollToSpy).toHaveBeenCalledWith({ x: 720, y: 0, animated: false });
+
+        // Advance to final card and tap Got it
+        await pressA11y(tree.root, 'Next feature card');
+        expect(hasText(tree.root, 'Got it')).toBe(true);
+        await pressA11y(tree.root, 'Got it');
+        expect(onComplete).toHaveBeenCalledTimes(1);
+
+        // Skipping on the final card also completes the tour
+        const onCompleteLastSkip = jest.fn();
+        const tree2 = mount(<FeatureTour onCompleteTour={onCompleteLastSkip} />);
+        const sv2 = tree2.root.find((n) => n.props.horizontal === true);
+        act(() => {
+          sv2.props.onScrollEndDrag?.({
+            nativeEvent: { contentOffset: { x: (TOUR_CARDS.length - 1) * 312 } },
+          });
+        });
+        await pressA11y(tree2.root, `Skip ${TOUR_CARDS[TOUR_CARDS.length - 1].title}`);
+        expect(onCompleteLastSkip).toHaveBeenCalledTimes(1);
+      } finally {
+        scrollToSpy.mockRestore();
+      }
     });
   });
 
@@ -509,11 +522,11 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       let resolveDownload!: (v: { status: number }) => void;
 
       try {
-        // First launch: model 0 is downloaded on disk, model 1 is NOT
+        // First launch: model 0 (Needle .cact) is downloaded on disk, model 1 is NOT
         await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name), 'true');
-        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name) + '_path', 'file:///m0.gguf');
+        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name) + '_path', 'file:///m0.cact');
         fsMock.getInfoAsync.mockImplementation(async (p: string) =>
-          p.includes(LOCAL_MODELS[0].filename)
+          p.includes('m0.cact') || p.includes(LOCAL_MODELS[0].filename)
             ? { exists: true, size: 120 * 1024 * 1024 }
             : { exists: false, size: 0 }
         );
@@ -600,6 +613,168 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       await pressA11y(tree.root, 'Close onboarding replay');
       expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
     });
+
+    it('requires completed onboarding before enabling replay even if ?replay=true is passed', async () => {
+      const SetupScreen = require('../app/setup').default;
+      mockSearchParams = { replay: 'true' };
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+
+      try {
+        act(() => {
+          useConfigStore.getState().setConnectionMode('server');
+          useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+          useConfigStore.getState().setHasCompletedOnboarding(false);
+        });
+
+        const tree = mount(<SetupScreen />);
+        expect(hasText(tree.root, 'Close')).toBe(false);
+
+        await pressText(tree.root, 'Get started');
+        await pressA11y(tree.root, 'Keep current connection and continue');
+        const continueBtn = tree.root.find(
+          (n) => n.props.accessibilityLabel === 'Continue to local model download' || n.props.accessibilityLabel === 'Continue to feature tour'
+        );
+        expect(continueBtn.props.disabled).toBe(true);
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
+
+    it('defers server history sync until Finish and invalidates pending Finish on Close', async () => {
+      const SetupScreen = require('../app/setup').default;
+      const permissionManager = require('../utils/permissionManager');
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+
+      try {
+        const tree1 = mount(<SetupScreen />);
+        await pressText(tree1.root, 'Get started');
+        await pressText(tree1.root, 'Connect to Server');
+        const inputs = tree1.root.findAllByType('TextInput' as any);
+        act(() => {
+          inputs[0].props.onChangeText('https://server-a.local');
+          inputs[1].props.onChangeText('key-a');
+        });
+        (globalThis as any).fetch = jest.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: jest.fn().mockResolvedValue([]),
+        });
+        await pressText(tree1.root, 'Connect & Save');
+        await pressText(tree1.root, 'Continue');
+        await act(async () => {});
+        await pressText(tree1.root, 'Continue');
+        await act(async () => {});
+
+        // Entering Stage 3 must persist server credentials WITHOUT calling syncHistoryWithBackend yet
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+        expect(mockSyncHistoryWithBackend).not.toHaveBeenCalled();
+
+        await pressA11y(tree1.root, 'Confirm web runtime');
+        await pressA11y(tree1.root, 'Continue to feature tour');
+        await pressText(tree1.root, 'Skip tour');
+        await pressText(tree1.root, 'Open Vela Chat');
+        expect(mockSyncHistoryWithBackend).toHaveBeenCalledTimes(1);
+
+        // Now test pending Finish invalidated when user hits Close in Replay before checkPermission settles
+        mockReplace.mockClear();
+        mockSearchParams = { replay: 'true' };
+        let resolveAccess!: (val: 'granted') => void;
+        const accessSpy = jest.spyOn(permissionManager, 'checkPermission').mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolveAccess = resolve as any;
+            })
+        );
+
+        try {
+          const tree2 = mount(<SetupScreen />);
+          await pressText(tree2.root, 'Get started');
+          await pressA11y(tree2.root, 'Keep current connection and continue');
+          await pressA11y(tree2.root, 'Continue to feature tour');
+          await pressText(tree2.root, 'Skip tour');
+
+          await act(async () => {
+            void pressText(tree2.root, 'Finish replay');
+            await Promise.resolve();
+          });
+          await pressA11y(tree2.root, 'Close onboarding replay');
+          await act(async () => {
+            resolveAccess?.('granted');
+            await Promise.resolve();
+          });
+          expect(mockReplace).not.toHaveBeenCalledWith('/');
+        } finally {
+          accessSpy.mockRestore();
+        }
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
+
+    it('aligns web preview confirmation with selected model and never cancels foreign downloads on close', async () => {
+      const { LocalModelStep } = require('../components/onboarding/LocalModelStep');
+      const originalPlatform = Platform.OS;
+      const fsMock = FileSystem as unknown as {
+        getInfoAsync: jest.Mock;
+        deleteAsync: jest.Mock;
+      };
+
+      try {
+        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name), 'true');
+        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name) + '_path', 'file:///m0.cact');
+        fsMock.getInfoAsync.mockImplementation(async (p: string) =>
+          p.includes('m0.cact') ? { exists: true, size: 120 * 1024 * 1024 } : { exists: false, size: 0 }
+        );
+
+        Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+        act(() => {
+          useConfigStore.getState().setLocalModelName(LOCAL_MODELS[1].name);
+        });
+        const treeWeb = mount(
+          <LocalModelStep
+            isReplay={false}
+            detectedRamBytes={6 * 1024 * 1024 * 1024}
+            gpuVendor="unknown"
+            freeStorageBytes={20 * 1024 * 1024 * 1024}
+            onContinue={jest.fn()}
+          />
+        );
+        await act(async () => {});
+        const continueBtn = treeWeb.root.find((n) => n.props.accessibilityLabel === 'Continue to feature tour');
+        expect(continueBtn.props.disabled).toBe(true);
+        expect(hasText(treeWeb.root, 'Confirm Web Runtime')).toBe(true);
+
+        // External download started in Settings: unmounting LocalModelStep must NOT delete files or clear progress
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        act(() => {
+          useConfigStore.getState().setLocalModelDownloadProgress(42);
+        });
+        fsMock.deleteAsync.mockClear();
+        const treeForeign = mount(
+          <LocalModelStep
+            isReplay
+            detectedRamBytes={6 * 1024 * 1024 * 1024}
+            gpuVendor="unknown"
+            freeStorageBytes={20 * 1024 * 1024 * 1024}
+            onContinue={jest.fn()}
+            onBack={jest.fn()}
+          />
+        );
+        await pressA11y(treeForeign.root, 'Back to connection setup');
+        act(() => {
+          treeForeign.unmount();
+        });
+        expect(fsMock.deleteAsync).not.toHaveBeenCalled();
+        expect(useConfigStore.getState().localModelDownloadProgress).toBe(42);
+      } finally {
+        act(() => {
+          useConfigStore.getState().setLocalModelDownloadProgress(null);
+        });
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
   });
 
   describe('useModelDownload race & web safety', () => {
@@ -645,9 +820,8 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         });
         expect(onWebError).toHaveBeenCalledTimes(1);
 
-        // Switch to android on a fresh instance -> previous web attempt must not keep latch stuck
+        // Reuse the SAME mounted hook instance on Android -> web call must NOT have left it latched
         Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
-        mount(<Harness />);
 
         await act(async () => {
           void hookApi.handleDownloadModel({

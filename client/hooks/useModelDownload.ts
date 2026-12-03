@@ -48,6 +48,10 @@ export interface DownloadModelOptions {
   onError?: (message: string) => void;
 }
 
+export interface CancelDownloadOptions {
+  onlyOwned?: boolean;
+}
+
 export function useModelDownload({ customModels, needleHasNative, isMounted }: UseModelDownloadArgs) {
   const localModelName = useConfigStore((s) => s.localModelName);
   const setLocalModelDownloadProgress = useConfigStore((s) => s.setLocalModelDownloadProgress);
@@ -59,6 +63,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   const [downloadedModels, setDownloadedModels] = useState<Record<string, boolean>>({});
   const [loadedModelName, setLoadedModelName] = useState<string | null>(getLoadedModelName());
   const [modelBusy, setModelBusy] = useState(false);
+  const [ownsActiveDownload, setOwnsActiveDownload] = useState(false);
   // Active built-in model DownloadResumable so Cancel can pauseAsync + clean up.
   const downloadResumableRef = useRef<any>(null);
   // CodeReview #234: suppresses the erroneous 'Download Failed' alert when the
@@ -69,6 +74,14 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   const activeDownloadModelRef = useRef<string | null>(null);
   const isDownloadInFlightRef = useRef(false);
   const cancelInProgressRef = useRef(false);
+  const hasOwnedDownloadRef = useRef(false);
+
+  const setOwnership = (owned: boolean) => {
+    hasOwnedDownloadRef.current = owned;
+    if (isMounted.current) {
+      setOwnsActiveDownload(owned);
+    }
+  };
 
   // Keep the "loaded in RAM" badge in sync with the engine's actual state.
   useEffect(() => {
@@ -182,9 +195,11 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
 
     if (isDownloadInFlightRef.current || cancelInProgressRef.current) return;
     isDownloadInFlightRef.current = true;
+    setOwnership(true);
 
+    const generation = ++downloadGenerationRef.current;
+    isCancelledRef.current = false;
     let deferredCellularPrompt = false;
-    let ownedGeneration = 0;
     try {
       if (isLocalLlmDown) {
         reportError('Local Model Down', 'The local LLM is currently down/unavailable.');
@@ -200,6 +215,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       // Check space
       try {
         const freeBytes = await FileSystem.getFreeDiskStorageAsync();
+        if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
         const freeGB = freeBytes / (1024 * 1024 * 1024);
         const sizeMatch = selectedModel.size.match(/([\d.]+)/);
         const requiredSpace = sizeMatch ? parseFloat(sizeMatch[1]) * 1.2 : 2.0;
@@ -214,11 +230,12 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       } catch (err) {
         console.warn('Failed to verify free space:', err);
       }
+      if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
 
       const downloadModel = async () => {
-        const generation = ++downloadGenerationRef.current;
-        ownedGeneration = generation;
-        isCancelledRef.current = false;
+        if (downloadGenerationRef.current !== generation || isCancelledRef.current || !isMounted.current) {
+          return;
+        }
         activeDownloadModelRef.current = targetModelName;
         const modelDir = `${FileSystem.documentDirectory}models/`;
         const modelUri = `${modelDir}${selectedModel.filename}`;
@@ -228,7 +245,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           if (!dirInfo.exists) {
             await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
           }
-          if (downloadGenerationRef.current !== generation) return;
+          if (downloadGenerationRef.current !== generation || isCancelledRef.current || !isMounted.current) {
+            return;
+          }
 
           setLocalModelDownloadProgress(0);
 
@@ -345,29 +364,38 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               text: 'Cancel',
               style: 'cancel',
               onPress: () => {
-                if (!cancelInProgressRef.current) {
+                if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
                   isDownloadInFlightRef.current = false;
+                  setOwnership(false);
                 }
               },
             },
             {
               text: 'Download',
               onPress: () => {
-                if (cancelInProgressRef.current) {
+                if (cancelInProgressRef.current || downloadGenerationRef.current !== generation) {
                   isDownloadInFlightRef.current = false;
+                  setOwnership(false);
                   return;
                 }
                 void downloadModel().finally(() => {
-                  if (
-                    !cancelInProgressRef.current &&
-                    (ownedGeneration === 0 || downloadGenerationRef.current === ownedGeneration)
-                  ) {
+                  if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
                     isDownloadInFlightRef.current = false;
+                    setOwnership(false);
                   }
                 });
               },
             },
-          ]
+          ],
+          {
+            cancelable: true,
+            onDismiss: () => {
+              if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
+                isDownloadInFlightRef.current = false;
+                setOwnership(false);
+              }
+            },
+          }
         );
       } else {
         await downloadModel();
@@ -376,20 +404,23 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       if (
         !deferredCellularPrompt &&
         !cancelInProgressRef.current &&
-        (ownedGeneration === 0 || downloadGenerationRef.current === ownedGeneration)
+        downloadGenerationRef.current === generation
       ) {
         isDownloadInFlightRef.current = false;
+        setOwnership(false);
       }
     }
   };
 
   // Spec #174 cancel flow: pause the resumable, delete the partial file, reset progress.
   // Keep in-flight / cancel lock active until async pause + cleanup settle so a restart cannot race.
-  const handleCancelDownload = async () => {
+  const handleCancelDownload = async (options?: CancelDownloadOptions) => {
+    if (options?.onlyOwned && !hasOwnedDownloadRef.current) return;
     if (cancelInProgressRef.current) return;
     cancelInProgressRef.current = true;
     const cancelGen = ++downloadGenerationRef.current;
-    const cancelTargetName = activeDownloadModelRef.current ?? localModelName;
+    const cancelTargetName = activeDownloadModelRef.current;
+    const hadActiveTransfer = cancelTargetName !== null;
     isCancelledRef.current = true;
     activeDownloadModelRef.current = null;
     const resumable = downloadResumableRef.current;
@@ -402,22 +433,27 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
         }
       }
-      try {
-        const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
-        if (selectedModel) {
-          const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
-          const partial = await FileSystem.getInfoAsync(modelUri);
-          if (partial.exists) {
-            await FileSystem.deleteAsync(modelUri, { idempotent: true });
+      if (hadActiveTransfer && cancelTargetName) {
+        try {
+          const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
+          if (selectedModel) {
+            const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
+            const partial = await FileSystem.getInfoAsync(modelUri);
+            if (partial.exists) {
+              await FileSystem.deleteAsync(modelUri, { idempotent: true });
+            }
           }
+        } catch (err) {
+          console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
         }
-      } catch (err) {
-        console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
       }
     } finally {
       if (downloadGenerationRef.current === cancelGen) {
         isDownloadInFlightRef.current = false;
-        setLocalModelDownloadProgress(null);
+        setOwnership(false);
+        if (hadActiveTransfer) {
+          setLocalModelDownloadProgress(null);
+        }
       }
       cancelInProgressRef.current = false;
     }
@@ -596,6 +632,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   return {
     downloadedModels,
     modelBusy,
+    ownsActiveDownload,
     isActiveModelDownloaded,
     isActiveModelLoaded,
     handleLoadIntoRam,

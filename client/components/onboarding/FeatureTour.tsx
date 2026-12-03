@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -106,9 +106,22 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
   );
 
   const safeIndex = Math.min(activeIndex, Math.max(0, visibleCards.length - 1));
+  const safeIndexRef = useRef(safeIndex);
   const activeCard = visibleCards[safeIndex];
   const isLastCard = safeIndex >= visibleCards.length - 1;
   const programmaticTargetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    safeIndexRef.current = safeIndex;
+  });
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({
+      x: safeIndexRef.current * pageWidth,
+      y: 0,
+      animated: false,
+    });
+  }, [pageWidth]);
 
   const scrollToIndex = (index: number) => {
     const clamped = Math.max(0, Math.min(visibleCards.length - 1, index));
@@ -194,11 +207,6 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
           const measured = Math.floor(e.nativeEvent.layout.width);
           if (measured > 0 && measured !== pageWidth) {
             setPageWidth(measured);
-            scrollRef.current?.scrollTo({
-              x: safeIndex * measured,
-              y: 0,
-              animated: false,
-            });
           }
         }}
       >

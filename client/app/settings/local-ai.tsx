@@ -819,7 +819,7 @@ export default function LocalAiScreen() {
                       Downloading {model.name} {localModelDownloadProgress}%
                     </Text>
                     <Pressable
-                      onPress={handleCancelDownload}
+                      onPress={() => void handleCancelDownload()}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       accessibilityRole="button"
                       accessibilityLabel={`Cancel download ${model.name}`}
@@ -1337,7 +1337,7 @@ export default function LocalAiScreen() {
             />
           </View>
           <Pressable
-            onPress={handleCancelDownload}
+            onPress={() => void handleCancelDownload()}
             accessibilityRole="button"
             accessibilityLabel={`Cancel download ${localModelName}`}
             style={{
