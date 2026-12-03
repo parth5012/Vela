@@ -19,7 +19,7 @@ export interface LocalModelStepProps {
   detectedRamBytes: number | null;
   gpuVendor: GpuVendor | null;
   freeStorageBytes: number | null;
-  onContinue: () => void;
+  onContinue: (selectedModelName?: string) => void;
   onBack?: () => void;
 }
 
@@ -63,28 +63,24 @@ export function LocalModelStep({
   const needleHasNative =
     typeof NeedleModule?.hasNativeLibrary === 'function' ? NeedleModule.hasNativeLibrary() : false;
 
-  const { downloadedModels, handleDownloadModel, handleCancelDownload } = useModelDownload({
+  const { downloadedModels, ownsActiveDownload, handleDownloadModel, handleCancelDownload } = useModelDownload({
     customModels: [],
     needleHasNative,
     isMounted,
   });
 
-  const isDownloadingRef = useRef(false);
   const cancelDownloadRef = useRef(handleCancelDownload);
   const isDownloading = localModelDownloadProgress !== null;
 
   useEffect(() => {
     cancelDownloadRef.current = handleCancelDownload;
-    isDownloadingRef.current = isDownloading;
   });
 
   useEffect(() => {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
-      if (isDownloadingRef.current) {
-        void cancelDownloadRef.current();
-      }
+      void cancelDownloadRef.current({ onlyOwned: true });
     };
   }, []);
 
@@ -162,21 +158,21 @@ export function LocalModelStep({
   };
 
   const handleBackPress = () => {
-    if (isDownloadingRef.current) {
-      void cancelDownloadRef.current();
-    }
+    void cancelDownloadRef.current({ onlyOwned: true });
     onBack?.();
   };
 
   const handleContinuePress = () => {
+    let chosenModel = activeSelection;
     if (isReplay) {
-      if (draftRecApplied) {
+      if (draftRecApplied && typeof detectedRamBytes === 'number' && Number.isFinite(detectedRamBytes) && detectedRamBytes > 0) {
         acceptRecommendedConfig();
+        chosenModel = getOptimalSettingsForRam(detectedRamBytes).modelName;
       } else if (draftModelName !== localModelName) {
         setLocalModelName(draftModelName);
       }
     }
-    onContinue();
+    onContinue(chosenModel);
   };
 
   return (
@@ -271,7 +267,7 @@ export function LocalModelStep({
         })}
       </View>
 
-      {isDownloading && selectedSpec ? (
+      {isDownloading && ownsActiveDownload && selectedSpec ? (
         <View style={styles.progressCard}>
           <View style={styles.progressHeader}>
             <Text style={styles.progressLabel}>
@@ -296,11 +292,17 @@ export function LocalModelStep({
             <Text style={styles.cancelBtnText}>Cancel download</Text>
           </Pressable>
         </View>
+      ) : isDownloading && !ownsActiveDownload ? (
+        <View style={styles.webNoticeCard}>
+          <Text style={styles.webNoticeText}>
+            {`A model download started elsewhere (${localModelDownloadProgress}%) is in progress. You can manage it in Local AI Settings.`}
+          </Text>
+        </View>
       ) : null}
 
       {downloadError ? <Text style={styles.errorText}>{downloadError}</Text> : null}
 
-      {isWeb && !hasAnyDownloadedModel ? (
+      {isWeb && !selectionReady ? (
         <View style={styles.webNoticeCard}>
           <Text style={styles.webNoticeText}>
             On-device GGUF model downloads require the native Android or iOS app. Confirm local model setup to continue in web preview.
@@ -323,7 +325,7 @@ export function LocalModelStep({
       {!isWeb && !isDownloading && selectedSpec && pendingCellularConfirm ? (
         <View style={styles.webNoticeCard}>
           <Text style={styles.webNoticeText}>
-            {`Wi-Fi Only Downloads is active. Downloading ${selectedSpec.name} (${selectedSpec.size}) may use cellular data.`}
+            {`Confirm download over a metered network: Wi-Fi Only Downloads is enabled, and downloading ${selectedSpec.name} (${selectedSpec.size}) may use cellular data.`}
           </Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Pressable
