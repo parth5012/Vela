@@ -1375,7 +1375,7 @@ export default function LocalAiScreen() {
           <>
             <PrimaryButton
               label={`Download ${localModelName}`}
-              onPress={handleDownloadModel}
+              onPress={() => void handleDownloadModel()}
               disabled={isDownloading}
             />
             <Pressable

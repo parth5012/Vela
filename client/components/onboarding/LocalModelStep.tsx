@@ -47,6 +47,7 @@ export function LocalModelStep({
   const localModelName = useConfigStore((s) => s.localModelName);
   const setLocalModelName = useConfigStore((s) => s.setLocalModelName);
   const localModelDownloadProgress = useConfigStore((s) => s.localModelDownloadProgress);
+  const wifiOnlyDownload = useConfigStore((s) => s.wifiOnlyDownload);
   const gpuBackendPreference = useConfigStore((s) => s.gpuBackendPreference);
   const acceptRecommendedConfig = useConfigStore((s) => s.acceptRecommendedConfig);
   const isRecommendationApplied = useConfigStore(selectIsRecommendationApplied);
@@ -55,6 +56,7 @@ export function LocalModelStep({
   const [draftRecApplied, setDraftRecApplied] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [webRuntimeConfirmed, setWebRuntimeConfirmed] = useState(false);
+  const [pendingCellularConfirm, setPendingCellularConfirm] = useState(false);
 
   const activeSelection = isReplay ? draftModelName : localModelName;
 
@@ -69,10 +71,12 @@ export function LocalModelStep({
 
   const isDownloadingRef = useRef(false);
   const cancelDownloadRef = useRef(handleCancelDownload);
-  cancelDownloadRef.current = handleCancelDownload;
-
   const isDownloading = localModelDownloadProgress !== null;
-  isDownloadingRef.current = isDownloading;
+
+  useEffect(() => {
+    cancelDownloadRef.current = handleCancelDownload;
+    isDownloadingRef.current = isDownloading;
+  });
 
   useEffect(() => {
     isMounted.current = true;
@@ -97,14 +101,15 @@ export function LocalModelStep({
   const hasAnyDownloadedModel = downloadedModelNames.length > 0;
   const isWeb = Platform.OS === 'web';
 
-  const canContinue = isReplay || hasAnyDownloadedModel || (isWeb && webRuntimeConfirmed);
-
   const selectedSpec = LOCAL_MODELS.find((m) => m.name === activeSelection) ?? null;
   const isCustomActiveModel = selectedSpec === null;
   const isSelectedDownloaded = selectedSpec ? !!downloadedModels[selectedSpec.name] : false;
+  const selectionReady = isCustomActiveModel || isSelectedDownloaded;
+  const canContinue = isReplay || selectionReady || (isWeb && webRuntimeConfirmed);
 
   const handleSelectModel = (name: string) => {
     setDownloadError(null);
+    setPendingCellularConfirm(false);
     setDraftRecApplied(false);
     if (isReplay) {
       setDraftModelName(name);
@@ -117,6 +122,7 @@ export function LocalModelStep({
     if (typeof detectedRamBytes !== 'number' || !Number.isFinite(detectedRamBytes) || detectedRamBytes <= 0) {
       return;
     }
+    setPendingCellularConfirm(false);
     if (isReplay) {
       const rec = getOptimalSettingsForRam(detectedRamBytes);
       setDraftModelName(rec.modelName);
@@ -131,6 +137,12 @@ export function LocalModelStep({
       setDownloadError(`Custom model "${activeSelection}" cannot be re-downloaded here.`);
       return;
     }
+    if (wifiOnlyDownload && !pendingCellularConfirm) {
+      setDownloadError(null);
+      setPendingCellularConfirm(true);
+      return;
+    }
+    setPendingCellularConfirm(false);
     setDownloadError(null);
     await handleDownloadModel({
       modelName: activeSelection,
@@ -149,6 +161,13 @@ export function LocalModelStep({
     });
   };
 
+  const handleBackPress = () => {
+    if (isDownloadingRef.current) {
+      void cancelDownloadRef.current();
+    }
+    onBack?.();
+  };
+
   const handleContinuePress = () => {
     if (isReplay) {
       if (draftRecApplied) {
@@ -164,11 +183,10 @@ export function LocalModelStep({
     <View style={styles.container}>
       {onBack ? (
         <Pressable
-          onPress={onBack}
-          disabled={isDownloading}
+          onPress={handleBackPress}
           accessibilityRole="button"
           accessibilityLabel="Back to connection setup"
-          style={[styles.backButton, isDownloading && styles.backButtonDisabled]}
+          style={styles.backButton}
         >
           <Text style={styles.backButtonText}>‹ Back</Text>
         </Pressable>
@@ -226,6 +244,7 @@ export function LocalModelStep({
               key={model.name}
               accessibilityRole="button"
               accessibilityLabel={`Select ${model.name}`}
+              accessibilityState={{ selected: isSelected, disabled: isDownloading }}
               disabled={isDownloading}
               onPress={() => handleSelectModel(model.name)}
               style={[
@@ -301,7 +320,33 @@ export function LocalModelStep({
         </View>
       ) : null}
 
-      {!isWeb && !isDownloading && selectedSpec ? (
+      {!isWeb && !isDownloading && selectedSpec && pendingCellularConfirm ? (
+        <View style={styles.webNoticeCard}>
+          <Text style={styles.webNoticeText}>
+            {`Wi-Fi Only Downloads is active. Downloading ${selectedSpec.name} (${selectedSpec.size}) may use cellular data.`}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel cellular model download"
+              onPress={() => setPendingCellularConfirm(false)}
+              style={[styles.secondaryBtn, { flex: 1 }]}
+            >
+              <Text style={styles.secondaryBtnText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Confirm cellular model download"
+              onPress={() => void handleTriggerDownload()}
+              style={[styles.downloadBtn, { flex: 1 }]}
+            >
+              <Text style={styles.downloadBtnText}>Download Anyway</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {!isWeb && !isDownloading && selectedSpec && !pendingCellularConfirm ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Download ${selectedSpec.name}`}
@@ -353,9 +398,6 @@ const styles = StyleSheet.create({
   backButton: {
     alignSelf: 'flex-start',
     marginBottom: 4,
-  },
-  backButtonDisabled: {
-    opacity: 0.4,
   },
   backButtonText: {
     color: '#801D78',

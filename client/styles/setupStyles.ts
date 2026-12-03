@@ -1,6 +1,6 @@
 /**
- * Module: client/app/setupStyles
- * Intent: Static stylesheet for the Setup route (extracted verbatim from setup.tsx).
+ * Module: client/styles/setupStyles
+ * Intent: Static stylesheet for the Setup route.
  * Responsibilities: Owns the `styles` object only; all values are hardcoded literals.
  * Public API: styles.
  * Invariants: No component-scope references — safe to move without behavior change.
@@ -440,5 +440,13 @@ export const styles = StyleSheet.create({
     color: '#1D1B20',
     fontSize: FONT_SIZES.small.sub,
     fontWeight: '600',
+  },
+  footerDots: {
+    paddingHorizontal: 24,
+    paddingBottom: 14,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#EDE6F5',
+    backgroundColor: '#FBF7FE',
   },
 });

@@ -1,20 +1,22 @@
 /**
  * Module: client/hooks/useModelDownload
- * Intent: Owns built-in local-model download/manage logic extracted verbatim from app/settings/local-ai.tsx.
- * Responsibilities: downloaded-status tracking, resumable download + cancel, delete/export/import,
- *   RAM load/unload, loaded-in-RAM subscription.
+ * Intent: Owns built-in local-model download/manage logic shared between app/settings/local-ai.tsx
+ *   and onboarding LocalModelStep.tsx.
+ * Responsibilities: downloaded-status tracking, resumable download + serialized cancel cleanup,
+ *   delete/export/import, RAM load/unload, loaded-in-RAM subscription.
  * Public API: useModelDownload({ customModels, needleHasNative, isMounted }) →
  *   { downloadedModels, modelBusy, isActiveModelDownloaded, isActiveModelLoaded,
  *     handleLoadIntoRam, handleUnloadFromRam, handleDownloadModel, handleCancelDownload,
  *     handleDeleteModel, handleExportModel, handleImportModel }.
- * Invariants: All handler bodies are verbatim moves — no logic changes; the caller's isMounted ref
- *   guards every async continuation (single shared mounted flag with the screen).
+ * Invariants: Generation tokens plus serialized in-flight/cancel locks prevent overlapping
+ *   transfers or delayed cancel cleanup from clobbering newer downloads; caller's isMounted
+ *   guards UI-only state while progress cleanup runs unconditionally.
  * Side Effects: network downloads, AsyncStorage model markers, filesystem writes/deletes under
- *   documentDirectory/models/, Alert dialogs.
+ *   documentDirectory/models/, Alert dialogs (unless suppressed).
  * Maintenance: Update this block when exports, invariants, side effects, or ownership change.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -66,6 +68,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   const downloadGenerationRef = useRef(0);
   const activeDownloadModelRef = useRef<string | null>(null);
   const isDownloadInFlightRef = useRef(false);
+  const cancelInProgressRef = useRef(false);
 
   // Keep the "loaded in RAM" badge in sync with the engine's actual state.
   useEffect(() => {
@@ -163,8 +166,6 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   };
 
   const handleDownloadModel = async (options?: DownloadModelOptions) => {
-    if (isDownloadInFlightRef.current) return;
-    isDownloadInFlightRef.current = true;
     const targetModelName = options?.modelName ?? localModelName;
 
     const reportError = (title: string, message: string) => {
@@ -174,7 +175,16 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       }
     };
 
+    if (Platform.OS === 'web') {
+      reportError('Unavailable on Web', 'On-device GGUF model downloads require the native Android or iOS app.');
+      return;
+    }
+
+    if (isDownloadInFlightRef.current || cancelInProgressRef.current) return;
+    isDownloadInFlightRef.current = true;
+
     let deferredCellularPrompt = false;
+    let ownedGeneration = 0;
     try {
       if (isLocalLlmDown) {
         reportError('Local Model Down', 'The local LLM is currently down/unavailable.');
@@ -207,6 +217,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
 
       const downloadModel = async () => {
         const generation = ++downloadGenerationRef.current;
+        ownedGeneration = generation;
         isCancelledRef.current = false;
         activeDownloadModelRef.current = targetModelName;
         const modelDir = `${FileSystem.documentDirectory}models/`;
@@ -334,14 +345,25 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               text: 'Cancel',
               style: 'cancel',
               onPress: () => {
-                isDownloadInFlightRef.current = false;
+                if (!cancelInProgressRef.current) {
+                  isDownloadInFlightRef.current = false;
+                }
               },
             },
             {
               text: 'Download',
               onPress: () => {
-                void downloadModel().finally(() => {
+                if (cancelInProgressRef.current) {
                   isDownloadInFlightRef.current = false;
+                  return;
+                }
+                void downloadModel().finally(() => {
+                  if (
+                    !cancelInProgressRef.current &&
+                    (ownedGeneration === 0 || downloadGenerationRef.current === ownedGeneration)
+                  ) {
+                    isDownloadInFlightRef.current = false;
+                  }
                 });
               },
             },
@@ -351,41 +373,54 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
         await downloadModel();
       }
     } finally {
-      if (!deferredCellularPrompt) {
+      if (
+        !deferredCellularPrompt &&
+        !cancelInProgressRef.current &&
+        (ownedGeneration === 0 || downloadGenerationRef.current === ownedGeneration)
+      ) {
         isDownloadInFlightRef.current = false;
       }
     }
   };
 
   // Spec #174 cancel flow: pause the resumable, delete the partial file, reset progress.
+  // Keep in-flight / cancel lock active until async pause + cleanup settle so a restart cannot race.
   const handleCancelDownload = async () => {
+    if (cancelInProgressRef.current) return;
+    cancelInProgressRef.current = true;
+    const cancelGen = ++downloadGenerationRef.current;
     const cancelTargetName = activeDownloadModelRef.current ?? localModelName;
-    downloadGenerationRef.current += 1;
     isCancelledRef.current = true;
-    isDownloadInFlightRef.current = false;
     activeDownloadModelRef.current = null;
     const resumable = downloadResumableRef.current;
     downloadResumableRef.current = null;
-    if (resumable) {
-      try {
-        await resumable.pauseAsync();
-      } catch {
-        // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
-      }
-    }
     try {
-      const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
-      if (selectedModel) {
-        const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
-        const partial = await FileSystem.getInfoAsync(modelUri);
-        if (partial.exists) {
-          await FileSystem.deleteAsync(modelUri, { idempotent: true });
+      if (resumable) {
+        try {
+          await resumable.pauseAsync();
+        } catch {
+          // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
         }
       }
-    } catch (err) {
-      console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
+      try {
+        const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
+        if (selectedModel) {
+          const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
+          const partial = await FileSystem.getInfoAsync(modelUri);
+          if (partial.exists) {
+            await FileSystem.deleteAsync(modelUri, { idempotent: true });
+          }
+        }
+      } catch (err) {
+        console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
+      }
+    } finally {
+      if (downloadGenerationRef.current === cancelGen) {
+        isDownloadInFlightRef.current = false;
+        setLocalModelDownloadProgress(null);
+      }
+      cancelInProgressRef.current = false;
     }
-    setLocalModelDownloadProgress(null);
   };
 
   const handleDeleteModel = () => {
