@@ -52,6 +52,13 @@ export interface CancelDownloadOptions {
   onlyOwned?: boolean;
 }
 
+// Module-level coordinator prevents two mounted consumers (e.g. Settings + Onboarding)
+// from claiming concurrent downloads or racing metadata commits against cancel cleanup.
+let nextDownloadHookInstanceId = 1;
+let sharedActiveOwnerId: number | null = null;
+let sharedActiveCancelPromise: Promise<void> | null = null;
+let sharedActiveCommitPromise: Promise<void> | null = null;
+
 export function useModelDownload({ customModels, needleHasNative, isMounted }: UseModelDownloadArgs) {
   const localModelName = useConfigStore((s) => s.localModelName);
   const setLocalModelDownloadProgress = useConfigStore((s) => s.setLocalModelDownloadProgress);
@@ -72,9 +79,12 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   const isCancelledRef = useRef(false);
   const downloadGenerationRef = useRef(0);
   const activeDownloadModelRef = useRef<string | null>(null);
-  const isDownloadInFlightRef = useRef(false);
-  const cancelInProgressRef = useRef(false);
+  const transferCommittedRef = useRef(false);
   const hasOwnedDownloadRef = useRef(false);
+  const hookInstanceIdRef = useRef(0);
+  if (hookInstanceIdRef.current === 0) {
+    hookInstanceIdRef.current = nextDownloadHookInstanceId++;
+  }
 
   const setOwnership = (owned: boolean) => {
     hasOwnedDownloadRef.current = owned;
@@ -193,12 +203,20 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       return;
     }
 
-    if (isDownloadInFlightRef.current || cancelInProgressRef.current) return;
-    isDownloadInFlightRef.current = true;
+    if (
+      sharedActiveOwnerId !== null ||
+      sharedActiveCancelPromise !== null ||
+      sharedActiveCommitPromise !== null
+    ) {
+      return;
+    }
+    const instanceId = hookInstanceIdRef.current;
+    sharedActiveOwnerId = instanceId;
     setOwnership(true);
 
     const generation = ++downloadGenerationRef.current;
     isCancelledRef.current = false;
+    transferCommittedRef.current = false;
     let deferredCellularPrompt = false;
     try {
       if (isLocalLlmDown) {
@@ -289,7 +307,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
 
           if (result && result.status === 200) {
             const info = await FileSystem.getInfoAsync(modelUri);
-            if (downloadGenerationRef.current !== generation) return;
+            if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
             const bytes = info.exists && 'size' in info ? (info.size as number) : 0;
             const MIN_MODEL_BYTES = 10 * 1024 * 1024;
             if (bytes < MIN_MODEL_BYTES) {
@@ -299,12 +317,42 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               );
             }
 
-            await AsyncStorage.setItem(localModelStorageKey(targetModelName), 'true');
-            await AsyncStorage.setItem(`${localModelStorageKey(targetModelName)}_path`, modelUri);
-            if (downloadGenerationRef.current !== generation) return;
+            let committed = false;
+            const storageKey = localModelStorageKey(targetModelName);
+            const commitPromise = (async () => {
+              if (downloadGenerationRef.current !== generation || isCancelledRef.current) {
+                return;
+              }
+              await Promise.all([
+                AsyncStorage.setItem(storageKey, 'true'),
+                AsyncStorage.setItem(`${storageKey}_path`, modelUri),
+              ]);
+              if (downloadGenerationRef.current !== generation || isCancelledRef.current) {
+                await Promise.all([
+                  AsyncStorage.removeItem(storageKey),
+                  AsyncStorage.removeItem(`${storageKey}_path`),
+                ]);
+                const partial = await FileSystem.getInfoAsync(modelUri);
+                if (partial.exists) {
+                  await FileSystem.deleteAsync(modelUri, { idempotent: true });
+                }
+                return;
+              }
+              committed = true;
+              transferCommittedRef.current = true;
+              activeDownloadModelRef.current = null;
+              setLocalModelDownloadProgress(null);
+            })();
+            sharedActiveCommitPromise = commitPromise;
+            try {
+              await commitPromise;
+            } finally {
+              if (sharedActiveCommitPromise === commitPromise) {
+                sharedActiveCommitPromise = null;
+              }
+            }
+            if (!committed) return;
 
-            setLocalModelDownloadProgress(null);
-            activeDownloadModelRef.current = null;
             if (isMounted.current) {
               setDownloadedModels((prev) => ({ ...prev, [targetModelName]: true }));
             }
@@ -364,8 +412,8 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               text: 'Cancel',
               style: 'cancel',
               onPress: () => {
-                if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
-                  isDownloadInFlightRef.current = false;
+                if (sharedActiveCancelPromise === null && downloadGenerationRef.current === generation) {
+                  if (sharedActiveOwnerId === instanceId) sharedActiveOwnerId = null;
                   setOwnership(false);
                 }
               },
@@ -373,14 +421,14 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             {
               text: 'Download',
               onPress: () => {
-                if (cancelInProgressRef.current || downloadGenerationRef.current !== generation) {
-                  isDownloadInFlightRef.current = false;
+                if (sharedActiveCancelPromise !== null || downloadGenerationRef.current !== generation) {
+                  if (sharedActiveOwnerId === instanceId) sharedActiveOwnerId = null;
                   setOwnership(false);
                   return;
                 }
                 void downloadModel().finally(() => {
-                  if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
-                    isDownloadInFlightRef.current = false;
+                  if (sharedActiveCancelPromise === null && downloadGenerationRef.current === generation) {
+                    if (sharedActiveOwnerId === instanceId) sharedActiveOwnerId = null;
                     setOwnership(false);
                   }
                 });
@@ -390,8 +438,8 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           {
             cancelable: true,
             onDismiss: () => {
-              if (!cancelInProgressRef.current && downloadGenerationRef.current === generation) {
-                isDownloadInFlightRef.current = false;
+              if (sharedActiveCancelPromise === null && downloadGenerationRef.current === generation) {
+                if (sharedActiveOwnerId === instanceId) sharedActiveOwnerId = null;
                 setOwnership(false);
               }
             },
@@ -403,60 +451,89 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     } finally {
       if (
         !deferredCellularPrompt &&
-        !cancelInProgressRef.current &&
+        sharedActiveCancelPromise === null &&
         downloadGenerationRef.current === generation
       ) {
-        isDownloadInFlightRef.current = false;
+        if (sharedActiveOwnerId === instanceId) sharedActiveOwnerId = null;
         setOwnership(false);
       }
     }
   };
 
-  // Spec #174 cancel flow: pause the resumable, delete the partial file, reset progress.
-  // Keep in-flight / cancel lock active until async pause + cleanup settle so a restart cannot race.
+  // Spec #174 cancel flow: pause the resumable, clean up uncommitted partial artifacts, reset progress.
+  // Serialize with any pending commit/cancel across all hook instances.
   const handleCancelDownload = async (options?: CancelDownloadOptions) => {
-    if (options?.onlyOwned && !hasOwnedDownloadRef.current) return;
-    if (cancelInProgressRef.current) return;
-    cancelInProgressRef.current = true;
+    const instanceId = hookInstanceIdRef.current;
+    if (options?.onlyOwned && !hasOwnedDownloadRef.current && sharedActiveOwnerId !== instanceId) {
+      return;
+    }
+    if (sharedActiveCancelPromise) {
+      await sharedActiveCancelPromise;
+      return;
+    }
+
     const cancelGen = ++downloadGenerationRef.current;
     const cancelTargetName = activeDownloadModelRef.current;
     const hadActiveTransfer = cancelTargetName !== null;
     isCancelledRef.current = true;
-    activeDownloadModelRef.current = null;
     const resumable = downloadResumableRef.current;
     downloadResumableRef.current = null;
-    try {
-      if (resumable) {
-        try {
-          await resumable.pauseAsync();
-        } catch {
-          // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
+
+    const runCancel = async () => {
+      try {
+        if (sharedActiveCommitPromise) {
+          await sharedActiveCommitPromise;
         }
-      }
-      if (hadActiveTransfer && cancelTargetName) {
-        try {
-          const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
-          if (selectedModel) {
-            const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
-            const partial = await FileSystem.getInfoAsync(modelUri);
-            if (partial.exists) {
-              await FileSystem.deleteAsync(modelUri, { idempotent: true });
-            }
+        // If commit already completed atomically before cancellation took effect, keep completed model/records intact.
+        if (transferCommittedRef.current) {
+          return;
+        }
+        activeDownloadModelRef.current = null;
+        if (resumable) {
+          try {
+            await resumable.pauseAsync();
+          } catch {
+            // Ignore pause failure during cancel (mirrors cancelCustomModelDownload).
           }
-        } catch (err) {
-          console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
+        }
+        if (hadActiveTransfer && cancelTargetName) {
+          try {
+            const selectedModel = LOCAL_MODELS.find((m) => m.name === cancelTargetName);
+            const storageKey = localModelStorageKey(cancelTargetName);
+            await Promise.all([
+              AsyncStorage.removeItem(storageKey),
+              AsyncStorage.removeItem(`${storageKey}_path`),
+            ]);
+            if (selectedModel) {
+              const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
+              const partial = await FileSystem.getInfoAsync(modelUri);
+              if (partial.exists) {
+                await FileSystem.deleteAsync(modelUri, { idempotent: true });
+              }
+            }
+          } catch (err) {
+            console.warn('[handleCancelDownload] Failed to clean up partial file:', err);
+          }
+        }
+      } finally {
+        if (sharedActiveCancelPromise === cancelPromise) {
+          sharedActiveCancelPromise = null;
+        }
+        if (downloadGenerationRef.current === cancelGen) {
+          if (sharedActiveOwnerId === instanceId) {
+            sharedActiveOwnerId = null;
+          }
+          setOwnership(false);
+          if (hadActiveTransfer && !transferCommittedRef.current) {
+            setLocalModelDownloadProgress(null);
+          }
         }
       }
-    } finally {
-      if (downloadGenerationRef.current === cancelGen) {
-        isDownloadInFlightRef.current = false;
-        setOwnership(false);
-        if (hadActiveTransfer) {
-          setLocalModelDownloadProgress(null);
-        }
-      }
-      cancelInProgressRef.current = false;
-    }
+    };
+
+    const cancelPromise = runCancel();
+    sharedActiveCancelPromise = cancelPromise;
+    await cancelPromise;
   };
 
   const handleDeleteModel = () => {

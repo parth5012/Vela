@@ -522,7 +522,10 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       let resolveDownload!: (v: { status: number }) => void;
 
       try {
-        // First launch: model 0 (Needle .cact) is downloaded on disk, model 1 is NOT
+        // First launch: model 0 (Needle .cact) is selected & downloaded on disk, model 1 is NOT
+        act(() => {
+          useConfigStore.getState().setLocalModelName(LOCAL_MODELS[0].name);
+        });
         await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name), 'true');
         await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name) + '_path', 'file:///m0.cact');
         fsMock.getInfoAsync.mockImplementation(async (p: string) =>
@@ -556,6 +559,12 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         await act(async () => {});
         expect(useConfigStore.getState().isConfigured).toBe(true);
         expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
+
+        // Confirm Needle-3 (LOCAL_MODELS[0]) is recognized as downloaded BEFORE selecting undownloaded SmolLM
+        const continueWithNeedle = tree.root.find(
+          (n) => n.props.accessibilityLabel === 'Continue to feature tour'
+        );
+        expect(continueWithNeedle.props.disabled).toBe(false);
 
         // Select non-downloaded model 1 even though model 0 exists on disk -> Continue must be disabled!
         await pressA11y(tree.root, `Select ${LOCAL_MODELS[1].name}`);
@@ -831,6 +840,23 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
           });
           await Promise.resolve();
           await Promise.resolve();
+        });
+        expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
+
+        // Shared coordinator prevents a second mounted hook instance from starting a concurrent download
+        let secondHookApi!: ReturnType<typeof useModelDownload>;
+        function SecondHarness() {
+          const isMounted = React.useRef(true);
+          secondHookApi = useModelDownload({ customModels: [], needleHasNative: false, isMounted });
+          return null;
+        }
+        mount(<SecondHarness />);
+        await act(async () => {
+          await secondHookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
         });
         expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
 

@@ -834,8 +834,11 @@ export const useConfigStore = create<ConfigState>()(
         if (Platform.OS !== 'web') {
           const loadKeys = async () => {
             try {
+              let serverKeyReadFailed = false;
+              const cloudKeyReadFailed: Partial<Record<ProviderSlug, boolean>> = {};
               const [secureKey, cloudKeyEntries] = await Promise.all([
                 SecureStore.getItemAsync(SECURE_KEY).catch((err) => {
+                  serverKeyReadFailed = true;
                   console.error('[useConfigStore] Failed loading server apiKey:', err);
                   return null;
                 }),
@@ -845,6 +848,7 @@ export const useConfigStore = create<ConfigState>()(
                       const k = await SecureStore.getItemAsync(getCloudKeyStorageKey(slug));
                       return [slug, k] as const;
                     } catch (e) {
+                      cloudKeyReadFailed[slug] = true;
                       console.error(`[useConfigStore] Failed loading cloud key for ${slug}:`, e);
                       return [slug, null] as const;
                     }
@@ -861,15 +865,20 @@ export const useConfigStore = create<ConfigState>()(
                 const apiKey = secureKey ?? s.apiKey;
                 const nextConfigured = computeIsConfigured({ ...s, apiKey, cloudApiKeys: cloudKeys });
                 const needsReconcile = Boolean(s._v11ReconcileOnboarding);
+                const selectedReadFailed =
+                  (s.connectionMode === 'server' && serverKeyReadFailed) ||
+                  (s.connectionMode === 'cloud' && Boolean(cloudKeyReadFailed[s.activeCloudProvider || 'gemini']));
                 const nextState: Partial<ConfigState> = {
                   apiKey,
                   cloudApiKeys: cloudKeys,
                   isConfigured: nextConfigured,
                 };
                 if (needsReconcile) {
-                  nextState._v11ReconcileOnboarding = undefined;
                   if (nextConfigured) {
+                    nextState._v11ReconcileOnboarding = undefined;
                     nextState.hasCompletedOnboarding = true;
+                  } else if (!selectedReadFailed) {
+                    nextState._v11ReconcileOnboarding = undefined;
                   }
                 }
                 return nextState;
