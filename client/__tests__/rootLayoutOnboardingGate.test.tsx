@@ -178,4 +178,48 @@ describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
     expect(tree.root.findAll((n) => n.props.testID === 'drawer-screen-setup').length).toBe(1);
     expect(tree.root.findAll((n) => n.props.testID === 'slot-root').length).toBe(0);
   });
+
+  it('keeps Drawer mounted without remounting when transitioning from chat to replay onboarding', async () => {
+    const RootLayout = require('../app/_layout').default;
+    act(() => {
+      useConfigStore.getState().setConnectionMode('server');
+      useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+      useConfigStore.getState().setHasCompletedOnboarding(true);
+    });
+    mockSegments = ['index'];
+
+    const tree = mountRoot();
+    await act(async () => {});
+    const initialDrawer = tree.root.find((n) => n.props.testID === 'drawer-root');
+
+    act(() => {
+      useConfigStore.getState().setIsReplayingOnboarding(true);
+    });
+    mockSegments = ['setup'];
+    mockGlobalSearchParams = { replay: 'true' };
+    act(() => {
+      tree.update(<RootLayout />);
+    });
+    await act(async () => {});
+
+    const updatedDrawer = tree.root.find((n) => n.props.testID === 'drawer-root');
+    expect(updatedDrawer).toBe(initialDrawer);
+    expect(tree.root.findAll((n) => n.props.testID === 'drawer-screen-setup').length).toBe(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'slot-root').length).toBe(0);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('does not auto-register push notifications before onboarding completion', async () => {
+    const { registerAndPostToken } = require('../utils/pushRegistration');
+    act(() => {
+      useConfigStore.getState().setConnectionMode('server');
+      useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+      useConfigStore.getState().setHasCompletedOnboarding(false);
+    });
+    mockSegments = ['setup'];
+
+    mountRoot();
+    await act(async () => {});
+    expect(registerAndPostToken).not.toHaveBeenCalled();
+  });
 });

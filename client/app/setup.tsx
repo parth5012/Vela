@@ -202,6 +202,8 @@ export default function SetupScreen() {
   const serverAttempt = useRef<AbortController | null>(null);
   const cloudAttempt = useRef(0);
   const finishAttemptRef = useRef(0);
+  const stageCommitAttemptRef = useRef(0);
+  const isAdvancingStageRef = useRef(false);
   const stage3ChosenModelRef = useRef<string | null>(null);
   const [isFinishing, setIsFinishing] = useState(false);
   const isFinishingRef = useRef(false);
@@ -223,6 +225,8 @@ export default function SetupScreen() {
       serverAttempt.current = null;
     }
     cloudAttempt.current += 1;
+    stageCommitAttemptRef.current += 1;
+    isAdvancingStageRef.current = false;
   }, []);
 
   // #557: Google Workspace integration row state (server mode only).
@@ -854,34 +858,41 @@ export default function SetupScreen() {
   };
 
   const handleAdvanceToLocalModel = async () => {
+    if (isAdvancingStageRef.current) return;
+    isAdvancingStageRef.current = true;
+    const commitAttempt = ++stageCommitAttemptRef.current;
     // On first launch (not replay), persist verified credentials once permissions +
     // integrations finish so an OS kill mid-download in Stage 3 keeps Stage 2 config.
-    if (!isReplay) {
-      const transition = pendingTransition.current;
-      if (transition) {
-        try {
-          await transition();
-        } catch (err: any) {
-          if (isMounted.current) {
+    try {
+      if (!isReplay) {
+        const transition = pendingTransition.current;
+        if (transition) {
+          try {
+            await transition();
+          } catch (err: any) {
+            if (stageCommitAttemptRef.current !== commitAttempt || !isMounted.current) return;
             setError(err?.message || 'Failed to save credentials');
+            return;
           }
-          return;
-        }
-        if (useConfigStore.getState().isConfigured) {
-          pendingTransition.current = null;
-        } else {
-          if (isMounted.current) {
+          if (stageCommitAttemptRef.current !== commitAttempt || !isMounted.current) return;
+          if (useConfigStore.getState().isConfigured) {
+            pendingTransition.current = null;
+          } else {
             setError('Connection configuration is incomplete. Please go back and try again.');
+            return;
           }
-          return;
+        }
+        if (wizardMode === 'server') {
+          useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
         }
       }
-      if (wizardMode === 'server') {
-        useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
+      if (stageCommitAttemptRef.current === commitAttempt && isMounted.current) {
+        setStage('local_model');
       }
-    }
-    if (isMounted.current) {
-      setStage('local_model');
+    } finally {
+      if (stageCommitAttemptRef.current === commitAttempt) {
+        isAdvancingStageRef.current = false;
+      }
     }
   };
 

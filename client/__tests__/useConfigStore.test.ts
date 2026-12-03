@@ -635,6 +635,37 @@ describe('useConfigStore', () => {
         expect(useConfigStore.getState().isConfigured).toBe(false);
         expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
         expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+
+        // Native SecureStore read failure preserves pending _v11ReconcileOnboarding until next successful read
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        const SecureStore = require('expo-secure-store');
+        SecureStore.getItemAsync.mockRejectedValueOnce(new Error('Keystore locked'));
+        await AsyncStorage.setItem(
+          'vela-config-storage',
+          JSON.stringify({
+            state: {
+              ...useConfigStore.getState(),
+              hasCompletedOnboarding: undefined,
+              connectionMode: 'server',
+              apiUrl: 'https://native.vela.local',
+              apiKey: '',
+              isConfigured: false,
+            },
+            version: 10,
+          })
+        );
+        await useConfigStore.persist.rehydrate();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(useConfigStore.getState().isConfigured).toBe(false);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBe(true);
+
+        mockSecureStore['vela-api-key'] = 'recovered-after-unlock';
+        await useConfigStore.persist.rehydrate();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
       } finally {
         await AsyncStorage.removeItem('vela-config-storage');
         mockSecureStore = {};

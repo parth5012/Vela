@@ -219,7 +219,7 @@ export default function RootLayout() {
   // The token refresh listener is owned by the util (attached once per app
   // session, even on short-circuit), so nothing to subscribe/clean up here.
   useEffect(() => {
-    if (!hasHydrated || !isConfigured) return;
+    if (!hasHydrated || !isConfigured || !hasCompletedOnboarding) return;
     // Cold startup optimization (WF-427-04): defer FCM push registration after interactions
     const task = InteractionManager.runAfterInteractions(() => {
       // Fire registration; failures are silent+logged inside util.
@@ -228,7 +228,7 @@ export default function RootLayout() {
     return () => {
       task.cancel();
     };
-  }, [hasHydrated, isConfigured]);
+  }, [hasHydrated, isConfigured, hasCompletedOnboarding]);
 
   // Notification listeners: foreground banner (system), background tap, cold-start — per #136/#133
   // Trio: foreground addNotificationReceivedListener (log only, banner via setNotificationHandler),
