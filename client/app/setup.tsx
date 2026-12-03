@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as ExpoRouter from 'expo-router';
 import {
   View,
   Text,
@@ -139,12 +139,24 @@ const forkCardMotion = (value: Animated.Value, reduceMotion: boolean) => [
   },
 ];
 
+const useSafeFocusEffect: typeof ExpoRouter.useFocusEffect =
+  typeof ExpoRouter.useFocusEffect === 'function'
+    ? ExpoRouter.useFocusEffect
+    : ((effect) => {
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        useEffect(() => {
+          const cleanup = effect();
+          return typeof cleanup === 'function' ? cleanup : undefined;
+        }, [effect]);
+      });
+
 export default function SetupScreen() {
-  const router = useRouter();
-  const params = useLocalSearchParams<{ replay?: string }>();
+  const router = ExpoRouter.useRouter();
+  const params = ExpoRouter.useLocalSearchParams<{ replay?: string }>();
+  const isConfigured = useConfigStore((state) => state.isConfigured);
   const storeReplaying = useConfigStore((state) => state.isReplayingOnboarding);
   const setIsReplayingOnboarding = useConfigStore((state) => state.setIsReplayingOnboarding);
-  const isReplay = storeReplaying || params?.replay === 'true';
+  const isReplay = (storeReplaying || params?.replay === 'true') && isConfigured;
 
   const [stage, setStage] = useState<WalkthroughStage>('welcome');
   const [step, setStep] = useState<SetupStep>('fork');
@@ -152,6 +164,9 @@ export default function SetupScreen() {
   // #557: which connection path the wizard took, so the integrations step
   // knows whether to show the Google Workspace (server-only) row.
   const [wizardMode, setWizardMode] = useState<'server' | 'cloud' | 'local' | null>(null);
+  const [localRecDraftApplied, setLocalRecDraftApplied] = useState(false);
+  const [sessionKey, setSessionKey] = useState(0);
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
 
   // Server state
   const [apiUrl, setApiUrl] = useState('');
@@ -194,6 +209,18 @@ export default function SetupScreen() {
       timerRef.current = null;
     }
   };
+
+  const cancelPendingConnectionWork = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (serverAttempt.current) {
+      serverAttempt.current.abort();
+      serverAttempt.current = null;
+    }
+    cloudAttempt.current += 1;
+  }, []);
 
   // #557: Google Workspace integration row state (server mode only).
   const [googleStatus, setGoogleStatus] = useState<'unknown' | 'checking' | 'connected' | 'not_connected'>('checking');
@@ -258,7 +285,7 @@ export default function SetupScreen() {
 
   const handleApplyLocalRecommendation = () => {
     if (typeof detectedRamBytes === 'number' && Number.isFinite(detectedRamBytes) && detectedRamBytes > 0) {
-      acceptRecommendedConfig();
+      setLocalRecDraftApplied(true);
     }
   };
 
@@ -288,18 +315,36 @@ export default function SetupScreen() {
     ).start();
   }, [stage, step, reduceMotion, forkEntrances]);
 
+  useSafeFocusEffect(
+    useCallback(() => {
+      setIsScreenFocused(true);
+      return () => {
+        cancelPendingConnectionWork();
+        pendingTransition.current = null;
+        setLocalRecDraftApplied(false);
+        useConfigStore.getState().setIsReplayingOnboarding(false);
+        setStage('welcome');
+        setStep('fork');
+        setWizardMode(null);
+        setIsTesting(false);
+        setError('');
+        setSuccess(false);
+        setIsScreenFocused(false);
+        setSessionKey((k) => k + 1);
+      };
+    }, [cancelPendingConnectionWork])
+  );
+
   useEffect(() => {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
+      cancelPendingConnectionWork();
+      pendingTransition.current = null;
       useConfigStore.getState().setIsReplayingOnboarding(false);
     };
-  }, []);
+  }, [cancelPendingConnectionWork]);
 
-  const isConfigured = useConfigStore((state) => state.isConfigured);
   const connectionMode = useConfigStore((state) => state.connectionMode);
   const savedApiUrl = useConfigStore((state) => state.apiUrl);
   const activeCloudProvider = useConfigStore((state) => state.activeCloudProvider);
@@ -364,8 +409,8 @@ export default function SetupScreen() {
       });
 
       clearTimeout(timeoutId);
-      // User may have gone Back and chosen another mode during the cold start.
-      if (serverAttempt.current !== controller) return;
+      // User may have gone Back, closed Replay, or unmounted during the cold start.
+      if (!isMounted.current || serverAttempt.current !== controller) return;
 
       if (response.ok) {
         if (isMounted.current) {
@@ -503,8 +548,12 @@ export default function SetupScreen() {
 
   const handleConnectLocal = () => {
     // #556: don't finalize yet — the permissions step runs before the chat.
+    const recApplied = localRecDraftApplied;
     setWizardMode('local');
     pendingTransition.current = () => {
+      if (recApplied) {
+        acceptRecommendedConfig();
+      }
       setConnectionMode('local');
     };
     setStep('permissions');
@@ -779,8 +828,50 @@ export default function SetupScreen() {
     }
   };
 
+  const handleAdvanceToLocalModel = async () => {
+    // On first launch (not replay), persist verified credentials once permissions +
+    // integrations finish so an OS kill mid-download in Stage 3 keeps Stage 2 config.
+    if (!isReplay) {
+      const transition = pendingTransition.current;
+      if (transition) {
+        try {
+          await transition();
+        } catch (err: any) {
+          if (isMounted.current) {
+            setError(err?.message || 'Failed to save credentials');
+          }
+          return;
+        }
+        if (useConfigStore.getState().isConfigured) {
+          pendingTransition.current = null;
+        } else {
+          if (isMounted.current) {
+            setError('Connection configuration is incomplete. Please go back and try again.');
+          }
+          return;
+        }
+      }
+      if (wizardMode === 'server') {
+        useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
+      }
+    }
+    if (isMounted.current) {
+      setStage('local_model');
+    }
+  };
+
   const handleCloseReplay = () => {
+    cancelPendingConnectionWork();
+    pendingTransition.current = null;
+    setLocalRecDraftApplied(false);
     setIsReplayingOnboarding(false);
+    setStage('welcome');
+    setStep('fork');
+    setWizardMode(null);
+    setIsTesting(false);
+    setError('');
+    setSuccess(false);
+    setSessionKey((k) => k + 1);
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -887,14 +978,6 @@ export default function SetupScreen() {
               >
                 <Text style={styles.buttonText}>Get started</Text>
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Skip to setup"
-                style={styles.ghostBtn}
-                onPress={() => setStage('connect')}
-              >
-                <Text style={styles.ghostBtnText}>Skip to setup</Text>
-              </Pressable>
             </View>
           )}
 
@@ -904,7 +987,7 @@ export default function SetupScreen() {
                 <Text style={styles.backButtonText}>‹ Back</Text>
               </Pressable>
 
-              {isReplay && isConfigured ? (
+              {isConfigured ? (
                 <View style={styles.replayStatusCard}>
                   <Text style={styles.replayStatusTitle}>Current connection</Text>
                   <Text style={styles.replayStatusSub}>
@@ -1216,7 +1299,7 @@ export default function SetupScreen() {
                   <RecommendationBanner
                     surface="light"
                     ramBytes={detectedRamBytes}
-                    isApplied={isRecommendationApplied}
+                    isApplied={localRecDraftApplied || isRecommendationApplied}
                     onAccept={handleApplyLocalRecommendation}
                   />
 
@@ -1425,16 +1508,17 @@ export default function SetupScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Continue to local model download"
                 style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-                onPress={() => setStage('local_model')}
+                onPress={() => void handleAdvanceToLocalModel()}
               >
                 <Text style={styles.buttonText}>Continue</Text>
               </Pressable>
             </View>
           )}
 
-          {stage === 'local_model' && (
+          {stage === 'local_model' && isScreenFocused && (
             <LocalModelStep
-              isReplay={isReplay && isConfigured}
+              key={sessionKey}
+              isReplay={isReplay}
               detectedRamBytes={detectedRamBytes}
               gpuVendor={setupGpuVendor}
               freeStorageBytes={setupFreeStorageBytes}
@@ -1497,8 +1581,11 @@ export default function SetupScreen() {
             </View>
           )}
 
-          <StepDots currentStep={activeStageNumber} totalSteps={5} />
         </ScrollView>
+
+        <View style={styles.footerDots}>
+          <StepDots currentStep={activeStageNumber} totalSteps={5} />
+        </View>
 
         <AccessibilityGuide visible={guideVisible} onClose={() => setGuideVisible(false)} />
       </KeyboardAvoidingView>

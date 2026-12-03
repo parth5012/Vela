@@ -1,6 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { useConfigStore } from '../store/useConfigStore';
@@ -11,6 +12,12 @@ const mockReplace = jest.fn();
 const mockBack = jest.fn();
 const mockCanGoBack = jest.fn(() => true);
 let mockSearchParams: { replay?: string } = {};
+let mockFocusCleanups: Array<() => void> = [];
+
+const runMockBlurCleanups = () => {
+  const cleanups = mockFocusCleanups.splice(0);
+  cleanups.forEach((fn) => fn());
+};
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
@@ -20,6 +27,26 @@ jest.mock('expo-router', () => ({
     canGoBack: mockCanGoBack,
   }),
   useLocalSearchParams: () => mockSearchParams,
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const ReactLib = require('react');
+    ReactLib.useEffect(() => {
+      const cleanup = effect();
+      if (typeof cleanup === 'function') {
+        mockFocusCleanups.push(cleanup);
+        return () => {
+          mockFocusCleanups = mockFocusCleanups.filter((c) => c !== cleanup);
+          cleanup();
+        };
+      }
+      return undefined;
+    }, [effect]);
+  },
+}));
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+  deleteItemAsync: jest.fn(async () => {}),
 }));
 
 jest.mock('expo-web-browser', () => ({
@@ -128,6 +155,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockFocusCleanups = [];
     mockSearchParams = {};
     await AsyncStorage.clear();
     act(() => {
@@ -172,6 +200,59 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       const migratedV2Server = migrate({ isLocalMode: false, apiUrl: 'https://x', apiKey: 'k' }, 2);
       expect(migratedV2Server.hasCompletedOnboarding).toBe(true);
     });
+
+    it('strips transient _v11ReconcileOnboarding in partialize and reconciles native SecureStore hydration', async () => {
+      const persistApi = (useConfigStore as any).persist;
+      const partialize = persistApi.getOptions().partialize;
+      const onRehydrateStorage = persistApi.getOptions().onRehydrateStorage;
+      const migrate = persistApi.getOptions().migrate;
+
+      const migratedServer = migrate(
+        { connectionMode: 'server', apiUrl: 'https://saved.vela.local', apiKey: '' },
+        10
+      );
+      expect(migratedServer._v11ReconcileOnboarding).toBe(true);
+      expect(migratedServer.hasCompletedOnboarding).toBe(false);
+
+      const serialized = partialize({
+        ...useConfigStore.getState(),
+        _v11ReconcileOnboarding: true,
+      });
+      expect('_v11ReconcileOnboarding' in serialized).toBe(false);
+
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      const secureMock = SecureStore as unknown as { getItemAsync: jest.Mock };
+      secureMock.getItemAsync.mockImplementation(async (key: string) =>
+        key === 'vela-api-key' ? 'restored-secret-key' : null
+      );
+
+      try {
+        act(() => {
+          useConfigStore.setState({
+            apiUrl: 'https://saved.vela.local',
+            apiKey: '',
+            connectionMode: 'server',
+            isConfigured: false,
+            hasCompletedOnboarding: false,
+            _v11ReconcileOnboarding: true,
+          } as any);
+        });
+
+        const postRehydrate = onRehydrateStorage();
+        await act(async () => {
+          postRehydrate(useConfigStore.getState(), undefined);
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        const state = useConfigStore.getState() as any;
+        expect(state.isConfigured).toBe(true);
+        expect(state.hasCompletedOnboarding).toBe(true);
+        expect(state._v11ReconcileOnboarding).toBeUndefined();
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
   });
 
   describe('StepDots component', () => {
@@ -208,6 +289,45 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       // Skip tour jumps straight to completion
       await pressText(tree.root, 'Skip tour');
       expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    it('syncs card index from web/drag scroll events, completes on Got it or final Skip, and realigns on width change', async () => {
+      const { FeatureTour, TOUR_CARDS } = require('../components/onboarding/FeatureTour');
+      const onComplete = jest.fn();
+      const tree = mount(<FeatureTour onCompleteTour={onComplete} />);
+      const scrollView = tree.root.find((n) => n.props.horizontal === true);
+      const scrollToSpy = jest.fn();
+      (scrollView.instance as any) = { ...(scrollView.instance || {}), scrollTo: scrollToSpy };
+
+      act(() => {
+        scrollView.props.onScroll?.({ nativeEvent: { contentOffset: { x: 2 * 312 } } });
+      });
+      expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
+
+      // Viewport width resize keeps card 3 aligned
+      const viewport = tree.root.find((n) => typeof n.props.onLayout === 'function');
+      act(() => {
+        viewport.props.onLayout({ nativeEvent: { layout: { width: 360 } } });
+      });
+      expect(hasText(tree.root, `Card 3 of ${TOUR_CARDS.length}`)).toBe(true);
+
+      // Advance to final card and tap Got it
+      await pressA11y(tree.root, 'Next feature card');
+      expect(hasText(tree.root, 'Got it')).toBe(true);
+      await pressA11y(tree.root, 'Got it');
+      expect(onComplete).toHaveBeenCalledTimes(1);
+
+      // Skipping on the final card also completes the tour
+      const onCompleteLastSkip = jest.fn();
+      const tree2 = mount(<FeatureTour onCompleteTour={onCompleteLastSkip} />);
+      const sv2 = tree2.root.find((n) => n.props.horizontal === true);
+      act(() => {
+        sv2.props.onScrollEndDrag?.({
+          nativeEvent: { contentOffset: { x: (TOUR_CARDS.length - 1) * 312 } },
+        });
+      });
+      await pressA11y(tree2.root, `Skip ${TOUR_CARDS[TOUR_CARDS.length - 1].title}`);
+      expect(onCompleteLastSkip).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -270,6 +390,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         // Select a compact model and download it
         await pressA11y(tree.root, `Select ${targetModel.name}`);
         await pressA11y(tree.root, `Download ${targetModel.name}`);
+        await pressA11y(tree.root, 'Confirm cellular model download');
 
         const storedFlag = await AsyncStorage.getItem(localModelStorageKey(targetModel.name));
         expect(storedFlag).toBe('true');
@@ -360,6 +481,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
 
       await pressA11y(tree.root, `Select ${LOCAL_MODELS[1].name}`);
       await pressA11y(tree.root, `Download ${LOCAL_MODELS[1].name}`);
+      await pressA11y(tree.root, 'Confirm cellular model download');
       expect(fsMock.createDownloadResumable).toHaveBeenCalledWith(
         LOCAL_MODELS[1].downloadUrl,
         expect.stringContaining(LOCAL_MODELS[1].filename),
@@ -371,6 +493,215 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       await pressA11y(tree.root, 'Close onboarding replay');
 
       expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+    });
+
+    it('enforces selected-model download gating, cellular confirmation, a11y selected state, and Drawer blur cleanup', async () => {
+      const SetupScreen = require('../app/setup').default;
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+
+      const fsMock = FileSystem as unknown as {
+        getInfoAsync: jest.Mock;
+        createDownloadResumable: jest.Mock;
+        deleteAsync: jest.Mock;
+      };
+      const pauseMock = jest.fn(async () => {});
+      let resolveDownload!: (v: { status: number }) => void;
+
+      try {
+        // First launch: model 0 is downloaded on disk, model 1 is NOT
+        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name), 'true');
+        await AsyncStorage.setItem(localModelStorageKey(LOCAL_MODELS[0].name) + '_path', 'file:///m0.gguf');
+        fsMock.getInfoAsync.mockImplementation(async (p: string) =>
+          p.includes(LOCAL_MODELS[0].filename)
+            ? { exists: true, size: 120 * 1024 * 1024 }
+            : { exists: false, size: 0 }
+        );
+        fsMock.createDownloadResumable.mockImplementation(() => ({
+          downloadAsync: jest.fn(
+            () =>
+              new Promise<{ status: number }>((resolve) => {
+                resolveDownload = resolve;
+              })
+          ),
+          pauseAsync: pauseMock,
+        }));
+
+        const tree = mount(<SetupScreen />);
+        expect(hasText(tree.root, 'Skip to setup')).toBe(false);
+
+        await pressText(tree.root, 'Get started');
+        await pressText(tree.root, 'Run Standalone');
+        await pressText(tree.root, 'On-Device Local AI');
+        await pressText(tree.root, 'Start with Local AI');
+        // Still false at permissions (#556 invariant)
+        expect(useConfigStore.getState().isConfigured).toBe(false);
+        await pressText(tree.root, 'Continue');
+        await act(async () => {});
+        // Advancing past integrations commits first-launch connection config
+        await pressText(tree.root, 'Continue');
+        await act(async () => {});
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+        expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
+
+        // Select non-downloaded model 1 even though model 0 exists on disk -> Continue must be disabled!
+        await pressA11y(tree.root, `Select ${LOCAL_MODELS[1].name}`);
+        const row1 = tree.root.find((n) => n.props.accessibilityLabel === `Select ${LOCAL_MODELS[1].name}`);
+        expect(row1.props.accessibilityState).toEqual({ selected: true, disabled: false });
+
+        const continueWithUndownloaded = tree.root.find(
+          (n) => n.props.accessibilityLabel === 'Continue to feature tour'
+        );
+        expect(continueWithUndownloaded.props.disabled).toBe(true);
+
+        // Default wifiOnlyDownload === true gates Download behind cellular/metered confirmation
+        expect(useConfigStore.getState().wifiOnlyDownload).toBe(true);
+        await pressA11y(tree.root, `Download ${LOCAL_MODELS[1].name}`);
+        expect(fsMock.createDownloadResumable).not.toHaveBeenCalled();
+        await pressA11y(tree.root, 'Confirm cellular model download');
+        expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
+        expect(useConfigStore.getState().localModelDownloadProgress).toBe(0);
+
+        // Simulate Drawer blur without unmount -> cancels active download, clears progress, resets stage
+        await act(async () => {
+          runMockBlurCleanups();
+          await Promise.resolve();
+        });
+        expect(pauseMock).toHaveBeenCalledTimes(1);
+        expect(useConfigStore.getState().localModelDownloadProgress).toBeNull();
+        expect(useConfigStore.getState().isReplayingOnboarding).toBe(false);
+        expect(hasText(tree.root, 'Welcome to Vela')).toBe(true);
+
+        resolveDownload?.({ status: 200 });
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
+
+    it('buffers RecommendationBanner in Replay Stage 2 without mutating store on Close', async () => {
+      const SetupScreen = require('../app/setup').default;
+      mockSearchParams = { replay: 'true' };
+      act(() => {
+        useConfigStore.getState().setConnectionMode('server');
+        useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+        useConfigStore.getState().setLocalModelName('DeepSeek-R1 1.5B (GGUF)');
+        useConfigStore.getState().setHasCompletedOnboarding(true);
+      });
+
+      const tree = mount(<SetupScreen />);
+      await pressText(tree.root, 'Get started');
+      await pressText(tree.root, 'Run Standalone');
+      await pressText(tree.root, 'On-Device Local AI');
+
+      // Apply Recommended in Replay Stage 2 -> must NOT mutate useConfigStore before completion
+      await pressText(tree.root, 'Accept Recommended');
+      expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+      await pressA11y(tree.root, 'Close onboarding replay');
+      expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+    });
+  });
+
+  describe('useModelDownload race & web safety', () => {
+    it('prevents restart while async cancel cleanup is still pending and avoids permanent web latch', async () => {
+      const { useModelDownload } = require('../hooks/useModelDownload');
+      const originalPlatform = Platform.OS;
+      const fsMock = FileSystem as unknown as {
+        getInfoAsync: jest.Mock;
+        createDownloadResumable: jest.Mock;
+        deleteAsync: jest.Mock;
+      };
+
+      let resolvePause!: () => void;
+      const pauseMock = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolvePause = resolve;
+          })
+      );
+      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: 120 * 1024 * 1024 });
+      fsMock.createDownloadResumable.mockImplementation(() => ({
+        downloadAsync: jest.fn(() => new Promise(() => {})),
+        pauseAsync: pauseMock,
+      }));
+
+      let hookApi!: ReturnType<typeof useModelDownload>;
+      function Harness() {
+        const isMounted = React.useRef(true);
+        hookApi = useModelDownload({ customModels: [], needleHasNative: false, isMounted });
+        return null;
+      }
+
+      try {
+        Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+        mount(<Harness />);
+        const onWebError = jest.fn();
+        await act(async () => {
+          await hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            suppressAlerts: true,
+            onError: onWebError,
+          });
+        });
+        expect(onWebError).toHaveBeenCalledTimes(1);
+
+        // Switch to android on a fresh instance -> previous web attempt must not keep latch stuck
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        mount(<Harness />);
+
+        await act(async () => {
+          void hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
+
+        let cancelDone = false;
+        let cancelPromise!: Promise<void>;
+        await act(async () => {
+          cancelPromise = hookApi.handleCancelDownload().then(() => {
+            cancelDone = true;
+          });
+          await Promise.resolve();
+        });
+        expect(cancelDone).toBe(false);
+
+        // Attempt immediate restart BEFORE pauseAsync settles -> blocked cleanly
+        await act(async () => {
+          await hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+        });
+        expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
+
+        // Let pauseAsync resolve -> cleanup settles and next download can proceed
+        await act(async () => {
+          resolvePause();
+          await cancelPromise;
+          await new Promise((r) => setTimeout(r, 10));
+        });
+        expect(cancelDone).toBe(true);
+        expect(useConfigStore.getState().localModelDownloadProgress).toBeNull();
+
+        await act(async () => {
+          void hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(2);
+      } finally {
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
     });
   });
 

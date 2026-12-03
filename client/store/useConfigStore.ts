@@ -155,6 +155,7 @@ interface ConfigState {
   isConfigured: boolean;
   hasCompletedOnboarding: boolean;
   isReplayingOnboarding: boolean;
+  _v11ReconcileOnboarding?: boolean;
   hasHydrated: boolean;
   setConfig: (url: string, key: string) => void;
   clearConfig: () => void;
@@ -802,12 +803,13 @@ export const useConfigStore = create<ConfigState>()(
         return persistedState;
       },
       partialize: (state) => {
-        // Exclude runtime-only probes/session state (hasHydrated, detectedRamBytes, isReplayingOnboarding, localModelDownloadProgress).
+        // Exclude runtime-only probes/session/migration-reconcile state from persisted snapshots.
         const {
           hasHydrated,
           cloudApiKeys,
           detectedRamBytes,
           isReplayingOnboarding: _replaying,
+          _v11ReconcileOnboarding: _reconcile,
           localModelDownloadProgress: _downloadProgress,
           ...rest
         } = state;
@@ -858,8 +860,8 @@ export const useConfigStore = create<ConfigState>()(
               useConfigStore.setState((s) => {
                 const apiKey = secureKey ?? s.apiKey;
                 const nextConfigured = computeIsConfigured({ ...s, apiKey, cloudApiKeys: cloudKeys });
-                const needsReconcile = Boolean((s as any)._v11ReconcileOnboarding);
-                const nextState: Record<string, unknown> = {
+                const needsReconcile = Boolean(s._v11ReconcileOnboarding);
+                const nextState: Partial<ConfigState> = {
                   apiKey,
                   cloudApiKeys: cloudKeys,
                   isConfigured: nextConfigured,
@@ -870,7 +872,7 @@ export const useConfigStore = create<ConfigState>()(
                     nextState.hasCompletedOnboarding = true;
                   }
                 }
-                return nextState as Partial<ConfigState>;
+                return nextState;
               });
             } catch (err) {
               console.error('[useConfigStore] SecureStore load error:', err);
@@ -882,8 +884,8 @@ export const useConfigStore = create<ConfigState>()(
         } else {
           useConfigStore.setState((s) => {
             const nextConfigured = computeIsConfigured(s);
-            const needsReconcile = Boolean((s as any)._v11ReconcileOnboarding);
-            const nextState: Record<string, unknown> = {
+            const needsReconcile = Boolean(s._v11ReconcileOnboarding);
+            const nextState: Partial<ConfigState> = {
               isConfigured: nextConfigured,
             };
             if (needsReconcile) {
@@ -892,7 +894,7 @@ export const useConfigStore = create<ConfigState>()(
                 nextState.hasCompletedOnboarding = true;
               }
             }
-            return nextState as Partial<ConfigState>;
+            return nextState;
           });
           hydratedState.setHasHydrated(true);
         }

@@ -28,7 +28,7 @@ The wizard now has a permissions step between connection and chat:
 
 The `/setup` route is now a 5-stage walkthrough with bottom dot indicators (`Step X of 5`):
 
-1. **Welcome**: "Welcome to Vela" + "Get started" / "Skip to setup".
+1. **Welcome**: "Welcome to Vela" + "Get started".
 2. **Connect (compulsory)**: Server / Standalone (Cloud / Local) → Permissions → Integrations.
 3. **Download Local Model (compulsory)**: Requires at least one downloaded usable model on native (`Confirm Web Runtime` on web preview); no skip on first launch.
 4. **Feature Tour**: Horizontal swipeable cards, individually skippable ("Skip" per card, "Next" / "Got it", plus top-right "Skip tour").

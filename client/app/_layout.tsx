@@ -329,12 +329,12 @@ export default function RootLayout() {
     };
   }, [hasHydrated]);
 
+  const inSetupGroup = segments[0] === 'setup';
+  const isOAuthCallback = segments[0] === 'oauth-callback';
+  const needsOnboarding = !isConfigured || !hasCompletedOnboarding;
+
   useEffect(() => {
     if (!hasHydrated || !isRouterReady) return;
-
-    const inSetupGroup = segments[0] === 'setup';
-    const isOAuthCallback = segments[0] === 'oauth-callback';
-    const needsOnboarding = !isConfigured || !hasCompletedOnboarding;
 
     if (needsOnboarding && !inSetupGroup && !isOAuthCallback) {
       // User not configured/onboarded and not in setup/oauth-callback, redirect to /setup
@@ -343,11 +343,7 @@ export default function RootLayout() {
       // User onboarded and in setup (and not replaying from Settings), redirect back home /
       router.replace('/');
     }
-  }, [isConfigured, hasCompletedOnboarding, hasHydrated, isRouterReady, segments, isReplayingOnboarding, router]);
-
-  const inSetupGroup = segments[0] === 'setup';
-  const isOAuthCallback = segments[0] === 'oauth-callback';
-  const needsOnboarding = !isConfigured || !hasCompletedOnboarding;
+  }, [hasHydrated, isRouterReady, needsOnboarding, inSetupGroup, isOAuthCallback, isReplayingOnboarding, router]);
 
   if (!hasHydrated || !chatHasHydrated || !isRouterReady || (needsOnboarding && !inSetupGroup && !isOAuthCallback) || (!needsOnboarding && inSetupGroup && !isReplayingOnboarding)) {
     return (

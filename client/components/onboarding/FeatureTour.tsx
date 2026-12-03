@@ -108,9 +108,11 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
   const safeIndex = Math.min(activeIndex, Math.max(0, visibleCards.length - 1));
   const activeCard = visibleCards[safeIndex];
   const isLastCard = safeIndex >= visibleCards.length - 1;
+  const programmaticTargetRef = useRef<number | null>(null);
 
   const scrollToIndex = (index: number) => {
     const clamped = Math.max(0, Math.min(visibleCards.length - 1, index));
+    programmaticTargetRef.current = reducedMotion ? null : clamped;
     setActiveIndex(clamped);
     scrollRef.current?.scrollTo({
       x: clamped * pageWidth,
@@ -119,12 +121,20 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
     });
   };
 
-  const handleMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+  const syncIndexFromOffset = (offsetX: number, clearProgrammatic = false) => {
     if (pageWidth <= 0) return;
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const nextIdx = Math.round(offsetX / pageWidth);
-    const clamped = Math.max(0, Math.min(visibleCards.length - 1, nextIdx));
-    setActiveIndex(clamped);
+    const clamped = Math.max(0, Math.min(visibleCards.length - 1, Math.round(offsetX / pageWidth)));
+    if (clearProgrammatic) {
+      programmaticTargetRef.current = null;
+    } else if (
+      programmaticTargetRef.current !== null &&
+      Math.abs(offsetX - programmaticTargetRef.current * pageWidth) > 2
+    ) {
+      return;
+    } else {
+      programmaticTargetRef.current = null;
+    }
+    setActiveIndex((prev) => (prev === clamped ? prev : clamped));
   };
 
   const handleSkipCard = (cardId: string) => {
@@ -184,6 +194,11 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
           const measured = Math.floor(e.nativeEvent.layout.width);
           if (measured > 0 && measured !== pageWidth) {
             setPageWidth(measured);
+            scrollRef.current?.scrollTo({
+              x: safeIndex * measured,
+              y: 0,
+              animated: false,
+            });
           }
         }}
       >
@@ -193,8 +208,11 @@ export function FeatureTour({ onCompleteTour, onBack }: FeatureTourProps) {
           pagingEnabled
           bounces={false}
           decelerationRate="fast"
+          scrollEventThrottle={16}
           showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={handleMomentumEnd}
+          onScroll={(e) => syncIndexFromOffset(e.nativeEvent.contentOffset.x)}
+          onScrollEndDrag={(e) => syncIndexFromOffset(e.nativeEvent.contentOffset.x, true)}
+          onMomentumScrollEnd={(e) => syncIndexFromOffset(e.nativeEvent.contentOffset.x, true)}
           contentContainerStyle={styles.scrollContent}
         >
           {visibleCards.map((card, index) => {

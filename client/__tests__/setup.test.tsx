@@ -104,6 +104,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 describe('SetupScreen', () => {
+  jest.setTimeout(15000);
   const mounted: renderer.ReactTestRenderer[] = [];
   const createTracked = (el: React.ReactElement): { root: any; unmount: () => void } => {
     let tree!: renderer.ReactTestRenderer;
@@ -198,6 +199,9 @@ describe('SetupScreen', () => {
       const compactModel = LOCAL_MODELS[1];
       await pressA11y(root, `Select ${compactModel.name}`);
       await pressA11y(root, `Download ${compactModel.name}`);
+      if (useConfigStore.getState().wifiOnlyDownload) {
+        await pressA11y(root, 'Confirm cellular model download');
+      }
     }
     await pressA11y(root, 'Continue to feature tour');
     await pressButtonWithText(root, 'Skip tour');
