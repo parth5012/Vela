@@ -12,6 +12,7 @@ This file tracks architectural and product tradeoff decisions with context, deci
 6. [2026-10-22: On-Device AI — Voice Stack Direction for v1 (Bridge Pipeline)](#2026-10-22-on-device-ai--voice-stack-direction-for-v1-bridge-pipeline)
 7. [2026-10-22: On-Device AI — Voice Lane Architecture & Latency SLA (WF-03)](#2026-10-22-on-device-ai--voice-lane-architecture--latency-sla-wf-03)
 8. [2026-11-19: Device-Free Playwright E2E Harness Architecture & Coverage Contract (Map #669)](#2026-11-19-device-free-playwright-e2e-harness-architecture--coverage-contract-map-669)
+9. [2026-12-04: Self-Hosted HuggingFace Model Repository Architecture & Policy (Map #646, HF-01 #647)](#2026-12-04-self-hosted-huggingface-model-repository-architecture--policy-map-646-hf-01-647)
 
 ---
 
@@ -109,4 +110,18 @@ This file tracks architectural and product tradeoff decisions with context, deci
   12. `COVERAGE.md` maps every feature to its spec; `npm run e2e:coverage` validates 100% manifest compliance.
   13. Maintenance rule added to `AGENTS.md`: every feature implementation must update `COVERAGE.md` and visual baselines.
 - **Consequences**: Enables fast, reliable, device-free CI verification on every pull request while maintaining full integrity of physical device guarantees.
+
+### 2026-12-04: Self-Hosted HuggingFace Model Repository Architecture & Policy (Map #646, HF-01 #647)
+
+- **Status**: Accepted
+- **Context**: Vela's Android client currently downloads `LOCAL_MODELS` from 7 unowned third-party HuggingFace repositories (`Cactus-Compute`, `QuantFactory`, `Qwen`, `TheBloke`, `bartowski`, `unsloth`, `LiquidAI`). Upstream `resolve/main` pointers can move, break, or disappear (as already seen with Needle engine archives in `engine.lock.json`, and `LiquidAI/LFM-1.7B-GGUF` / `LiquidAI/LFM-D1-GGUF` returning HTTP 401), and SHA-256 verification is not enforced in the download path.
+- **Decision**:
+  1. **Ownership & Repository Structure**: Host a single consolidated repository under `parth5012/vela-models` with per-model subfolders (`models/<model-id>/...`) and a root `manifest.json` (can transfer to a dedicated org later if needed).
+  2. **Visibility & Gating**: Public and ungated (`gated: false`) so Android clients execute resumable CDN downloads with zero HF account or API token friction.
+  3. **Mirroring vs Re-Quantization**: Mirror verified upstream pre-quantized artifacts (`.gguf` `Q4_K_M`, `.cact`) verbatim rather than maintaining a CI quantization farm, recording exact upstream repo URL, commit SHA, and converter provenance in each model card and `manifest.json`.
+  4. **Licensing & Attribution Policy**: Allow permissive OSI licenses (`Apache-2.0`, `MIT`) and verified redistributable community licenses (`Llama 3.2 Community License` with required `LICENSE`, `NOTICE`/`USE_POLICY`, and `"Built with Llama"` attribution). Exclude any model whose redistribution rights cannot be verified (`401`/proprietary).
+  5. **Initial Model Set & Size Budget**: Target all 8 currently accessible `LOCAL_MODELS` (~6.7 GB total) under a **10 GB soft repo cap** and **3 GB max per-artifact cap**, with manual approval required in CI for artifacts `> 1 GB`. Start rollout with `needle3.cact` / `SmolLM 135M`, keeping legacy upstream fallback for any unmigrated entry. `SD_MODELS` and `MiniCPM5-2B` remain out of scope for Map #646.
+  6. **Versioning & Retention**: Use semver Git tags (`vX.Y.Z`) on `main` and immutable revision-pinned download URLs (`/resolve/<tag-or-sha>/...`) in `manifest.json` (never moving `resolve/main` URLs in production manifests). Keep prior tagged releases reachable and mark retired models `deprecated: true` for at least 90 days (one release cycle) before pruning from `main`.
+  7. **Checksum & Integrity Policy**: Mandatory fail-closed SHA-256 + byte-size verification in `manifest.json`, `SHA256SUMS`, and the client download path (auto-purge corrupt files and clear download markers on mismatch). Trust `manifest.json` via HTTPS + Vela backend caching + immutable HF Git tags without separate GPG/cosign manifest signing for v1.
+- **Consequences**: Eliminates third-party URL fragility and silent checksum drift while keeping client onboarding zero-auth and CI upload tooling lightweight. Requires an HF write token (`HF_TOKEN`) when publishing artifacts in HF-04 and wiring fail-closed SHA-256 verification into `useModelDownload` / `modelGate` in HF-07.
 

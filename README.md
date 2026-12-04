@@ -80,6 +80,14 @@ Enjoy high-reasoning frontier models when online, and drop into complete privacy
 *   **Local Constrained JSON Extraction:** Extracts structured data and executes tool logic entirely on your phone with zero network latency.
 *   **Capability Honesty:** The Settings engine pill transparently informs you whether you are running `⚡ Accelerated (native)` or `Mock Fallback`, ensuring you always know where your data lives.
 
+#### Vela self-hosted model repository — decisions
+
+Vela hosts curated local/on-device model artifacts in [`parth5012/vela-models`](https://huggingface.co/parth5012/vela-models) under the policy finalized in [DECISIONS.md](DECISIONS.md#2026-12-04-self-hosted-huggingface-model-repository-architecture--policy-map-646-hf-01-647):
+- **Single Public Ungated Repo (`parth5012/vela-models`):** Consolidated per-model subfolders (`models/<model-id>/...`) + root `manifest.json`, public and ungated so Android clients download directly over HTTPS without HF login tokens.
+- **Verbatim Mirroring & Licensing:** Mirrors verified upstream artifacts verbatim with exact source repo/commit provenance, upstream `LICENSE`/`NOTICE` files, and mandatory attribution (`Apache-2.0`, `MIT`, and `Llama 3.2 Community License`; unverified/inaccessible upstream models excluded).
+- **Scope & Budget:** Targets the 8 accessible `LOCAL_MODELS` (~6.7 GB total) within a 10 GB soft repo budget (3 GB single-file cap; manual approval gate for artifacts `> 1 GB`).
+- **Immutable Pinning & Integrity:** Releases are semver-tagged (`vX.Y.Z`) with revision-pinned URLs, a 90-day deprecation retention window, and mandatory fail-closed SHA-256 + byte-size verification in both `manifest.json` and the Android client.
+
 ---
 
 ### 🎨 The Aurora Glass Experience
