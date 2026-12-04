@@ -6,7 +6,7 @@
 > **Related Client / Backend**: [`client/utils/localLlm.ts`](../../client/utils/localLlm.ts), [`client/utils/modelGate.ts`](../../client/utils/modelGate.ts), [`docs/on-device/model-gate.md`](../on-device/model-gate.md), [`backend/agent/main.py`](../../backend/agent/main.py)
 
 > [!NOTE]
-> **Placeholder Status**: The HuggingFace repository `https://huggingface.co/parth5012/vela-models` does **not** exist yet. All URLs referencing `parth5012/vela-models` in this document are reserved conventions until **HF-04** provisions the public, ungated repository and publishes the initial release.
+> **Live Repository Status**: `https://huggingface.co/parth5012/vela-models` is live (`v1.0.0`, artifact revision `c70fae661104bab151c0597919a3466cda01ceb8`, manifest commit `9466cb07b0eb364925054eab7333b59b8552f984`), initially hosting `needle3-20layer-cact` (`needle3.cact`) and `smollm-135m-instruct-q4km` (`SmolLM-135M-Instruct.Q4_K_M.gguf`). Remaining catalog entries (`Qwen2.5 0.5B`, `TinyLlama 1.1B`, `Llama 3.2 1B`, `Qwen2.5 1.5B`, `DeepSeek-R1 1.5B`, `Phi-4 Mini`) roll out via `scripts/hf_model_pipeline.py` / `scripts/hf-upload-model.sh`.
 
 ---
 
