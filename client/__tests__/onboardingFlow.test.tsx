@@ -1126,13 +1126,14 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
 
         // Failure-path deleteAsync pending blocks retry until both cancel and deleteAsync finish
         await AsyncStorage.removeItem(localModelStorageKey(LOCAL_MODELS[1].name));
+        let deleteStarted = false;
         let resolveDelete!: () => void;
-        fsMock.deleteAsync.mockImplementationOnce(
-          () =>
-            new Promise<void>((resolve) => {
-              resolveDelete = resolve;
-            })
-        );
+        fsMock.deleteAsync.mockImplementationOnce(() => {
+          deleteStarted = true;
+          return new Promise<void>((resolve) => {
+            resolveDelete = resolve;
+          });
+        });
         fsMock.createDownloadResumable.mockImplementationOnce(() => ({
           downloadAsync: jest.fn(async () => {
             throw new Error('Network dropped');
@@ -1145,12 +1146,22 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
             skipCellularPrompt: true,
             suppressAlerts: true,
           });
-          await Promise.resolve();
+          await new Promise((r) => setTimeout(r, 10));
+        });
+        expect(deleteStarted).toBe(true);
+
+        let cancelAfterFailDone = false;
+        let cancelAfterFail!: Promise<void>;
+        await act(async () => {
+          cancelAfterFail = secondHookApi.handleCancelDownload().then(() => {
+            cancelAfterFailDone = true;
+          });
           await Promise.resolve();
           await Promise.resolve();
         });
+        expect(cancelAfterFailDone).toBe(false);
+
         await act(async () => {
-          const cancelAfterFail = secondHookApi.handleCancelDownload();
           await hookApi.handleDownloadModel({
             modelName: LOCAL_MODELS[1].name,
             skipCellularPrompt: true,
@@ -1160,6 +1171,53 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
           resolveDelete?.();
           await cancelAfterFail;
         });
+        expect(cancelAfterFailDone).toBe(true);
+
+        // Pre-transfer cancel during getFreeDiskStorageAsync must not hit TDZ on cancelPromise
+        let resolveDiskCheck!: (bytes: number) => void;
+        const fsDiskMock = FileSystem as unknown as { getFreeDiskStorageAsync: jest.Mock };
+        const origDiskImpl = fsDiskMock.getFreeDiskStorageAsync.getMockImplementation();
+        fsDiskMock.getFreeDiskStorageAsync.mockImplementationOnce(
+          () =>
+            new Promise<number>((resolve) => {
+              resolveDiskCheck = resolve;
+            })
+        );
+        try {
+          await act(async () => {
+            void hookApi.handleDownloadModel({
+              modelName: LOCAL_MODELS[1].name,
+              skipCellularPrompt: true,
+              suppressAlerts: true,
+            });
+            await Promise.resolve();
+          });
+          await act(async () => {
+            await hookApi.handleCancelDownload();
+          });
+          await act(async () => {
+            resolveDiskCheck?.(20 * 1024 * 1024 * 1024);
+            await Promise.resolve();
+          });
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(4);
+
+          fsMock.createDownloadResumable.mockImplementationOnce(() => ({
+            downloadAsync: jest.fn(async () => ({ status: 200 })),
+            pauseAsync: pauseMock,
+          }));
+          await act(async () => {
+            await hookApi.handleDownloadModel({
+              modelName: LOCAL_MODELS[1].name,
+              skipCellularPrompt: true,
+              suppressAlerts: true,
+            });
+          });
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(5);
+        } finally {
+          fsDiskMock.getFreeDiskStorageAsync.mockImplementation(
+            origDiskImpl || (async () => 20 * 1024 * 1024 * 1024)
+          );
+        }
       } finally {
         Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
       }

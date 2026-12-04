@@ -15,7 +15,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 import { Platform } from 'react-native';
-import { useConfigStore } from '../store/useConfigStore';
+import { getCloudKeyStorageKey, useConfigStore } from '../store/useConfigStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   LITERT_GPU_CRASH_FLAG_KEY,
@@ -735,6 +735,46 @@ describe('useConfigStore', () => {
         expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
       } finally {
         await AsyncStorage.removeItem('vela-config-storage');
+        mockSecureStore = {};
+        useConfigStore.getState().clearConfig();
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    });
+
+    it('serializes overlapping setCloudApiKey writes for the same provider so stale saves cannot overwrite newer keys', async () => {
+      const originalPlatform = Platform.OS;
+      const SecureStore = require('expo-secure-store');
+      const origSetImpl = SecureStore.setItemAsync.getMockImplementation();
+      try {
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        let resolveFirstSave!: () => void;
+        SecureStore.setItemAsync.mockImplementationOnce(
+          (key: string, val: string) =>
+            new Promise<void>((resolve) => {
+              resolveFirstSave = () => {
+                mockSecureStore[key] = val;
+                resolve();
+              };
+            })
+        );
+
+        const firstSave = useConfigStore.getState().setCloudApiKey('gemini', 'stale-key-1');
+        await Promise.resolve();
+        const secondSave = useConfigStore.getState().setCloudApiKey('gemini', 'fresh-key-2');
+
+        // Newer write stays queued behind first SecureStore write without racing
+        const storageKey = getCloudKeyStorageKey('gemini');
+        expect(mockSecureStore[storageKey]).toBeUndefined();
+
+        resolveFirstSave();
+        await Promise.all([firstSave, secondSave]);
+
+        expect(mockSecureStore[storageKey]).toBe('fresh-key-2');
+        expect(useConfigStore.getState().cloudApiKeys.gemini).toBe('fresh-key-2');
+      } finally {
+        if (origSetImpl) {
+          SecureStore.setItemAsync.mockImplementation(origSetImpl);
+        }
         mockSecureStore = {};
         useConfigStore.getState().clearConfig();
         Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
