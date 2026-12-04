@@ -196,7 +196,7 @@ export default function SetupScreen() {
     microphone: 'undetermined',
   });
   const [guideVisible, setGuideVisible] = useState(false);
-  const pendingTransition = useRef<(() => void | Promise<void>) | null>(null);
+  const pendingTransition = useRef<((isCurrent?: () => boolean) => void | Promise<void>) | null>(null);
   // The 90s health check must be cancelled if the user leaves the server step;
   // otherwise a late response can overwrite a Local AI choice made meanwhile.
   const serverAttempt = useRef<AbortController | null>(null);
@@ -215,6 +215,11 @@ export default function SetupScreen() {
     }
   };
 
+  const invalidateStageCommit = useCallback(() => {
+    stageCommitAttemptRef.current += 1;
+    isAdvancingStageRef.current = false;
+  }, []);
+
   const cancelPendingConnectionWork = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
@@ -225,9 +230,8 @@ export default function SetupScreen() {
       serverAttempt.current = null;
     }
     cloudAttempt.current += 1;
-    stageCommitAttemptRef.current += 1;
-    isAdvancingStageRef.current = false;
-  }, []);
+    invalidateStageCommit();
+  }, [invalidateStageCommit]);
 
   // #557: Google Workspace integration row state (server mode only).
   const [googleStatus, setGoogleStatus] = useState<'unknown' | 'checking' | 'connected' | 'not_connected'>('checking');
@@ -441,6 +445,7 @@ export default function SetupScreen() {
 
         // #556: don't finalize yet — the permissions step runs before the
         // chat, and Finish applies the transition.
+        invalidateStageCommit();
         pendingTransition.current = transition;
         if (process.env.NODE_ENV === 'test') {
           setStep('permissions');
@@ -530,8 +535,12 @@ export default function SetupScreen() {
         setWizardMode('cloud');
       }
 
-      const transition = async () => {
+      const transition = async (isCurrent?: () => boolean) => {
         await setCloudApiKey(cloudProvider, cloudKey.trim());
+        // Back or a newer connection choice may have invalidated this save while SecureStore was awaiting.
+        if ((isCurrent && !isCurrent()) || pendingTransition.current !== transition || !isMounted.current) {
+          return;
+        }
         setCloudProviderConfig(cloudProvider, {
           model: cloudModel.trim() || DEFAULT_CLOUD_PROVIDERS[cloudProvider].model,
           baseUrl: cloudProvider === 'custom' ? normalizedBaseUrl : undefined,
@@ -542,6 +551,7 @@ export default function SetupScreen() {
 
       // #556: don't finalize yet — the permissions step runs before the
       // chat, and Finish applies the transition.
+      invalidateStageCommit();
       pendingTransition.current = transition;
       if (process.env.NODE_ENV === 'test') {
         setStep('permissions');
@@ -562,6 +572,7 @@ export default function SetupScreen() {
   const handleConnectLocal = () => {
     // #556: don't finalize yet — the permissions step runs before the chat.
     const recApplied = localRecDraftApplied;
+    invalidateStageCommit();
     setWizardMode('local');
     pendingTransition.current = () => {
       if (recApplied) {
@@ -770,6 +781,27 @@ export default function SetupScreen() {
     await handleRecheckShizuku();
   };
 
+  const commitPendingTransition = async (isAttemptStillActive: () => boolean): Promise<boolean> => {
+    const transition = pendingTransition.current;
+    if (!transition) return true;
+    const isCurrent = () =>
+      isAttemptStillActive() && pendingTransition.current === transition && isMounted.current;
+    try {
+      await transition(isCurrent);
+    } catch (err: any) {
+      if (!isCurrent()) return false;
+      setError(err?.message || 'Failed to save credentials');
+      return false;
+    }
+    if (!isCurrent()) return false;
+    if (useConfigStore.getState().isConfigured) {
+      pendingTransition.current = null;
+      return true;
+    }
+    setError('Connection configuration is incomplete. Please go back and try again.');
+    return false;
+  };
+
   // #556: Finish finalizes the stashed connection transition, then — when the
   // wizard's notification ask was granted — runs push registration from the
   // wizard path. The silent post-setup prompt in _layout.tsx no longer
@@ -796,23 +828,7 @@ export default function SetupScreen() {
       }
       if (finishAttemptRef.current !== attempt || !isMounted.current) return;
 
-      const transition = pendingTransition.current;
-      if (transition) {
-        try {
-          await transition();
-        } catch (err: any) {
-          if (finishAttemptRef.current !== attempt || !isMounted.current) return;
-          setError(err?.message || 'Failed to save credentials');
-          return;
-        }
-        if (finishAttemptRef.current !== attempt || !isMounted.current) return;
-        if (useConfigStore.getState().isConfigured) {
-          pendingTransition.current = null;
-        } else {
-          setError('Connection configuration is incomplete. Please go back and try again.');
-          return;
-        }
-      }
+      if (!(await commitPendingTransition(() => finishAttemptRef.current === attempt))) return;
 
       // Preserve a newer Stage 3 model choice if Stage 2 also staged a recommendation.
       if (
@@ -865,22 +881,8 @@ export default function SetupScreen() {
     // integrations finish so an OS kill mid-download in Stage 3 keeps Stage 2 config.
     try {
       if (!isReplay) {
-        const transition = pendingTransition.current;
-        if (transition) {
-          try {
-            await transition();
-          } catch (err: any) {
-            if (stageCommitAttemptRef.current !== commitAttempt || !isMounted.current) return;
-            setError(err?.message || 'Failed to save credentials');
-            return;
-          }
-          if (stageCommitAttemptRef.current !== commitAttempt || !isMounted.current) return;
-          if (useConfigStore.getState().isConfigured) {
-            pendingTransition.current = null;
-          } else {
-            setError('Connection configuration is incomplete. Please go back and try again.');
-            return;
-          }
+        if (!(await commitPendingTransition(() => stageCommitAttemptRef.current === commitAttempt))) {
+          return;
         }
         if (wizardMode === 'server') {
           useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
@@ -1101,6 +1103,7 @@ export default function SetupScreen() {
                   serverAttempt.current?.abort();
                   serverAttempt.current = null;
                   clearPendingStepTimer();
+                  invalidateStageCommit();
                   setSuccess(false);
                   setIsTesting(false);
                   setStep('fork');
@@ -1177,6 +1180,7 @@ export default function SetupScreen() {
                 onPress={() => {
                   cloudAttempt.current += 1;
                   clearPendingStepTimer();
+                  invalidateStageCommit();
                   setSuccess(false);
                   setIsTesting(false);
                   setStep('fork');
@@ -1362,6 +1366,7 @@ export default function SetupScreen() {
               <Pressable
                 onPress={() => {
                   clearPendingStepTimer();
+                  invalidateStageCommit();
                   setSuccess(false);
                   setStep(wizardMode === 'server' ? 'server' : 'standalone');
                   setError('');
@@ -1433,7 +1438,13 @@ export default function SetupScreen() {
 
           {stage === 'connect' && step === 'integrations' && (
             <View style={styles.formContainer}>
-              <Pressable onPress={() => setStep('permissions')} style={styles.backButton}>
+              <Pressable
+                onPress={() => {
+                  invalidateStageCommit();
+                  setStep('permissions');
+                }}
+                style={styles.backButton}
+              >
                 <Text style={styles.backButtonText}>‹ Back</Text>
               </Pressable>
 

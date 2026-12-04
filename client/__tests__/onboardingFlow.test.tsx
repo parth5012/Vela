@@ -728,6 +728,77 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       }
     });
 
+    it('prevents a delayed cloud SecureStore write from overriding a newer choice after Back', async () => {
+      const SetupScreen = require('../app/setup').default;
+      const providerModels = require('../utils/providers/models');
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      const testConnSpy = jest
+        .spyOn(providerModels, 'testProviderConnection')
+        .mockResolvedValue({ ok: true, message: 'ok' });
+      const secureMock = SecureStore as unknown as { setItemAsync: jest.Mock };
+      const origSetItemAsync = secureMock.setItemAsync.getMockImplementation();
+
+      try {
+        const tree = mount(<SetupScreen />);
+        await pressText(tree.root, 'Get started');
+        await pressText(tree.root, 'Run Standalone');
+
+        const apiKeyInput = tree.root.find(
+          (n) => n.type === ('TextInput' as any) && String(n.props.placeholder || '').includes('API Key')
+        );
+        act(() => {
+          apiKeyInput.props.onChangeText('gemini-race-key');
+        });
+        await pressText(tree.root, 'Test & Start');
+
+        // Permissions -> Integrations
+        await pressText(tree.root, 'Continue');
+        await act(async () => {});
+
+        let resolveCloudKeySave!: () => void;
+        secureMock.setItemAsync.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              resolveCloudKeySave = resolve;
+            })
+        );
+
+        // Start Stage 2 -> Stage 3 commit, suspending on SecureStore.setItemAsync
+        await act(async () => {
+          void pressA11y(tree.root, 'Continue to local model download');
+          await Promise.resolve();
+        });
+
+        // Navigate Back while SecureStore write is still in flight and switch to Local AI
+        await pressText(tree.root, '‹ Back');
+        await pressText(tree.root, '‹ Back');
+        await pressText(tree.root, 'On-Device Local AI');
+        await pressText(tree.root, 'Start with Local AI');
+
+        // Resolve the stale cloud key write and verify it neither applies cloud mode nor jumps stage
+        await act(async () => {
+          resolveCloudKeySave?.();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(useConfigStore.getState().connectionMode).not.toBe('cloud');
+        expect(hasText(tree.root, 'Local AI Model')).toBe(false);
+
+        // Complete Permissions -> Integrations with Local AI and confirm Local AI's pendingTransition was preserved
+        await pressText(tree.root, 'Continue');
+        await act(async () => {});
+        await pressA11y(tree.root, 'Continue to local model download');
+        expect(useConfigStore.getState().connectionMode).toBe('local');
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+      } finally {
+        testConnSpy.mockRestore();
+        secureMock.setItemAsync.mockImplementation(origSetItemAsync || (async () => {}));
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    }, 15000);
+
     it('aligns web preview confirmation with selected model and never cancels foreign downloads on close', async () => {
       const { LocalModelStep } = require('../components/onboarding/LocalModelStep');
       const originalPlatform = Platform.OS;
