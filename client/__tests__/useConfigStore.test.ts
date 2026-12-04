@@ -660,12 +660,34 @@ describe('useConfigStore', () => {
         expect(useConfigStore.getState().hasCompletedOnboarding).toBe(false);
         expect(useConfigStore.getState()._v11ReconcileOnboarding).toBe(true);
 
+        const snapshotAfterFailure = await AsyncStorage.getItem('vela-config-storage');
+        expect(snapshotAfterFailure).toBeTruthy();
+        const parsedAfterFailure = JSON.parse(snapshotAfterFailure!);
+        expect(parsedAfterFailure.version).toBe(11);
+        expect(parsedAfterFailure.state._v11ReconcileOnboarding).toBe(true);
+
+        // Simulate a cold app restart: clear in-memory state while keeping the persisted v11 snapshot
+        useConfigStore.setState({
+          apiUrl: '',
+          apiKey: '',
+          isConfigured: false,
+          hasCompletedOnboarding: false,
+          _v11ReconcileOnboarding: undefined,
+        } as any);
+        await new Promise((r) => setTimeout(r, 10));
+        await AsyncStorage.setItem('vela-config-storage', snapshotAfterFailure!);
+
         mockSecureStore['vela-api-key'] = 'recovered-after-unlock';
         await useConfigStore.persist.rehydrate();
         await new Promise((r) => setTimeout(r, 20));
         expect(useConfigStore.getState().isConfigured).toBe(true);
         expect(useConfigStore.getState().hasCompletedOnboarding).toBe(true);
         expect(useConfigStore.getState()._v11ReconcileOnboarding).toBeUndefined();
+
+        const snapshotAfterRecover = await AsyncStorage.getItem('vela-config-storage');
+        expect(snapshotAfterRecover).toBeTruthy();
+        const parsedAfterRecover = JSON.parse(snapshotAfterRecover!);
+        expect(parsedAfterRecover.state._v11ReconcileOnboarding).toBeUndefined();
       } finally {
         await AsyncStorage.removeItem('vela-config-storage');
         mockSecureStore = {};

@@ -803,7 +803,8 @@ export const useConfigStore = create<ConfigState>()(
         return persistedState;
       },
       partialize: (state) => {
-        // Exclude runtime-only probes/session/migration-reconcile state from persisted snapshots.
+        // Exclude runtime-only probes/session state; keep _v11ReconcileOnboarding only while pending
+        // so failed SecureStore reads still reconcile across cold restarts.
         const {
           hasHydrated,
           cloudApiKeys,
@@ -813,11 +814,13 @@ export const useConfigStore = create<ConfigState>()(
           localModelDownloadProgress: _downloadProgress,
           ...rest
         } = state;
+        const pendingReconcile = _reconcile ? { _v11ReconcileOnboarding: true as const } : {};
         if (Platform.OS === 'web') {
-          return { ...rest, cloudApiKeys };
+          return { ...rest, ...pendingReconcile, cloudApiKeys };
         }
         return {
           ...rest,
+          ...pendingReconcile,
           apiKey: '', // ApiKey stored in SecureStore on native
         };
       },
