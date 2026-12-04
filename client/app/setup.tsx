@@ -205,6 +205,7 @@ export default function SetupScreen() {
   const stageCommitAttemptRef = useRef(0);
   const isAdvancingStageRef = useRef(false);
   const stage3ChosenModelRef = useRef<string | null>(null);
+  const stage3SupersededStage2RecRef = useRef(false);
   const [isFinishing, setIsFinishing] = useState(false);
   const isFinishingRef = useRef(false);
 
@@ -214,6 +215,14 @@ export default function SetupScreen() {
       timerRef.current = null;
     }
   };
+
+  const invalidateFinish = useCallback(() => {
+    finishAttemptRef.current += 1;
+    isFinishingRef.current = false;
+    if (isMounted.current) {
+      setIsFinishing(false);
+    }
+  }, []);
 
   const invalidateStageCommit = useCallback(() => {
     stageCommitAttemptRef.current += 1;
@@ -330,12 +339,11 @@ export default function SetupScreen() {
     useCallback(() => {
       setIsScreenFocused(true);
       return () => {
-        finishAttemptRef.current += 1;
-        isFinishingRef.current = false;
-        setIsFinishing(false);
+        invalidateFinish();
         cancelPendingConnectionWork();
         pendingTransition.current = null;
         stage3ChosenModelRef.current = null;
+        stage3SupersededStage2RecRef.current = false;
         setLocalRecDraftApplied(false);
         useConfigStore.getState().setIsReplayingOnboarding(false);
         setStage('welcome');
@@ -347,21 +355,21 @@ export default function SetupScreen() {
         setIsScreenFocused(false);
         setSessionKey((k) => k + 1);
       };
-    }, [cancelPendingConnectionWork])
+    }, [cancelPendingConnectionWork, invalidateFinish])
   );
 
   useEffect(() => {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
-      finishAttemptRef.current += 1;
-      isFinishingRef.current = false;
+      invalidateFinish();
       cancelPendingConnectionWork();
       pendingTransition.current = null;
       stage3ChosenModelRef.current = null;
+      stage3SupersededStage2RecRef.current = false;
       useConfigStore.getState().setIsReplayingOnboarding(false);
     };
-  }, [cancelPendingConnectionWork]);
+  }, [cancelPendingConnectionWork, invalidateFinish]);
 
   const connectionMode = useConfigStore((state) => state.connectionMode);
   const savedApiUrl = useConfigStore((state) => state.apiUrl);
@@ -438,8 +446,12 @@ export default function SetupScreen() {
           setWizardMode('server');
         }
 
-        const transition = () => {
-          setConfig(formattedUrl, apiKey.trim());
+        const transition = async (isCurrent?: () => boolean) => {
+          await useConfigStore.getState().saveServerConfig(formattedUrl, apiKey.trim());
+          // Back or a newer connection choice may have invalidated this save while SecureStore was awaiting.
+          if ((isCurrent && !isCurrent()) || pendingTransition.current !== transition || !isMounted.current) {
+            return;
+          }
           setConnectionMode('server');
         };
 
@@ -573,9 +585,10 @@ export default function SetupScreen() {
     // #556: don't finalize yet — the permissions step runs before the chat.
     const recApplied = localRecDraftApplied;
     invalidateStageCommit();
+    stage3SupersededStage2RecRef.current = false;
     setWizardMode('local');
     pendingTransition.current = () => {
-      if (recApplied) {
+      if (recApplied && !stage3SupersededStage2RecRef.current) {
         acceptRecommendedConfig();
       }
       setConnectionMode('local');
@@ -830,14 +843,15 @@ export default function SetupScreen() {
 
       if (!(await commitPendingTransition(() => finishAttemptRef.current === attempt))) return;
 
-      // Preserve a newer Stage 3 model choice if Stage 2 also staged a recommendation.
+      // Preserve a newer Stage 3 model choice + its overrides when Stage 2 also staged a recommendation.
       if (
         stage3ChosenModelRef.current &&
         useConfigStore.getState().localModelName !== stage3ChosenModelRef.current
       ) {
-        useConfigStore.getState().setLocalModelName(stage3ChosenModelRef.current);
+        useConfigStore.getState().applyModelSettings(stage3ChosenModelRef.current);
       }
       stage3ChosenModelRef.current = null;
+      stage3SupersededStage2RecRef.current = false;
 
       if (wizardMode === 'server') {
         useConfigStore.getState().setGoogleSetupPending(googleStatus !== 'connected');
@@ -899,12 +913,11 @@ export default function SetupScreen() {
   };
 
   const handleCloseReplay = () => {
-    finishAttemptRef.current += 1;
-    isFinishingRef.current = false;
-    setIsFinishing(false);
+    invalidateFinish();
     cancelPendingConnectionWork();
     pendingTransition.current = null;
     stage3ChosenModelRef.current = null;
+    stage3SupersededStage2RecRef.current = false;
     setLocalRecDraftApplied(false);
     setIsReplayingOnboarding(false);
     setStage('welcome');
@@ -1573,8 +1586,9 @@ export default function SetupScreen() {
               detectedRamBytes={detectedRamBytes}
               gpuVendor={setupGpuVendor}
               freeStorageBytes={setupFreeStorageBytes}
-              onContinue={(chosenModel) => {
+              onContinue={(chosenModel, opts) => {
                 stage3ChosenModelRef.current = chosenModel ?? null;
+                stage3SupersededStage2RecRef.current = Boolean(opts?.supersededRecommendation);
                 setStage('tour');
               }}
               onBack={() => setStage('connect')}
@@ -1591,7 +1605,10 @@ export default function SetupScreen() {
           {stage === 'done' && (
             <View style={styles.heroCard}>
               <Pressable
-                onPress={() => setStage('tour')}
+                onPress={() => {
+                  invalidateFinish();
+                  setStage('tour');
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Back to feature tour"
                 style={[styles.backButton, { marginBottom: 0 }]}

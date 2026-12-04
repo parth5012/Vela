@@ -14,12 +14,16 @@ import NeedleModule from '../../modules/needle';
 import { DEFAULT_ELEVATION } from '../../utils/elevation';
 import { FONT_SIZES } from '../../utils/theme';
 
+export interface LocalModelStepContinueOptions {
+  supersededRecommendation?: boolean;
+}
+
 export interface LocalModelStepProps {
   isReplay: boolean;
   detectedRamBytes: number | null;
   gpuVendor: GpuVendor | null;
   freeStorageBytes: number | null;
-  onContinue: (selectedModelName?: string) => void;
+  onContinue: (selectedModelName?: string, options?: LocalModelStepContinueOptions) => void;
   onBack?: () => void;
 }
 
@@ -46,6 +50,7 @@ export function LocalModelStep({
   const isMounted = useRef(true);
   const localModelName = useConfigStore((s) => s.localModelName);
   const setLocalModelName = useConfigStore((s) => s.setLocalModelName);
+  const applyModelSettings = useConfigStore((s) => s.applyModelSettings);
   const localModelDownloadProgress = useConfigStore((s) => s.localModelDownloadProgress);
   const wifiOnlyDownload = useConfigStore((s) => s.wifiOnlyDownload);
   const gpuBackendPreference = useConfigStore((s) => s.gpuBackendPreference);
@@ -53,6 +58,7 @@ export function LocalModelStep({
   const isRecommendationApplied = useConfigStore(selectIsRecommendationApplied);
 
   const [draftModelName, setDraftModelName] = useState(localModelName);
+  const [draftModelTouched, setDraftModelTouched] = useState(false);
   const [draftRecApplied, setDraftRecApplied] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [webRuntimeConfirmed, setWebRuntimeConfirmed] = useState(false);
@@ -106,6 +112,7 @@ export function LocalModelStep({
   const handleSelectModel = (name: string) => {
     setDownloadError(null);
     setPendingCellularConfirm(false);
+    setDraftModelTouched(true);
     setDraftRecApplied(false);
     if (isReplay) {
       setDraftModelName(name);
@@ -115,10 +122,12 @@ export function LocalModelStep({
   };
 
   const handleApplyRecommendation = () => {
+    if (isDownloading) return;
     if (typeof detectedRamBytes !== 'number' || !Number.isFinite(detectedRamBytes) || detectedRamBytes <= 0) {
       return;
     }
     setPendingCellularConfirm(false);
+    setDraftModelTouched(false);
     if (isReplay) {
       const rec = getOptimalSettingsForRam(detectedRamBytes);
       setDraftModelName(rec.modelName);
@@ -164,15 +173,19 @@ export function LocalModelStep({
 
   const handleContinuePress = () => {
     let chosenModel = activeSelection;
+    const hasCustomModelSelection = Boolean(isReplay && !draftRecApplied && (draftModelTouched || draftModelName !== localModelName));
     if (isReplay) {
       if (draftRecApplied && typeof detectedRamBytes === 'number' && Number.isFinite(detectedRamBytes) && detectedRamBytes > 0) {
         acceptRecommendedConfig();
         chosenModel = getOptimalSettingsForRam(detectedRamBytes).modelName;
-      } else if (draftModelName !== localModelName) {
-        setLocalModelName(draftModelName);
+      } else if (hasCustomModelSelection) {
+        applyModelSettings(draftModelName);
       }
     }
-    onContinue(chosenModel);
+    const hasExplicitChoice = !isReplay || draftRecApplied || hasCustomModelSelection;
+    onContinue(hasExplicitChoice ? chosenModel : undefined, {
+      supersededRecommendation: hasCustomModelSelection,
+    });
   };
 
   return (
@@ -201,6 +214,7 @@ export function LocalModelStep({
       <RecommendationBanner
         surface="light"
         ramBytes={detectedRamBytes}
+        disabled={isDownloading}
         isApplied={
           isReplay
             ? draftRecApplied || (draftModelName === localModelName && isRecommendationApplied)

@@ -8,6 +8,7 @@ import { isDarkTheme, THEME_COLORS } from '../../utils/theme';
 export interface RecommendationBannerProps {
   ramBytes: number | null;
   isApplied?: boolean;
+  disabled?: boolean;
   onAccept: () => void;
   onCustomize?: () => void;
   surface?: 'auto' | 'light';
@@ -17,6 +18,7 @@ export interface RecommendationBannerProps {
 export function RecommendationBanner({
   ramBytes,
   isApplied = false,
+  disabled = false,
   onAccept,
   onCustomize,
   surface = 'auto',
@@ -115,6 +117,7 @@ export function RecommendationBanner({
           <PrimaryButton
             label="Accept Recommended"
             onPress={onAccept}
+            disabled={disabled}
           />
         </View>
         {onCustomize ? (

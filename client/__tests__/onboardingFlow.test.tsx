@@ -590,6 +590,18 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(1);
         expect(useConfigStore.getState().localModelDownloadProgress).toBe(0);
 
+        // "Accept Recommended" must be disabled while a download is active so progress/Cancel stay accurate
+        const acceptRecLabel = tree.root.find(
+          (n) => n.type === ('Text' as any) && n.children?.includes('Accept Recommended')
+        );
+        let acceptRecBtn = acceptRecLabel.parent;
+        while (acceptRecBtn && acceptRecBtn.props?.disabled === undefined && acceptRecBtn.parent) {
+          acceptRecBtn = acceptRecBtn.parent;
+        }
+        expect(acceptRecBtn?.props.disabled).toBe(true);
+        await pressText(tree.root, 'Accept Recommended');
+        expect(useConfigStore.getState().localModelName).toBe(LOCAL_MODELS[1].name);
+
         // Simulate Drawer blur without unmount -> cancels active download, clears progress, resets stage
         await act(async () => {
           runMockBlurCleanups();
@@ -799,6 +811,114 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       }
     }, 15000);
 
+    it('waits for native server SecureStore save before Stage 3, cancels Finish on Back, and preserves Stage 3 overrides over Stage 2 rec', async () => {
+      const SetupScreen = require('../app/setup').default;
+      const permissionManager = require('../utils/permissionManager');
+      const originalPlatform = Platform.OS;
+      Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+      const secureMock = SecureStore as unknown as { setItemAsync: jest.Mock };
+      const origSetItemAsync = secureMock.setItemAsync.getMockImplementation();
+
+      try {
+        // 1) Native server SecureStore failure blocks advancing to Stage 3 and stays retryable
+        const tree1 = mount(<SetupScreen />);
+        await pressText(tree1.root, 'Get started');
+        await pressText(tree1.root, 'Connect to Server');
+        const inputs = tree1.root.findAllByType('TextInput' as any);
+        act(() => {
+          inputs[0].props.onChangeText('https://server-secure.local');
+          inputs[1].props.onChangeText('secret-key');
+        });
+        (globalThis as any).fetch = jest.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: jest.fn().mockResolvedValue([]),
+        });
+        await pressText(tree1.root, 'Connect & Save');
+        await pressText(tree1.root, 'Continue');
+        await act(async () => {});
+
+        secureMock.setItemAsync.mockRejectedValueOnce(new Error('Keystore write failed'));
+        await pressA11y(tree1.root, 'Continue to local model download');
+        expect(hasText(tree1.root, 'Keystore write failed')).toBe(true);
+        expect(hasText(tree1.root, 'Step 3 of 5')).toBe(false);
+
+        secureMock.setItemAsync.mockImplementationOnce(async () => {});
+        await pressA11y(tree1.root, 'Continue to local model download');
+        expect(hasText(tree1.root, 'Step 3 of 5')).toBe(true);
+        expect(useConfigStore.getState().isConfigured).toBe(true);
+
+        // 2) Replay: Stage 3 model overrides supersede Stage 2 recommendation, and Back during Finish stops navigation
+        mockReplace.mockClear();
+        mockSearchParams = { replay: 'true' };
+        const altModel = LOCAL_MODELS[1].name;
+        act(() => {
+          useConfigStore.getState().setDetectedRamBytes(6 * 1024 * 1024 * 1024);
+          useConfigStore.getState().setConnectionMode('local');
+          useConfigStore.getState().setLocalModelName('DeepSeek-R1 1.5B (GGUF)');
+          useConfigStore.getState().setModelOverride(altModel, {
+            contextSize: 1024,
+            maxTokens: 256,
+            gpuBackend: 'cpu',
+          });
+          useConfigStore.getState().setHasCompletedOnboarding(true);
+        });
+
+        let resolveAccess!: (val: 'granted') => void;
+        const accessSpy = jest.spyOn(permissionManager, 'checkPermission').mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolveAccess = resolve as any;
+            })
+        );
+
+        try {
+          const tree2 = mount(<SetupScreen />);
+          await pressText(tree2.root, 'Get started');
+          await pressText(tree2.root, 'Run Standalone');
+          await pressText(tree2.root, 'On-Device Local AI');
+          await pressText(tree2.root, 'Accept Recommended');
+          await pressText(tree2.root, 'Start with Local AI');
+          await pressText(tree2.root, 'Continue');
+          await act(async () => {});
+          await pressA11y(tree2.root, 'Continue to local model download');
+
+          await pressA11y(tree2.root, `Select ${altModel}`);
+          await pressA11y(tree2.root, 'Continue to feature tour');
+          await pressText(tree2.root, 'Skip tour');
+
+          // Tap Finish replay, then hit Back before accessibility check resolves -> must abort Finish
+          await act(async () => {
+            void pressText(tree2.root, 'Finish replay');
+            await Promise.resolve();
+          });
+          await pressA11y(tree2.root, 'Back to feature tour');
+          await act(async () => {
+            resolveAccess?.('granted');
+            await Promise.resolve();
+          });
+          expect(mockReplace).not.toHaveBeenCalledWith('/');
+
+          // Complete Replay cleanly from tour -> Done -> Finish
+          accessSpy.mockResolvedValue('granted');
+          await pressText(tree2.root, 'Skip tour');
+          await pressText(tree2.root, 'Finish replay');
+
+          expect(mockReplace).toHaveBeenCalledWith('/');
+          const finalCfg = useConfigStore.getState();
+          expect(finalCfg.localModelName).toBe(altModel);
+          expect(finalCfg.localContextSize).toBe(1024);
+          expect(finalCfg.localMaxTokens).toBe(256);
+          expect(finalCfg.gpuBackendPreference).toBe('cpu');
+        } finally {
+          accessSpy.mockRestore();
+        }
+      } finally {
+        secureMock.setItemAsync.mockImplementation(origSetItemAsync || (async () => {}));
+        Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+      }
+    }, 15000);
+
     it('aligns web preview confirmation with selected model and never cancels foreign downloads on close', async () => {
       const { LocalModelStep } = require('../components/onboarding/LocalModelStep');
       const originalPlatform = Platform.OS;
@@ -976,6 +1096,70 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
           await Promise.resolve();
         });
         expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(2);
+
+        // Unowned hook instance (e.g. reopened Settings) cancels the owner's active download
+        expect(secondHookApi.canCancelActiveDownload).toBe(true);
+        await act(async () => {
+          const remoteCancel = secondHookApi.handleCancelDownload();
+          await Promise.resolve();
+          resolvePause?.();
+          await remoteCancel;
+          await new Promise((r) => setTimeout(r, 10));
+        });
+        expect(pauseMock).toHaveBeenCalledTimes(2);
+        expect(useConfigStore.getState().localModelDownloadProgress).toBeNull();
+
+        // Successful commit in Hook 1 refreshes Hook 2's downloadedModels
+        fsMock.createDownloadResumable.mockImplementationOnce(() => ({
+          downloadAsync: jest.fn(async () => ({ status: 200 })),
+          pauseAsync: pauseMock,
+        }));
+        await act(async () => {
+          await hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+          await new Promise((r) => setTimeout(r, 10));
+        });
+        expect(secondHookApi.downloadedModels[LOCAL_MODELS[1].name]).toBe(true);
+
+        // Failure-path deleteAsync pending blocks retry until both cancel and deleteAsync finish
+        await AsyncStorage.removeItem(localModelStorageKey(LOCAL_MODELS[1].name));
+        let resolveDelete!: () => void;
+        fsMock.deleteAsync.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              resolveDelete = resolve;
+            })
+        );
+        fsMock.createDownloadResumable.mockImplementationOnce(() => ({
+          downloadAsync: jest.fn(async () => {
+            throw new Error('Network dropped');
+          }),
+          pauseAsync: pauseMock,
+        }));
+        await act(async () => {
+          void hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await act(async () => {
+          const cancelAfterFail = secondHookApi.handleCancelDownload();
+          await hookApi.handleDownloadModel({
+            modelName: LOCAL_MODELS[1].name,
+            skipCellularPrompt: true,
+            suppressAlerts: true,
+          });
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(4);
+          resolveDelete?.();
+          await cancelAfterFail;
+        });
       } finally {
         Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
       }
