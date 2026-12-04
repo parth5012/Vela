@@ -610,6 +610,7 @@ export default function LocalAiScreen() {
   const {
     downloadedModels,
     modelBusy,
+    canCancelActiveDownload,
     isActiveModelDownloaded,
     isActiveModelLoaded,
     handleLoadIntoRam,
@@ -818,26 +819,28 @@ export default function LocalAiScreen() {
                     <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontWeight: '600' }}>
                       Downloading {model.name} {localModelDownloadProgress}%
                     </Text>
-                    <Pressable
-                      onPress={() => void handleCancelDownload()}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Cancel download ${model.name}`}
-                      style={{
-                        alignSelf: 'flex-start',
-                        backgroundColor: 'rgba(239,68,68,0.15)',
-                        borderColor: 'rgba(239,68,68,0.4)',
-                        borderWidth: 1,
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderRadius: 6,
-                        marginTop: 4,
-                      }}
-                    >
-                      <Text style={{ color: '#f87171', fontSize: sizes.sub - 1, fontWeight: '700' }}>
-                        Cancel Download
-                      </Text>
-                    </Pressable>
+                    {canCancelActiveDownload ? (
+                      <Pressable
+                        onPress={() => void handleCancelDownload()}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel download ${model.name}`}
+                        style={{
+                          alignSelf: 'flex-start',
+                          backgroundColor: 'rgba(239,68,68,0.15)',
+                          borderColor: 'rgba(239,68,68,0.4)',
+                          borderWidth: 1,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 6,
+                          marginTop: 4,
+                        }}
+                      >
+                        <Text style={{ color: '#f87171', fontSize: sizes.sub - 1, fontWeight: '700' }}>
+                          Cancel Download
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
@@ -1336,25 +1339,27 @@ export default function LocalAiScreen() {
               style={[styles.progressFill, { width: `${localModelDownloadProgress ?? 0}%`, backgroundColor: aurora.acc1 }]}
             />
           </View>
-          <Pressable
-            onPress={() => void handleCancelDownload()}
-            accessibilityRole="button"
-            accessibilityLabel={`Cancel download ${localModelName}`}
-            style={{
-              marginTop: 10,
-              backgroundColor: 'rgba(239, 68, 68, 0.15)',
-              borderWidth: 1,
-              borderColor: 'rgba(239, 68, 68, 0.35)',
-              borderRadius: 10,
-              paddingVertical: 11,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ color: '#f87171', fontSize: sizes.text, fontWeight: '600' }}>
-              Cancel Download
-            </Text>
-          </Pressable>
+          {canCancelActiveDownload ? (
+            <Pressable
+              onPress={() => void handleCancelDownload()}
+              accessibilityRole="button"
+              accessibilityLabel={`Cancel download ${localModelName}`}
+              style={{
+                marginTop: 10,
+                backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                borderWidth: 1,
+                borderColor: 'rgba(239, 68, 68, 0.35)',
+                borderRadius: 10,
+                paddingVertical: 11,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: '#f87171', fontSize: sizes.text, fontWeight: '600' }}>
+                Cancel Download
+              </Text>
+            </Pressable>
+          ) : null}
         </Card>
       ) : null}
 

@@ -158,6 +158,7 @@ interface ConfigState {
   _v11ReconcileOnboarding?: boolean;
   hasHydrated: boolean;
   setConfig: (url: string, key: string) => void;
+  saveServerConfig: (url: string, key: string) => Promise<void>;
   clearConfig: () => void;
   setHasCompletedOnboarding: (val: boolean) => void;
   setIsReplayingOnboarding: (val: boolean) => void;
@@ -286,6 +287,7 @@ const applyRecommendedPreset = (state: ConfigState, autoApplied: boolean): Parti
     gpuBackendPreference: existingOverride?.gpuBackend ?? 'auto',
     localConfigAutoApplied: autoApplied,
     modelOverrides: nextOverrides,
+    _v11ReconcileOnboarding: undefined,
   };
 };
 
@@ -373,12 +375,24 @@ export const useConfigStore = create<ConfigState>()(
           apiUrl: url,
           apiKey: key,
           isConfigured: computeIsConfigured({ ...state, apiUrl: url, apiKey: key }),
+          _v11ReconcileOnboarding: undefined,
         }));
         if (Platform.OS !== 'web') {
           SecureStore.setItemAsync(SECURE_KEY, key).catch((err) => {
             console.error('[useConfigStore] Failed to save apiKey in SecureStore:', err);
           });
         }
+      },
+      saveServerConfig: async (url, key) => {
+        if (Platform.OS !== 'web') {
+          await SecureStore.setItemAsync(SECURE_KEY, key);
+        }
+        set((state) => ({
+          apiUrl: url,
+          apiKey: key,
+          isConfigured: computeIsConfigured({ ...state, apiUrl: url, apiKey: key }),
+          _v11ReconcileOnboarding: undefined,
+        }));
       },
       clearConfig: () => {
         set({
@@ -387,6 +401,7 @@ export const useConfigStore = create<ConfigState>()(
           isConfigured: false,
           hasCompletedOnboarding: false,
           isReplayingOnboarding: false,
+          _v11ReconcileOnboarding: undefined,
           theme: 'berry',
           fontSize: 'medium',
           accentColor: 'berry',
@@ -486,6 +501,7 @@ export const useConfigStore = create<ConfigState>()(
         set((state) => ({
           connectionMode,
           isConfigured: computeIsConfigured({ ...state, connectionMode }),
+          _v11ReconcileOnboarding: undefined,
         })),
       setCloudProviderConfig: (provider, config) =>
         set((state) => {
@@ -499,12 +515,14 @@ export const useConfigStore = create<ConfigState>()(
           return {
             cloudProviders: updated,
             isConfigured: computeIsConfigured({ ...state, cloudProviders: updated }),
+            _v11ReconcileOnboarding: undefined,
           };
         }),
       setActiveCloudProvider: (activeCloudProvider) =>
         set((state) => ({
           activeCloudProvider,
           isConfigured: computeIsConfigured({ ...state, activeCloudProvider }),
+          _v11ReconcileOnboarding: undefined,
         })),
       setCloudApiKey: async (provider, key) => {
         if (Platform.OS !== 'web') {
@@ -518,6 +536,7 @@ export const useConfigStore = create<ConfigState>()(
           return {
             cloudApiKeys: updatedKeys,
             isConfigured: computeIsConfigured({ ...state, cloudApiKeys: updatedKeys }),
+            _v11ReconcileOnboarding: undefined,
           };
         });
       },
@@ -565,6 +584,7 @@ export const useConfigStore = create<ConfigState>()(
           localModelName,
           localConfigAutoApplied: false,
           isConfigured: computeIsConfigured({ ...state, localModelName }),
+          _v11ReconcileOnboarding: undefined,
         })),
       setLocalContextSize: (localContextSize) => set({ localContextSize, localConfigAutoApplied: false }),
       setLocalMaxTokens: (localMaxTokens) => set({ localMaxTokens, localConfigAutoApplied: false }),
@@ -630,6 +650,7 @@ export const useConfigStore = create<ConfigState>()(
             localMaxTokens: resolvedMaxTokens,
             gpuBackendPreference: override?.gpuBackend ?? 'auto',
             localConfigAutoApplied: false,
+            _v11ReconcileOnboarding: undefined,
           };
         }),
       acceptRecommendedConfig: () =>
