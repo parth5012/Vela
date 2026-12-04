@@ -206,7 +206,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       expect(migratedV2Server.hasCompletedOnboarding).toBe(true);
     });
 
-    it('strips transient _v11ReconcileOnboarding in partialize and reconciles native SecureStore hydration', async () => {
+    it('persists pending _v11ReconcileOnboarding until settled and reconciles native SecureStore hydration', async () => {
       const persistApi = (useConfigStore as any).persist;
       const partialize = persistApi.getOptions().partialize;
       const onRehydrateStorage = persistApi.getOptions().onRehydrateStorage;
@@ -219,11 +219,17 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
       expect(migratedServer._v11ReconcileOnboarding).toBe(true);
       expect(migratedServer.hasCompletedOnboarding).toBe(false);
 
-      const serialized = partialize({
+      const serializedPending = partialize({
         ...useConfigStore.getState(),
         _v11ReconcileOnboarding: true,
       });
-      expect('_v11ReconcileOnboarding' in serialized).toBe(false);
+      expect(serializedPending._v11ReconcileOnboarding).toBe(true);
+
+      const serializedSettled = partialize({
+        ...useConfigStore.getState(),
+        _v11ReconcileOnboarding: undefined,
+      });
+      expect('_v11ReconcileOnboarding' in serializedSettled).toBe(false);
 
       const originalPlatform = Platform.OS;
       Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
