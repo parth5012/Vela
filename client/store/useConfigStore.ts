@@ -295,6 +295,36 @@ const applyRecommendedPreset = (state: ConfigState, autoApplied: boolean): Parti
 // without calling set() before getItem runs (calling set() pre-hydration triggers setItem).
 let lastRehydrationFailed = false;
 
+// Serializes native SecureStore cloud-key writes per provider and discards stale updates.
+const cloudKeyWriteGen: Partial<Record<ProviderSlug, number>> = {};
+const cloudKeyWriteTail: Partial<Record<ProviderSlug, Promise<void>>> = {};
+
+const enqueueCloudKeyMutation = async (
+  provider: ProviderSlug,
+  persistSecure: () => Promise<void>,
+  commitState: () => void
+): Promise<void> => {
+  const writeGen = (cloudKeyWriteGen[provider] ?? 0) + 1;
+  cloudKeyWriteGen[provider] = writeGen;
+  const previousWrite = cloudKeyWriteTail[provider] ?? Promise.resolve();
+  const runMutation = async () => {
+    try {
+      await previousWrite;
+    } catch {
+      // Prior failed write must not block a newer save/delete
+    }
+    if (cloudKeyWriteGen[provider] !== writeGen) return;
+    if (Platform.OS !== 'web') {
+      await persistSecure();
+    }
+    if (cloudKeyWriteGen[provider] !== writeGen) return;
+    commitState();
+  };
+  const nextWrite = runMutation();
+  cloudKeyWriteTail[provider] = nextWrite.catch(() => {});
+  await nextWrite;
+};
+
 export function hasConfigRehydrationFailed(): boolean {
   return lastRehydrationFailed;
 }
@@ -454,7 +484,12 @@ export const useConfigStore = create<ConfigState>()(
             console.error('[useConfigStore] Failed to delete apiKey in SecureStore:', err);
           });
           for (const slug of PROVIDER_SLUGS) {
+            cloudKeyWriteGen[slug] = (cloudKeyWriteGen[slug] ?? 0) + 1;
             SecureStore.deleteItemAsync(getCloudKeyStorageKey(slug)).catch(() => {});
+          }
+        } else {
+          for (const slug of PROVIDER_SLUGS) {
+            cloudKeyWriteGen[slug] = (cloudKeyWriteGen[slug] ?? 0) + 1;
           }
         }
         clearGpuCrashFlag().catch((err) => {
@@ -524,35 +559,37 @@ export const useConfigStore = create<ConfigState>()(
           isConfigured: computeIsConfigured({ ...state, activeCloudProvider }),
           _v11ReconcileOnboarding: undefined,
         })),
-      setCloudApiKey: async (provider, key) => {
-        if (Platform.OS !== 'web') {
-          await SecureStore.setItemAsync(getCloudKeyStorageKey(provider), key);
-        }
-        set((state) => {
-          const updatedKeys = {
-            ...state.cloudApiKeys,
-            [provider]: key,
-          };
-          return {
-            cloudApiKeys: updatedKeys,
-            isConfigured: computeIsConfigured({ ...state, cloudApiKeys: updatedKeys }),
-            _v11ReconcileOnboarding: undefined,
-          };
-        });
-      },
-      deleteCloudApiKey: async (provider) => {
-        if (Platform.OS !== 'web') {
-          await SecureStore.deleteItemAsync(getCloudKeyStorageKey(provider));
-        }
-        set((state) => {
-          const updatedKeys = { ...state.cloudApiKeys };
-          delete updatedKeys[provider];
-          return {
-            cloudApiKeys: updatedKeys,
-            isConfigured: computeIsConfigured({ ...state, cloudApiKeys: updatedKeys }),
-          };
-        });
-      },
+      setCloudApiKey: (provider, key) =>
+        enqueueCloudKeyMutation(
+          provider,
+          () => SecureStore.setItemAsync(getCloudKeyStorageKey(provider), key),
+          () =>
+            set((state) => {
+              const updatedKeys = {
+                ...state.cloudApiKeys,
+                [provider]: key,
+              };
+              return {
+                cloudApiKeys: updatedKeys,
+                isConfigured: computeIsConfigured({ ...state, cloudApiKeys: updatedKeys }),
+                _v11ReconcileOnboarding: undefined,
+              };
+            })
+        ),
+      deleteCloudApiKey: (provider) =>
+        enqueueCloudKeyMutation(
+          provider,
+          () => SecureStore.deleteItemAsync(getCloudKeyStorageKey(provider)),
+          () =>
+            set((state) => {
+              const updatedKeys = { ...state.cloudApiKeys };
+              delete updatedKeys[provider];
+              return {
+                cloudApiKeys: updatedKeys,
+                isConfigured: computeIsConfigured({ ...state, cloudApiKeys: updatedKeys }),
+              };
+            })
+        ),
       loadCloudApiKeys: async () => {
         if (Platform.OS === 'web') return;
         const entries = await Promise.all(

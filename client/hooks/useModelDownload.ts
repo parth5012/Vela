@@ -524,7 +524,10 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     const resumable = downloadResumableRef.current;
     downloadResumableRef.current = null;
 
+    let cancelPromise!: Promise<void>;
     const runCancel = async () => {
+      // Yield once so cancelPromise and sharedActiveCancelPromise are initialized before finally runs.
+      await Promise.resolve();
       try {
         if (sharedActiveCommitPromise) {
           await sharedActiveCommitPromise;
@@ -580,7 +583,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       }
     };
 
-    const cancelPromise = runCancel();
+    cancelPromise = runCancel();
     sharedActiveCancelPromise = cancelPromise;
     await cancelPromise;
   };
