@@ -67,6 +67,12 @@ from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
 from utils.logger import StructuredLogger
+from utils.model_manifest import (
+    ModelManifestService,
+    ModelManifestUnavailableError,
+    filter_manifest,
+    project_single_model_config,
+)
 from utils.ulid import generate_ulid
 
 # Eval-only in-memory conversation history keyed by normalized thread_id.
@@ -192,6 +198,10 @@ def _safe_set_event(task_data: dict) -> None:
             event.set()
 
 db = PostgresDB()
+model_manifest_service = ModelManifestService(
+    setting_getter=db.get_system_setting,
+    setting_setter=db.set_system_setting,
+)
 telegram_gateway = TelegramGateway(db=db)
 discord_gateway = DiscordGateway(db=db)
 
@@ -2141,6 +2151,50 @@ def get_tools_manifest(
         "tools": manifest_tools,
         "max_tools_hint": 3
     }
+
+
+@app.get("/api/models/manifest", dependencies=[Depends(verify_api_key)])
+@app.get("/api/config/models", dependencies=[Depends(verify_api_key)])
+async def get_models_manifest(
+    response: Response,
+    include_deprecated: bool = Query(False),
+    model_format: Optional[str] = Query(None, alias="format", pattern="^(gguf|cact|litertlm|task)$"),
+    refresh: bool = Query(False),
+):
+    """Serve the validated HuggingFace local-model catalog with caching."""
+    try:
+        manifest = await model_manifest_service.get_manifest(force_refresh=refresh)
+    except ModelManifestUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    response.headers["Cache-Control"] = "max-age=300"
+    response.headers["ETag"] = f'"{manifest.tag}"'
+    return filter_manifest(
+        manifest,
+        include_deprecated=include_deprecated,
+        model_format=model_format,
+    )
+
+
+@app.get("/api/config/on-device-model", dependencies=[Depends(verify_api_key)])
+async def get_on_device_model_config(
+    response: Response,
+    model_id: Optional[str] = Query(None),
+    refresh: bool = Query(False),
+):
+    """Serve single-model remote config compatible with `fetchRemoteModelConfig`."""
+    try:
+        manifest = await model_manifest_service.get_manifest(force_refresh=refresh)
+    except ModelManifestUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    projected = project_single_model_config(manifest, model_id=model_id)
+    if projected is None:
+        raise HTTPException(status_code=404, detail=f"Unknown model_id: {model_id}")
+
+    response.headers["Cache-Control"] = "max-age=300"
+    response.headers["ETag"] = f'"{manifest.tag}"'
+    return projected
 
 
 class ToolInvokePayload(BaseModel):
