@@ -76,25 +76,34 @@ describe('localLlm NeedleEngine (.cact) integration', () => {
   // #294 — researched upstream facts (issue #292): live Cactus-Compute repos,
   // exact file sizes, and config.json context (ticket text's "ctx 256" was
   // needle2's sliding window, not a context length).
-  it('matches the needle3 spec exactly (filename + HF URL + size + ctx)', () => {
+  it('matches the needle3 spec exactly (self-hosted HF URL + legacy fallback + size + sha256 + ctx)', () => {
     const needle3 = LOCAL_MODELS.find((m) => m.name === 'Needle-3 (20-layer)');
     expect(needle3).toBeDefined();
     expect(needle3?.filename).toBe('needle3.cact');
     expect(needle3?.format).toBe('cact');
-    expect(needle3?.downloadUrl).toBe(
+    expect(needle3?.selfHosted).toBe(true);
+    expect(needle3?.downloadUrl).toMatch(
+      /^https:\/\/huggingface\.co\/parth5012\/vela-models\/resolve\/[a-f0-9]{40}\/models\/needle3-20layer-cact\/needle3\.cact$/
+    );
+    expect(needle3?.legacyFallbackUrl).toBe(
       'https://huggingface.co/Cactus-Compute/needle3/resolve/main/needle3.cact'
     );
+    expect(needle3?.sha256).toBe(
+      'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38'
+    );
+    expect(needle3?.sizeBytes).toBe(35335380);
     expect(needle3?.size).toMatch(/GB$/);
     expect(needle3?.contextSize).toBe(8192);
   });
 
   // Guard: the old needle-45m HF repo is dead (HTTP 401). Every .cact entry
-  // must resolve against the live Cactus-Compute repos instead.
+  // must resolve against Vela's self-hosted repo (with Cactus-Compute fallback).
   it('keeps zero references to the dead needle-45m repo (HTTP 401)', () => {
     const cactModels = LOCAL_MODELS.filter((m) => m.format === 'cact');
     expect(cactModels.length).toBeGreaterThan(0);
     for (const m of cactModels) {
-      expect(m.downloadUrl.startsWith('https://huggingface.co/Cactus-Compute/')).toBe(true);
+      expect(m.downloadUrl.startsWith('https://huggingface.co/parth5012/vela-models/')).toBe(true);
+      expect(m.legacyFallbackUrl?.startsWith('https://huggingface.co/Cactus-Compute/')).toBe(true);
       expect(m.filename.includes('needle-45m')).toBe(false);
     }
     expect(LOCAL_MODELS.some((m) => m.downloadUrl.includes('needle-45m'))).toBe(false);

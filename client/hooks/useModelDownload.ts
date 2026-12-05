@@ -32,6 +32,12 @@ import {
   initializeLocalModel,
   unloadLocalModel,
 } from '../utils/localLlm';
+import {
+  downloadResumableWithFallback,
+  resolveModelDownloadSpec,
+  verifyDownloadedModelArtifact,
+} from '../utils/modelGate';
+import { hashLocalFileSha256 } from '../utils/sha256';
 import type { CustomModelRecord } from '../utils/customModelStorage';
 
 export interface UseModelDownloadArgs {
@@ -46,6 +52,7 @@ export interface DownloadModelOptions {
   suppressAlerts?: boolean;
   onSuccess?: (modelName: string) => void;
   onError?: (message: string) => void;
+  hashProvider?: (uri: string) => Promise<string>;
 }
 
 export interface CancelDownloadOptions {
@@ -327,11 +334,26 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
 
           setLocalModelDownloadProgress(0);
 
-          const downloadResumable = FileSystem.createDownloadResumable(
-            selectedModel.downloadUrl,
+          const { apiUrl, apiKey } = useConfigStore.getState();
+          const resolvedSpec =
+            apiUrl?.trim() && apiKey?.trim()
+              ? await resolveModelDownloadSpec(selectedModel, { apiUrl, apiKey })
+              : {
+                  downloadUrl: selectedModel.downloadUrl,
+                  legacyFallbackUrl: selectedModel.legacyFallbackUrl,
+                  sha256: selectedModel.sha256,
+                  sizeBytes: selectedModel.sizeBytes,
+                };
+          if (downloadGenerationRef.current !== generation || isCancelledRef.current || !isMounted.current) {
+            return;
+          }
+
+          const result = await downloadResumableWithFallback({
+            primaryUrl: resolvedSpec.downloadUrl,
+            fallbackUrl: resolvedSpec.legacyFallbackUrl,
             modelUri,
-            { headers: { Accept: 'application/octet-stream' } },
-            (downloadProgress) => {
+            headers: { Accept: 'application/octet-stream' },
+            onProgress: (downloadProgress) => {
               const { totalBytesWritten, totalBytesExpectedToWrite } = downloadProgress;
               if (
                 downloadGenerationRef.current !== generation ||
@@ -345,11 +367,12 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
                 Math.round((totalBytesWritten / totalBytesExpectedToWrite) * 100)
               );
               setLocalModelDownloadProgress(progress);
-            }
-          );
-          downloadResumableRef.current = downloadResumable;
-
-          const result = await downloadResumable.downloadAsync();
+            },
+            onResumableCreated: (resumable) => {
+              downloadResumableRef.current = resumable;
+            },
+            isAborted: () => downloadGenerationRef.current !== generation || isCancelledRef.current,
+          });
           if (downloadGenerationRef.current !== generation) {
             return;
           }
@@ -367,16 +390,19 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             const info = await FileSystem.getInfoAsync(modelUri);
             if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
             const bytes = info.exists && 'size' in info ? (info.size as number) : 0;
-            const MIN_MODEL_BYTES = 10 * 1024 * 1024;
-            if (bytes < MIN_MODEL_BYTES) {
-              await FileSystem.deleteAsync(modelUri, { idempotent: true });
-              throw new Error(
-                `The server returned ${bytes} bytes instead of a model file. The repository may require authentication.`
-              );
-            }
+            const storageKey = localModelStorageKey(targetModelName);
+            await verifyDownloadedModelArtifact({
+              modelUri,
+              modelId: selectedModel.modelId ?? targetModelName,
+              storageKey,
+              actualBytes: bytes,
+              expectedBytes: resolvedSpec.sizeBytes,
+              expectedSha256: resolvedSpec.sha256,
+              hashProvider: options?.hashProvider ?? hashLocalFileSha256,
+            });
+            if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
 
             let committed = false;
-            const storageKey = localModelStorageKey(targetModelName);
             const commitPromise = (async () => {
               if (downloadGenerationRef.current !== generation || isCancelledRef.current) {
                 return;

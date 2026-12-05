@@ -1479,7 +1479,7 @@ export default function LocalAiScreen() {
                     borderWidth: 1,
                     borderColor: colors.glassBorder,
                   }}
-                  placeholder="https://huggingface.co/.../model.cact"
+                  placeholder="https://huggingface.co/parth5012/vela-models/resolve/..."
                   placeholderTextColor="#777"
                   value={customModelUrl}
                   onChangeText={(val) => {

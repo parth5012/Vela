@@ -196,7 +196,22 @@ export interface LocalModelSpec {
    * `useConfigStore.localContextSize`.
    */
   contextSize?: number;
+  /** Canonical slug in `parth5012/vela-models` manifest.json */
+  modelId?: string;
+  /** Verified artifact byte size for pre/post-download integrity verification */
+  sizeBytes?: number;
+  /** Verified lowercase SHA-256 hex digest */
+  sha256?: string;
+  /** Upstream HuggingFace fallback URL while self-hosted migration rolls out */
+  legacyFallbackUrl?: string;
+  /** True when `downloadUrl` points to `parth5012/vela-models` */
+  selfHosted?: boolean;
+  /** License attribution requirements (e.g. `"Built with Llama"`) */
+  attributionRequired?: boolean;
+  attributionText?: string;
 }
+
+const VELA_MODELS_V1_REVISION = 'c70fae661104bab151c0597919a3466cda01ceb8';
 
 /**
  * Single source of truth for the downloadable local models.
@@ -209,87 +224,130 @@ export interface LocalModelSpec {
  *    (verified gated:false).
  *  - `format: 'cact'` → the static Needle engine (generation 3).
  *
- * `format: 'task'` (MediaPipe `tasks-genai` / GemmaReactNativeModule) is still
- * *supported* for imported custom bundles, but NO `.task` model ships: this
- * build has no MediaPipe module, so a `.task` row could only ever run in mock
- * mode. Those rows were replaced by GGUF equivalents (Qwen2.5 0.5B, TinyLlama,
- * SmolLM) or dropped where a GGUF duplicate already existed (Qwen2.5 1.5B,
- * DeepSeek-R1 1.5B).
- *
- * If a model's URL does not match its `format`, the loader throws and the app
- * silently serves mock responses. Keep formats matched to engines.
+ * Models already mirrored in `parth5012/vela-models` (v1.0.0) use pinned
+ * self-hosted URLs with `legacyFallbackUrl` backup; remaining models carry
+ * verified SHA-256 digests and upgrade automatically when the backend
+ * `/api/models/manifest` endpoint serves their self-hosted revision.
  */
 export const LOCAL_MODELS: LocalModelSpec[] = [
   {
     name: 'Needle-3 (20-layer)',
+    modelId: 'needle3-20layer-cact',
     size: '~0.035 GB',
+    sizeBytes: 35335380,
+    sha256: 'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38',
     description:
       'On-device device-automation model (Needle Engine, 8192 context). Non-Needle models call it through the run_device_automation tool.',
-    downloadUrl: 'https://huggingface.co/Cactus-Compute/needle3/resolve/main/needle3.cact',
+    downloadUrl: `https://huggingface.co/parth5012/vela-models/resolve/${VELA_MODELS_V1_REVISION}/models/needle3-20layer-cact/needle3.cact`,
+    legacyFallbackUrl: 'https://huggingface.co/Cactus-Compute/needle3/resolve/main/needle3.cact',
+    selfHosted: true,
     filename: 'needle3.cact',
     format: 'cact',
     contextSize: 8192,
   },
   {
     name: 'SmolLM 135M',
+    modelId: 'smollm-135m-instruct-q4km',
     size: '~0.11 GB',
+    sizeBytes: 105453984,
+    sha256: '4e5042ffdf8aa6edb75f2b13177c124a01f411bc7289f9aa14be16b47acac5bb',
     description: 'Smallest, for low-end devices, llama.cpp engine',
-    downloadUrl:
+    downloadUrl: `https://huggingface.co/parth5012/vela-models/resolve/${VELA_MODELS_V1_REVISION}/models/smollm-135m-instruct-q4km/SmolLM-135M-Instruct.Q4_K_M.gguf`,
+    legacyFallbackUrl:
       'https://huggingface.co/QuantFactory/SmolLM-135M-Instruct-GGUF/resolve/main/SmolLM-135M-Instruct.Q4_K_M.gguf',
+    selfHosted: true,
     filename: 'SmolLM-135M-Instruct.Q4_K_M.gguf',
     format: 'gguf',
   },
   {
     name: 'Qwen2.5 0.5B',
+    modelId: 'qwen2-5-0-5b-instruct-q4km',
     size: '~0.49 GB',
+    sizeBytes: 491400032,
+    sha256: '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
     description: 'Fastest, lowest memory use, llama.cpp engine',
     downloadUrl:
       'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    selfHosted: false,
     filename: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
     format: 'gguf',
   },
   {
     name: 'TinyLlama 1.1B',
+    modelId: 'tinyllama-1-1b-chat-q4km',
     size: '~0.67 GB',
+    sizeBytes: 668788096,
+    sha256: '9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0',
     description: 'Balanced quality and speed, llama.cpp engine',
     downloadUrl:
       'https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
+    selfHosted: false,
     filename: 'tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
     format: 'gguf',
   },
   {
     name: 'Qwen2.5 1.5B (GGUF)',
+    modelId: 'qwen2-5-1-5b-instruct-q4km',
     size: '~1.06 GB',
+    sizeBytes: 1117320736,
+    sha256: '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e',
     description: 'ChatML, best quality for its size, llama.cpp engine',
     downloadUrl:
       'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    selfHosted: false,
     filename: 'qwen2.5-1.5b-instruct-q4_k_m.gguf',
     format: 'gguf',
   },
   {
     name: 'Llama 3.2 1B (GGUF)',
+    modelId: 'llama-3-2-1b-instruct-q4km',
     size: '~0.81 GB',
+    sizeBytes: 807694464,
+    sha256: '6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83',
     description: 'Compact instruct model, llama.cpp engine',
     downloadUrl:
       'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
+    selfHosted: false,
+    attributionRequired: true,
+    attributionText: 'Built with Llama',
     filename: 'Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     format: 'gguf',
   },
   {
     name: 'Phi-4 Mini (GGUF)',
+    modelId: 'phi-4-mini-instruct-q4km',
     size: '~2.5 GB',
+    sizeBytes: 2491874272,
+    sha256: '88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a',
     description: 'Strongest quality, largest of the GGUF set',
     downloadUrl:
       'https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/resolve/main/Phi-4-mini-instruct-Q4_K_M.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/resolve/main/Phi-4-mini-instruct-Q4_K_M.gguf',
+    selfHosted: false,
     filename: 'Phi-4-mini-instruct-Q4_K_M.gguf',
     format: 'gguf',
   },
   {
     name: 'DeepSeek-R1 1.5B (GGUF)',
+    modelId: 'deepseek-r1-distill-qwen-1-5b-q4km',
     size: '~1.06 GB',
+    sizeBytes: 1117321312,
+    sha256: 'f3bdf9cf31dee4b57ae4e455a1cb0d01b5c2c1b50d72d3112141c195506c2840',
     description: 'Reasoning model, thinks before answering, llama.cpp engine',
     downloadUrl:
       'https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
+    legacyFallbackUrl:
+      'https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
+    selfHosted: false,
     filename: 'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
     format: 'gguf',
   },
@@ -299,6 +357,7 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     description: 'Liquid Foundation Model 1.7B, fast edge reasoning and device automation, 32k context, llama.rn engine',
     downloadUrl:
       'https://huggingface.co/LiquidAI/LFM-1.7B-GGUF/resolve/main/LFM-1.7B-Q4_K_M.gguf',
+    selfHosted: false,
     filename: 'LFM-1.7B-Q4_K_M.gguf',
     format: 'gguf',
     contextSize: 8192,
@@ -309,6 +368,7 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     description: 'Liquid Foundation Model D1 reasoning model with step-by-step thinking, 32k context, llama.rn engine',
     downloadUrl:
       'https://huggingface.co/LiquidAI/LFM-D1-GGUF/resolve/main/LFM-D1-Q4_K_M.gguf',
+    selfHosted: false,
     filename: 'LFM-D1-Q4_K_M.gguf',
     format: 'gguf',
     contextSize: 8192,

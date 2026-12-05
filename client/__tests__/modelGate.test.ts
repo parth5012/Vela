@@ -11,6 +11,9 @@ import {
   DEFAULT_FALLBACK_MODEL_CONFIG,
   ModelDownloadGate,
   ResumableModelDownloader,
+  resolveModelDownloadSpec,
+  verifyDownloadedModelArtifact,
+  downloadResumableWithFallback,
   type DeviceCapabilityOptions,
   type ModelArtifactConfig,
 } from '../utils/modelGate';
@@ -1123,6 +1126,115 @@ describe('WF-05: Model Download + Device Capability Gate', () => {
 
       expect(destination).toBe('/data/models/model.litertlm');
       expect(deleteFileFn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('HF-07 Self-Hosted Manifest Resolution, Fallback & Checksum Enforcement', () => {
+    it('upgrades download spec from remote /api/models/manifest and falls back cleanly offline', async () => {
+      const localSpec = {
+        name: 'Qwen2.5 0.5B',
+        modelId: 'qwen2-5-0-5b-instruct-q4km',
+        downloadUrl: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+        legacyFallbackUrl: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+        sha256: '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
+        sizeBytes: 491400032,
+      };
+      const remoteUrl =
+        'https://huggingface.co/parth5012/vela-models/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/models/qwen2-5-0-5b-instruct-q4km/qwen2.5-0.5b-instruct-q4_k_m.gguf';
+
+      const okFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          version: 1,
+          repo: 'parth5012/vela-models',
+          tag: 'v1.1.0',
+          generatedAt: '2026-12-05T00:00:00Z',
+          models: [
+            {
+              modelId: 'qwen2-5-0-5b-instruct-q4km',
+              name: 'Qwen2.5 0.5B',
+              downloadUrl: remoteUrl,
+              filename: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+              format: 'gguf',
+              sizeBytes: 491400032,
+              sha256: '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
+              minRamGb: 4,
+              minStorageGb: 1,
+              legacyFallbackUrl: localSpec.legacyFallbackUrl,
+            },
+          ],
+        }),
+      } as any);
+
+      const upgraded = await resolveModelDownloadSpec(localSpec, {
+        apiUrl: 'https://api.vela.app/',
+        apiKey: 'vela5012',
+        fetchFn: okFetch,
+      });
+      expect(upgraded.downloadUrl).toBe(remoteUrl);
+      expect(upgraded.legacyFallbackUrl).toBe(localSpec.legacyFallbackUrl);
+
+      const failingFetch = jest.fn().mockRejectedValue(new Error('Offline'));
+      const fallback = await resolveModelDownloadSpec(localSpec, {
+        apiUrl: 'https://api.vela.app',
+        apiKey: 'vela5012',
+        fetchFn: failingFetch,
+      });
+      expect(fallback.downloadUrl).toBe(localSpec.downloadUrl);
+    });
+
+    it('enforces sizeBytes and SHA-256 checksums and purges corrupt files on mismatch', async () => {
+      const FileSystem = require('expo-file-system/legacy');
+      const AsyncStorage = require('@react-native-async-storage/async-storage');
+      const expectedSha = 'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38';
+
+      await expect(
+        verifyDownloadedModelArtifact({
+          modelUri: 'file:///mock/needle3.cact',
+          modelId: 'needle3-20layer-cact',
+          storageKey: 'local_model_downloaded_Needle-3 (20-layer)',
+          actualBytes: 35335380,
+          expectedBytes: 35335380,
+          expectedSha256: expectedSha,
+          hashProvider: async () => expectedSha,
+        })
+      ).resolves.toBeUndefined();
+
+      await expect(
+        verifyDownloadedModelArtifact({
+          modelUri: 'file:///mock/needle3.cact',
+          modelId: 'needle3-20layer-cact',
+          storageKey: 'local_model_downloaded_Needle-3 (20-layer)',
+          actualBytes: 35335380,
+          expectedBytes: 35335380,
+          expectedSha256: expectedSha,
+          hashProvider: async () => '0'.repeat(64),
+        })
+      ).rejects.toThrow(/checksum verification failed/i);
+
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///mock/needle3.cact', { idempotent: true });
+      expect(AsyncStorage.removeItem).toHaveBeenCalledWith('local_model_downloaded_Needle-3 (20-layer)');
+    });
+
+    it('falls back to legacyFallbackUrl when primary self-hosted download fails', async () => {
+      const FileSystem = require('expo-file-system/legacy');
+      const downloadAsyncPrimary = jest.fn().mockResolvedValue({ status: 503 });
+      const downloadAsyncFallback = jest.fn().mockResolvedValue({ status: 200, uri: 'file:///mock/needle3.cact' });
+      FileSystem.createDownloadResumable
+        .mockReturnValueOnce({ downloadAsync: downloadAsyncPrimary, pauseAsync: jest.fn() })
+        .mockReturnValueOnce({ downloadAsync: downloadAsyncFallback, pauseAsync: jest.fn() });
+
+      const result = await downloadResumableWithFallback({
+        primaryUrl: 'https://huggingface.co/parth5012/vela-models/resolve/abc/needle3.cact',
+        fallbackUrl: 'https://huggingface.co/Cactus-Compute/needle3/resolve/main/needle3.cact',
+        modelUri: 'file:///mock/needle3.cact',
+        onProgress: jest.fn(),
+        onResumableCreated: jest.fn(),
+        isAborted: () => false,
+      });
+
+      expect(result?.status).toBe(200);
+      expect(FileSystem.createDownloadResumable).toHaveBeenCalledTimes(2);
     });
   });
 });

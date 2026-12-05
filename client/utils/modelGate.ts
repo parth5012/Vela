@@ -863,3 +863,190 @@ export class ResumableModelDownloader {
     }
   }
 }
+
+export interface LocalSpecCandidate {
+  name: string;
+  modelId?: string;
+  downloadUrl: string;
+  legacyFallbackUrl?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  attributionRequired?: boolean;
+  attributionText?: string;
+}
+
+export interface ResolvedModelDownloadSpec {
+  downloadUrl: string;
+  legacyFallbackUrl?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  attributionRequired?: boolean;
+  attributionText?: string | null;
+}
+
+/**
+ * Resolves the authoritative download URL, fallback URL, size, and SHA-256 for
+ * a local model by consulting `/api/models/manifest` when backend credentials
+ * are configured, falling back cleanly to the bundled `LOCAL_MODELS` spec.
+ */
+export async function resolveModelDownloadSpec(
+  localSpec: LocalSpecCandidate,
+  options?: {
+    apiUrl?: string;
+    apiKey?: string;
+    fetchFn?: typeof fetch;
+  }
+): Promise<ResolvedModelDownloadSpec> {
+  const baseUrl = options?.apiUrl?.trim().replace(/\/+$/, '');
+  const apiKey = options?.apiKey?.trim();
+  if (baseUrl && apiKey) {
+    const manifest = await fetchRemoteModelManifest(
+      `${baseUrl}/api/models/manifest`,
+      options?.fetchFn ?? fetch,
+      { apiKey }
+    );
+    const remoteEntry = manifest?.models.find(
+      (entry) =>
+        (localSpec.modelId && entry.modelId === localSpec.modelId) ||
+        entry.name === localSpec.name
+    );
+    if (remoteEntry) {
+      return {
+        downloadUrl: remoteEntry.downloadUrl,
+        legacyFallbackUrl: remoteEntry.legacyFallbackUrl ?? localSpec.legacyFallbackUrl,
+        sha256: remoteEntry.sha256,
+        sizeBytes: remoteEntry.sizeBytes,
+        attributionRequired: remoteEntry.attributionRequired,
+        attributionText: remoteEntry.attributionText,
+      };
+    }
+  }
+
+  return {
+    downloadUrl: localSpec.downloadUrl,
+    legacyFallbackUrl: localSpec.legacyFallbackUrl,
+    sha256: localSpec.sha256,
+    sizeBytes: localSpec.sizeBytes,
+    attributionRequired: localSpec.attributionRequired,
+    attributionText: localSpec.attributionText,
+  };
+}
+
+export interface VerifyDownloadedArtifactArgs {
+  modelUri: string;
+  modelId: string;
+  storageKey: string;
+  actualBytes: number;
+  expectedBytes?: number;
+  expectedSha256?: string;
+  hashProvider?: (uri: string) => Promise<string>;
+}
+
+/**
+ * Enforces minimum model byte threshold, exact manifest byte size (when known),
+ * and fail-closed SHA-256 verification, purging corrupt artifacts on mismatch.
+ */
+export async function verifyDownloadedModelArtifact({
+  modelUri,
+  modelId,
+  storageKey,
+  actualBytes,
+  expectedBytes,
+  expectedSha256,
+  hashProvider,
+}: VerifyDownloadedArtifactArgs): Promise<void> {
+  const MIN_MODEL_BYTES = 10 * 1024 * 1024;
+  if (actualBytes < MIN_MODEL_BYTES) {
+    await FileSystem.deleteAsync(modelUri, { idempotent: true });
+    throw new Error(
+      `The server returned ${actualBytes} bytes instead of a model file. The repository may require authentication.`
+    );
+  }
+
+  if (typeof expectedBytes === 'number' && expectedBytes > 0 && actualBytes !== expectedBytes) {
+    await recoverCorruptArtifact(modelUri, modelId);
+    await Promise.allSettled([
+      AsyncStorage.removeItem(storageKey),
+      AsyncStorage.removeItem(`${storageKey}_path`),
+    ]);
+    throw new Error(
+      `Model size verification failed (expected ${expectedBytes} bytes, got ${actualBytes} bytes); corrupt file removed.`
+    );
+  }
+
+  if (expectedSha256) {
+    const valid = hashProvider
+      ? await verifyArtifactIntegrity(modelUri, expectedSha256, hashProvider)
+      : false;
+    if (!valid) {
+      await recoverCorruptArtifact(modelUri, modelId);
+      await Promise.allSettled([
+        AsyncStorage.removeItem(storageKey),
+        AsyncStorage.removeItem(`${storageKey}_path`),
+      ]);
+      throw new Error(
+        'Model SHA-256 checksum verification failed; corrupt file removed. Please retry download.'
+      );
+    }
+  }
+}
+
+export interface DownloadWithFallbackArgs {
+  primaryUrl: string;
+  fallbackUrl?: string;
+  modelUri: string;
+  headers?: Record<string, string>;
+  onProgress: (progress: FileSystem.DownloadProgressData) => void;
+  onResumableCreated: (resumable: FileSystem.DownloadResumable | null) => void;
+  isAborted: () => boolean;
+}
+
+/**
+ * Downloads via `primaryUrl` and automatically falls back once to `fallbackUrl`
+ * if the primary self-hosted download fails or returns a non-200 HTTP status.
+ */
+export async function downloadResumableWithFallback({
+  primaryUrl,
+  fallbackUrl,
+  modelUri,
+  headers = { Accept: 'application/octet-stream' },
+  onProgress,
+  onResumableCreated,
+  isAborted,
+}: DownloadWithFallbackArgs): Promise<FileSystem.FileSystemDownloadResult | undefined> {
+  const runAttempt = async (url: string) => {
+    const resumable = FileSystem.createDownloadResumable(url, modelUri, { headers }, onProgress);
+    onResumableCreated(resumable);
+    try {
+      return await resumable.downloadAsync();
+    } finally {
+      onResumableCreated(null);
+    }
+  };
+
+  let primaryError: unknown = null;
+  try {
+    const result = await runAttempt(primaryUrl);
+    if (result && result.status === 200) {
+      return result;
+    }
+    if (!fallbackUrl || fallbackUrl === primaryUrl || isAborted()) {
+      return result;
+    }
+    console.warn(
+      `[ModelGate] Primary download failed with status ${result?.status ?? 'unknown'}, retrying legacy fallback URL`
+    );
+  } catch (err) {
+    if (!fallbackUrl || fallbackUrl === primaryUrl || isAborted()) {
+      throw err;
+    }
+    primaryError = err;
+    console.warn('[ModelGate] Primary download threw, retrying legacy fallback URL:', err);
+  }
+
+  if (isAborted()) {
+    if (primaryError) throw primaryError;
+    return undefined;
+  }
+  return await runAttempt(fallbackUrl);
+}
