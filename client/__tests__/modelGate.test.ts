@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import {
   evaluateDeviceCapabilities,
   fetchRemoteModelConfig,
+  fetchRemoteModelManifest,
   checkNetworkDownloadAllowed,
   verifyArtifactIntegrity,
   recoverCorruptArtifact,
@@ -250,6 +251,116 @@ describe('WF-05: Model Download + Device Capability Gate', () => {
       expect(config).toBe(DEFAULT_FALLBACK_MODEL_CONFIG);
       expect(config.minRamGb).toBe(6);
       expect(config.minStorageGb).toBe(3);
+    });
+
+    it('sends Authorization Bearer and model_id query params when fetching single-model config', async () => {
+      const mockFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          modelId: 'needle3-20layer-cact',
+          name: 'Needle-3 (20-layer)',
+          downloadUrl:
+            'https://huggingface.co/parth5012/vela-models/resolve/c70fae661104bab151c0597919a3466cda01ceb8/models/needle3-20layer-cact/needle3.cact',
+          filename: 'needle3.cact',
+          format: 'cact',
+          sizeBytes: 35335380,
+          sha256: 'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38',
+          minRamGb: 6,
+          minStorageGb: 3,
+          version: 'v1.0.0',
+        }),
+      } as any);
+
+      const config = await fetchRemoteModelConfig(
+        'https://api.vela.app/api/config/on-device-model',
+        mockFetch,
+        { apiKey: 'vela5012', modelId: 'needle3-20layer-cact' }
+      );
+      expect(config.modelId).toBe('needle3-20layer-cact');
+      expect(config.version).toBe('v1.0.0');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://api.vela.app/api/config/on-device-model?model_id=needle3-20layer-cact',
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer vela5012' }),
+        })
+      );
+    });
+
+    it('fetches and validates full remote manifest while rejecting unpinned /resolve/main/ URLs', async () => {
+      const validManifest = {
+        version: 1,
+        repo: 'parth5012/vela-models',
+        tag: 'v1.0.0',
+        generatedAt: '2026-12-04T16:36:29Z',
+        models: [
+          {
+            modelId: 'needle3-20layer-cact',
+            name: 'Needle-3 (20-layer)',
+            downloadUrl:
+              'https://huggingface.co/parth5012/vela-models/resolve/c70fae661104bab151c0597919a3466cda01ceb8/models/needle3-20layer-cact/needle3.cact',
+            filename: 'needle3.cact',
+            format: 'cact',
+            sizeBytes: 35335380,
+            sha256: 'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38',
+            minRamGb: 2,
+            minStorageGb: 0.5,
+          },
+        ],
+      };
+
+      const okFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => validManifest,
+      } as any);
+      const manifest = await fetchRemoteModelManifest(
+        'https://api.vela.app/api/models/manifest',
+        okFetch,
+        { apiKey: 'vela5012' }
+      );
+      expect(manifest?.tag).toBe('v1.0.0');
+      expect(manifest?.models).toHaveLength(1);
+
+      const unpinnedManifest = {
+        ...validManifest,
+        models: [
+          {
+            ...validManifest.models[0],
+            downloadUrl:
+              'https://huggingface.co/parth5012/vela-models/resolve/main/models/needle3-20layer-cact/needle3.cact',
+          },
+        ],
+      };
+      const badFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => unpinnedManifest,
+      } as any);
+      expect(
+        await fetchRemoteModelManifest('https://api.vela.app/api/models/manifest', badFetch)
+      ).toBeNull();
+
+      const traversalFilenameManifest = {
+        ...validManifest,
+        models: [{ ...validManifest.models[0], filename: '../../evil.cact' }],
+      };
+      const traversalFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => traversalFilenameManifest,
+      } as any);
+      expect(
+        await fetchRemoteModelManifest('https://api.vela.app/api/models/manifest', traversalFetch)
+      ).toBeNull();
+
+      const missingFloorManifest = {
+        ...validManifest,
+        models: [{ ...validManifest.models[0], minRamGb: undefined }],
+      };
+      const missingFloorFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => missingFloorManifest,
+      } as any);
+      expect(
+        await fetchRemoteModelManifest('https://api.vela.app/api/models/manifest', missingFloorFetch)
+      ).toBeNull();
     });
   });
 

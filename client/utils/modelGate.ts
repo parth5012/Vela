@@ -55,6 +55,42 @@ export interface ModelArtifactConfig {
   sha256: string;
   minRamGb: number;
   minStorageGb: number;
+  version?: string;
+  attributionRequired?: boolean;
+  attributionText?: string | null;
+  legacyFallbackUrl?: string | null;
+}
+
+export interface RemoteModelManifestEntry extends ModelArtifactConfig {
+  description: string;
+  quantization: string | null;
+  sizeLabel: string;
+  contextSize: number | null;
+  recommendedRamGb: number;
+  license: string;
+  attributionRequired: boolean;
+  attributionText: string | null;
+  upstreamRepo: string;
+  upstreamCommit: string;
+  upstreamUrl: string;
+  revision: string;
+  legacyFallbackUrl: string | null;
+  deprecated: boolean;
+  deprecatedAt: string | null;
+  replacedBy: string | null;
+}
+
+export interface RemoteModelManifest {
+  version: number;
+  repo: string;
+  tag: string;
+  generatedAt: string;
+  models: RemoteModelManifestEntry[];
+}
+
+export interface RemoteModelFetchOptions {
+  apiKey?: string;
+  modelId?: string;
 }
 
 export interface NetworkDownloadPolicy {
@@ -221,15 +257,23 @@ export const DEFAULT_FALLBACK_MODEL_CONFIG: ModelArtifactConfig = {
  * Fetches dynamic model download configuration from remote config service.
  */
 export async function fetchRemoteModelConfig(
-  remoteUrl: string = 'https://api.vela.app/config/on-device-model',
-  fetchFn: typeof fetch = fetch
+  remoteUrl: string = 'https://api.vela.app/api/config/on-device-model',
+  fetchFn: typeof fetch = fetch,
+  options?: RemoteModelFetchOptions
 ): Promise<ModelArtifactConfig> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options?.apiKey) {
+    headers['Authorization'] = `Bearer ${options.apiKey.trim()}`;
+  }
+  const targetUrl = options?.modelId
+    ? `${remoteUrl}${remoteUrl.includes('?') ? '&' : '?'}model_id=${encodeURIComponent(options.modelId)}`
+    : remoteUrl;
   try {
-    const response = await fetchFn(remoteUrl, {
+    const response = await fetchFn(targetUrl, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
       signal: controller.signal,
     });
 
@@ -271,6 +315,12 @@ export async function fetchRemoteModelConfig(
             typeof data.minStorageGb === 'number' && data.minStorageGb > 0
               ? data.minStorageGb
               : MIN_STORAGE_FLOOR_GB,
+          ...(typeof data.version === 'string' ? { version: data.version } : {}),
+          ...(typeof data.attributionRequired === 'boolean'
+            ? { attributionRequired: data.attributionRequired }
+            : {}),
+          ...(data.attributionText !== undefined ? { attributionText: data.attributionText } : {}),
+          ...(data.legacyFallbackUrl !== undefined ? { legacyFallbackUrl: data.legacyFallbackUrl } : {}),
         };
       } else {
         console.warn('[ModelGate] Remote config validation failed, using fallback config:', data);
@@ -283,6 +333,89 @@ export async function fetchRemoteModelConfig(
   }
 
   return DEFAULT_FALLBACK_MODEL_CONFIG;
+}
+
+/**
+ * Fetches the full remote model manifest from the backend `/api/models/manifest` endpoint.
+ * Returns null fail-closed if the endpoint is unreachable or fails schema checks.
+ */
+export async function fetchRemoteModelManifest(
+  remoteUrl: string,
+  fetchFn: typeof fetch = fetch,
+  options?: Pick<RemoteModelFetchOptions, 'apiKey'>
+): Promise<RemoteModelManifest | null> {
+  if (!remoteUrl || !/^https?:\/\//i.test(remoteUrl)) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options?.apiKey) {
+    headers['Authorization'] = `Bearer ${options.apiKey.trim()}`;
+  }
+  try {
+    const response = await fetchFn(remoteUrl, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const data = await response.json();
+    if (
+      data?.version !== 1 ||
+      typeof data?.repo !== 'string' ||
+      typeof data?.tag !== 'string' ||
+      !Array.isArray(data?.models) ||
+      data.models.length === 0
+    ) {
+      return null;
+    }
+    const validModels = data.models.filter((item: any) => {
+      const hasSha = typeof item?.sha256 === 'string' && /^[a-fA-F0-9]{64}$/.test(item.sha256);
+      const hasUrl =
+        typeof item?.downloadUrl === 'string' &&
+        item.downloadUrl.startsWith('https://') &&
+        !item.downloadUrl.includes('/resolve/main/') &&
+        !item.downloadUrl.includes('..');
+      const hasSize = typeof item?.sizeBytes === 'number' && Number.isFinite(item.sizeBytes) && item.sizeBytes > 0;
+      const hasFormat = ['litertlm', 'task', 'gguf', 'cact'].includes(item?.format);
+      const hasFilename =
+        typeof item?.filename === 'string' &&
+        item.filename.trim().length > 0 &&
+        !item.filename.includes('/') &&
+        !item.filename.includes('\\') &&
+        !item.filename.includes('..');
+      const hasIdentity =
+        typeof item?.modelId === 'string' &&
+        item.modelId.trim().length > 0 &&
+        typeof item?.name === 'string' &&
+        item.name.trim().length > 0;
+      const hasFloors =
+        typeof item?.minRamGb === 'number' &&
+        Number.isFinite(item.minRamGb) &&
+        item.minRamGb > 0 &&
+        typeof item?.minStorageGb === 'number' &&
+        Number.isFinite(item.minStorageGb) &&
+        item.minStorageGb > 0;
+      return hasSha && hasUrl && hasSize && hasFormat && hasFilename && hasIdentity && hasFloors;
+    });
+    if (validModels.length !== data.models.length) {
+      return null;
+    }
+    return {
+      version: 1,
+      repo: data.repo,
+      tag: data.tag,
+      generatedAt: typeof data.generatedAt === 'string' ? data.generatedAt : '',
+      models: validModels,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
