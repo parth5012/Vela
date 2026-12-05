@@ -90,6 +90,10 @@ jest.mock('../modules/needle', () => ({
   hasNativeLibrary: jest.fn(() => false),
 }));
 
+jest.mock('../utils/sha256', () => ({
+  hashLocalFileSha256: jest.fn(async () => '4e5042ffdf8aa6edb75f2b13177c124a01f411bc7289f9aa14be16b47acac5bb'),
+}));
+
 jest.mock('../utils/ramDetection', () => {
   const actual = jest.requireActual('../utils/ramDetection');
   return {
@@ -361,7 +365,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         createDownloadResumable: jest.Mock;
       };
       const targetModel = LOCAL_MODELS[1]; // SmolLM 135M
-      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: 120 * 1024 * 1024 });
+      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: LOCAL_MODELS[1].sizeBytes ?? 105453984 });
       fsMock.createDownloadResumable.mockImplementation((_url, _uri, _opts, cb) => ({
         downloadAsync: jest.fn(async () => {
           cb?.({ totalBytesWritten: 100, totalBytesExpectedToWrite: 100 });
@@ -489,7 +493,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
         getInfoAsync: jest.Mock;
         createDownloadResumable: jest.Mock;
       };
-      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: 120 * 1024 * 1024 });
+      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: LOCAL_MODELS[1].sizeBytes ?? 105453984 });
       fsMock.createDownloadResumable.mockImplementation((_url, _uri, _opts, cb) => ({
         downloadAsync: jest.fn(async () => {
           cb?.({ totalBytesWritten: 100, totalBytesExpectedToWrite: 100 });
@@ -1000,7 +1004,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
             resolvePause = resolve;
           })
       );
-      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: 120 * 1024 * 1024 });
+      fsMock.getInfoAsync.mockResolvedValue({ exists: true, size: LOCAL_MODELS[1].sizeBytes ?? 105453984 });
       fsMock.createDownloadResumable.mockImplementation(() => ({
         downloadAsync: jest.fn(() => new Promise(() => {})),
         pauseAsync: pauseMock,
@@ -1134,12 +1138,15 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
             resolveDelete = resolve;
           });
         });
-        fsMock.createDownloadResumable.mockImplementationOnce(() => ({
+        const failingDownload = () => ({
           downloadAsync: jest.fn(async () => {
             throw new Error('Network dropped');
           }),
           pauseAsync: pauseMock,
-        }));
+        });
+        fsMock.createDownloadResumable
+          .mockImplementationOnce(failingDownload)
+          .mockImplementationOnce(failingDownload);
         await act(async () => {
           void hookApi.handleDownloadModel({
             modelName: LOCAL_MODELS[1].name,
@@ -1167,7 +1174,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
             skipCellularPrompt: true,
             suppressAlerts: true,
           });
-          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(4);
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(5);
           resolveDelete?.();
           await cancelAfterFail;
         });
@@ -1199,7 +1206,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
             resolveDiskCheck?.(20 * 1024 * 1024 * 1024);
             await Promise.resolve();
           });
-          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(4);
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(5);
 
           fsMock.createDownloadResumable.mockImplementationOnce(() => ({
             downloadAsync: jest.fn(async () => ({ status: 200 })),
@@ -1212,7 +1219,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
               suppressAlerts: true,
             });
           });
-          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(5);
+          expect(fsMock.createDownloadResumable).toHaveBeenCalledTimes(6);
         } finally {
           fsDiskMock.getFreeDiskStorageAsync.mockImplementation(
             origDiskImpl || (async () => 20 * 1024 * 1024 * 1024)

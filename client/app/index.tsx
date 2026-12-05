@@ -55,6 +55,12 @@ import { perfTracker } from '../utils/perfTracker';
 
 // Importing local mode modules
 import { initializeLocalModel, streamLocalLlmResponse, isLocalLlmDown, isStoredModelUsable, localModelStorageKey, LOCAL_MODELS } from '../utils/localLlm';
+import {
+  downloadResumableWithFallback,
+  resolveModelDownloadSpec,
+  verifyDownloadedModelArtifact,
+} from '../utils/modelGate';
+import { hashLocalFileSha256 } from '../utils/sha256';
 import { compileLocalPrompt } from '../utils/promptCompiler';
 import { parseAndExecuteTools } from '../utils/toolProxy';
 import { streamCloudResponse } from '../utils/providers';
@@ -1639,32 +1645,53 @@ export default function ChatScreen() {
 
           setLocalModelDownloadProgress(0);
 
-          const downloadResumable = FileSystem.createDownloadResumable(
-            selectedModel.downloadUrl,
-            modelUri,
-            {},
-            (downloadProgress) => {
-              const progress = Math.round((downloadProgress.totalBytesWritten / downloadProgress.totalBytesExpectedToWrite) * 100);
-              setLocalModelDownloadProgress(progress);
-            }
-          );
+          const { apiUrl, apiKey } = useConfigStore.getState();
+          const resolvedSpec =
+            apiUrl?.trim() && apiKey?.trim()
+              ? await resolveModelDownloadSpec(selectedModel, { apiUrl, apiKey })
+              : {
+                  downloadUrl: selectedModel.downloadUrl,
+                  legacyFallbackUrl: selectedModel.legacyFallbackUrl,
+                  sha256: selectedModel.sha256,
+                  sizeBytes: selectedModel.sizeBytes,
+                };
 
-          const result = await downloadResumable.downloadAsync();
+          const result = await downloadResumableWithFallback({
+            primaryUrl: resolvedSpec.downloadUrl,
+            fallbackUrl: resolvedSpec.legacyFallbackUrl,
+            modelUri,
+            headers: { Accept: 'application/octet-stream' },
+            onProgress: (downloadProgress) => {
+              if (downloadProgress.totalBytesExpectedToWrite > 0) {
+                const progress = Math.min(
+                  100,
+                  Math.round((downloadProgress.totalBytesWritten / downloadProgress.totalBytesExpectedToWrite) * 100)
+                );
+                setLocalModelDownloadProgress(progress);
+              }
+            },
+            onResumableCreated: () => {},
+            isAborted: () => false,
+          });
 
           if (result && result.status === 200) {
             // Guard against a 200 that is actually a small HTML/JSON error body
             // (gated repos return "Invalid username or password." with 200).
             const info = await FileSystem.getInfoAsync(modelUri);
             const bytes = info.exists && 'size' in info ? (info.size as number) : 0;
-            if (bytes < 10 * 1024 * 1024) {
-              await FileSystem.deleteAsync(modelUri, { idempotent: true });
-              throw new Error(
-                `Server returned ${bytes} bytes instead of a model file. The repository may require authentication.`
-              );
-            }
+            const storageKey = localModelStorageKey(localModelName);
+            await verifyDownloadedModelArtifact({
+              modelUri,
+              modelId: selectedModel.modelId ?? localModelName,
+              storageKey,
+              actualBytes: bytes,
+              expectedBytes: resolvedSpec.sizeBytes,
+              expectedSha256: resolvedSpec.sha256,
+              hashProvider: hashLocalFileSha256,
+            });
 
-            await AsyncStorage.setItem(localModelStorageKey(localModelName), 'true');
-            await AsyncStorage.setItem(`${localModelStorageKey(localModelName)}_path`, modelUri);
+            await AsyncStorage.setItem(storageKey, 'true');
+            await AsyncStorage.setItem(`${storageKey}_path`, modelUri);
             setLocalModelDownloadProgress(null);
             Alert.alert('Download Complete', `${localModelName} downloaded and ready.`);
           } else {
