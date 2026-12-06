@@ -36,18 +36,32 @@ def _http_json(url: str, timeout: int = 15) -> dict:
 
 
 def _download_and_verify(url: str, expected_size: int, expected_sha256: str, fmt: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "vela-hf09-smoke/1.0"})
     hasher = hashlib.sha256()
     total = 0
     header = b""
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        if resp.status != 200:
-            raise AssertionError(f"Expected HTTP 200 for {url}, got {resp.status}")
-        while chunk := resp.read(1024 * 1024):
-            if len(header) < 16:
-                header += chunk[: 16 - len(header)]
-            hasher.update(chunk)
-            total += len(chunk)
+    for attempt in range(4):
+        headers = {"User-Agent": "vela-hf09-smoke/1.0"}
+        if total > 0:
+            headers["Range"] = f"bytes={total}-"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                if total > 0 and resp.status == 200:
+                    hasher = hashlib.sha256()
+                    total = 0
+                    header = b""
+                elif resp.status not in (200, 206):
+                    raise AssertionError(f"Expected HTTP 200/206 for {url}, got {resp.status}")
+                while chunk := resp.read(1024 * 1024):
+                    if len(header) < 16:
+                        header += chunk[: 16 - len(header)]
+                    hasher.update(chunk)
+                    total += len(chunk)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt == 3:
+                raise
+        if total >= expected_size:
+            break
 
     digest = hasher.hexdigest()
     assert total == expected_size, f"Size mismatch for {url}: {total} != {expected_size}"
@@ -79,6 +93,18 @@ def run_validation() -> dict:
 
     manifest = _http_json(LIVE_MANIFEST_URL)
     pipeline.validate_manifest(manifest)
+    assert manifest["tag"] == "v1.0.0", f"Expected manifest tag v1.0.0, got {manifest['tag']!r}"
+
+    expected_rollout = {
+        "needle3-20layer-cact": "needle3.cact",
+        "smollm-135m-instruct-q4km": "SmolLM-135M-Instruct.Q4_K_M.gguf",
+    }
+    actual_rollout = {m["modelId"]: m["filename"] for m in manifest["models"]}
+    for model_id, filename in expected_rollout.items():
+        assert actual_rollout.get(model_id) == filename, (
+            f"Manifest missing or mismatched rollout artifact {model_id}: "
+            f"expected {filename!r}, got {actual_rollout.get(model_id)!r}"
+        )
 
     verified_models = []
     live_total_bytes = 0
@@ -88,7 +114,9 @@ def run_validation() -> dict:
         verified_models.append(
             {
                 "modelId": item["modelId"],
+                "downloadUrl": item["downloadUrl"],
                 "filename": item["filename"],
+                "format": item["format"],
                 "sizeBytes": item["sizeBytes"],
                 "sha256": item["sha256"],
             }
@@ -107,6 +135,14 @@ def run_validation() -> dict:
     }
     for repo, code in excluded_statuses.items():
         assert code in (401, 403, 404), f"Expected gated/missing status for {repo}, got {code}"
+        assert all(
+            m.get("upstreamRepo") != repo and repo not in m.get("downloadUrl", "")
+            for m in manifest["models"]
+        ), f"Excluded repo {repo} leaked into live manifest"
+        assert all(
+            m.get("upstreamRepo") != repo and repo not in m.get("upstreamUrl", "")
+            for m in catalog["models"]
+        ), f"Excluded repo {repo} leaked into local catalog"
 
     # Exercise live backend ModelManifestService -> HF v1.0.0 -> FastAPI endpoints
     from fastapi.testclient import TestClient
@@ -115,11 +151,14 @@ def run_validation() -> dict:
 
     orig_db_url = config.get(env_keys.DATABASE_URL)
     orig_env = config.get(env_keys.VELA_HF_MODEL_MANIFEST_URL)
+    orig_api_key = config.get(env_keys.VELA_API_KEY)
     orig_service = None
     main_mod = None
     try:
         if not orig_db_url:
             os.environ[env_keys.DATABASE_URL] = "sqlite:///:memory:"
+        smoke_api_key = "vela-hf09-smoke-test-key"
+        os.environ[env_keys.VELA_API_KEY] = smoke_api_key
 
         from agent import main as main_mod
         from utils.model_manifest import ModelManifestService
@@ -132,21 +171,37 @@ def run_validation() -> dict:
         unauth = client.get("/api/models/manifest")
         assert unauth.status_code in (401, 403)
 
-        auth_headers = {"Authorization": f"Bearer {config.get(env_keys.VELA_API_KEY, 'vela5012')}"}
+        auth_headers = {"Authorization": f"Bearer {smoke_api_key}"}
         resp = client.get("/api/models/manifest", headers=auth_headers)
         assert resp.status_code == 200, f"Backend manifest failed: {resp.status_code} {resp.text}"
         assert resp.headers.get("cache-control") == "max-age=300"
         assert resp.headers.get("etag") == f'"{manifest["tag"]}"'
         backend_models = resp.json()["models"]
-        assert [m["modelId"] for m in backend_models] == [m["modelId"] for m in manifest["models"]]
+        verified_tuples = [
+            (m["modelId"], m["downloadUrl"], m["filename"], m["format"], m["sizeBytes"], m["sha256"])
+            for m in verified_models
+        ]
+        backend_tuples = [
+            (m["modelId"], m["downloadUrl"], m["filename"], m["format"], m["sizeBytes"], m["sha256"])
+            for m in backend_models
+        ]
+        assert backend_tuples == verified_tuples, "Backend manifest metadata mismatch vs verified downloads"
 
         single = client.get("/api/config/on-device-model?model_id=smollm-135m-instruct-q4km", headers=auth_headers)
         assert single.status_code == 200
-        assert single.json()["minRamGb"] >= 6.0
-        assert single.json()["minStorageGb"] >= 3.0
+        single_json = single.json()
+        expected_smol = next(m for m in verified_models if m["modelId"] == "smollm-135m-instruct-q4km")
+        for field in ("modelId", "downloadUrl", "filename", "format", "sizeBytes", "sha256"):
+            assert single_json[field] == expected_smol[field], f"Single-model {field} mismatch"
+        assert single_json["minRamGb"] >= 6.0
+        assert single_json["minStorageGb"] >= 3.0
     finally:
         if main_mod is not None and orig_service is not None:
             main_mod.model_manifest_service = orig_service
+        if orig_api_key is None:
+            os.environ.pop(env_keys.VELA_API_KEY, None)
+        else:
+            os.environ[env_keys.VELA_API_KEY] = orig_api_key
         if orig_env is None:
             os.environ.pop(env_keys.VELA_HF_MODEL_MANIFEST_URL, None)
         else:
