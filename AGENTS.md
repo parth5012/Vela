@@ -61,3 +61,25 @@ The client is agent-driveable on Expo web against a scripted LLM: `python vela_c
    - **Never auto-merge** — every PR requires human merge approval.
    - **Contract violations are merge blockers** — PRs that fail `npm run arch:check` or introduce forbidden imports must not land.
 
+
+## Agent E2E Verification — test like Parth (real servers, real flows)
+
+Do not stop at unit tests or "it compiles". Spin up the actual stack and exercise it.
+
+### Web / full stack (local)
+1. Start backend (real server): `cd backend && uv run uvicorn main:app --reload --host 127.0.0.1 --port 8000` (or the project's normal backend entrypoint; confirm port/health).
+2. Start Expo web client: `cd client && EXPO_PUBLIC_E2E=1 npx expo start --web --port 19006` (or `npm run web`).
+3. Connect client to backend (env/base URL as project expects) and manually test the changed flow end-to-end in browser/Playwright: chat, voice, settings, auth/session, streaming — whatever the feature touches. Verify UI result AND backend/API/DB side effect.
+4. Quick deterministic harness when useful: `python vela_ci.py e2e` (scripted LLM, Playwright). But for real confidence, also run the real servers and click through the flow.
+
+### Android / mobile verification (MANDATORY routing)
+When the feature touches Android/native/mobile:
+- **NEVER spawn/start an Android emulator, ADB server, or install emulator tooling on a Debian/low-RAM worker box.** Not capable.
+- **Only Android device host = Parth's laptop `DESKTOP-IJO3ROS` (T3 environment `0f8b5665-9725-4688-948d-a35d93fddeb9`).**
+- If laptop T3 link is expired/unreachable, ask Parth to re-enable/re-link it (manual unblock). No local fallback.
+- Run on laptop via T3: `t3_environment_links` -> `delegate_task` with `target.environmentId="0f8b5665-9725-4688-948d-a35d93fddeb9"`. On laptop session use `device_open` (hostId/deviceId) + returned `agent-device` CLI for launch/relaunch/tap/text/scroll/screenshot/recording; `device_screenshot` to inspect. `ssh/adb/simctl` only for build/install/logs/port-forward or actions agent-device cannot do.
+- Real flow: start backend on reachable host, start/connect Expo Android/web server as needed, boot/attach simulator on laptop, install/launch app, connect app to backend, then manually test the full user flow (send message, voice, permissions, offline/error states etc.). Capture screenshots/logs.
+
+### Evidence before "done"
+- Show server start + health, the exact flow exercised, pass/fail per step, and screenshots/log/artifact paths.
+- If blocked (laptop offline / device unavailable / missing creds), report BLOCKED with exact reason; do not fake PASS.
