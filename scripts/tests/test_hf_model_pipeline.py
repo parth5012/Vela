@@ -111,6 +111,17 @@ class HfModelPipelineTests(unittest.TestCase):
         with self.assertRaises(pipeline.PipelineError):
             pipeline.validate_catalog_entry(bad_scheme)
 
+        bad_floor = dict(catalog["models"][0], minRamGb=0)
+        with self.assertRaises(pipeline.PipelineError):
+            pipeline.validate_catalog_entry(bad_floor)
+
+        bad_name = dict(catalog["models"][0], name="  ")
+        with self.assertRaises(pipeline.PipelineError):
+            pipeline.validate_catalog_entry(bad_name)
+
+        with self.assertRaises(pipeline.PipelineError):
+            pipeline._clear_stage_dir(Path(tempfile.gettempdir()))
+
     def test_large_artifact_requires_manual_approval(self) -> None:
         catalog = pipeline.load_catalog()
         large = pipeline.select_models(catalog, ["phi-4-mini-instruct-q4km"], select_all=False)
@@ -311,10 +322,14 @@ class HfModelPipelineTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
 
-    def test_strict_remote_licenses_uses_full_apache_and_blocks_llama_placeholder(self) -> None:
+    def test_strict_remote_licenses_uses_full_apache_and_llama_and_blocks_mit_placeholder(self) -> None:
         catalog = pipeline.load_catalog()
         smol = pipeline.select_models(catalog, ["smollm-135m-instruct-q4km"], select_all=False)[0]
         llama = pipeline.select_models(catalog, ["llama-3-2-1b-instruct-q4km"], select_all=False)[0]
+        unbacked_mit = dict(
+            pipeline.select_models(catalog, ["phi-4-mini-instruct-q4km"], select_all=False)[0],
+            licenseFiles={},
+        )
         with tempfile.TemporaryDirectory() as tmp:
             smol_dir = Path(tmp) / "smol"
             smol_dir.mkdir()
@@ -326,9 +341,17 @@ class HfModelPipelineTests(unittest.TestCase):
 
             llama_dir = Path(tmp) / "llama"
             llama_dir.mkdir()
+            llama_written = pipeline.materialize_legal_files(
+                llama, llama_dir, fetch_remote_licenses=False, strict_remote_licenses=True
+            )
+            self.assertIn("LLAMA 3.2 COMMUNITY LICENSE AGREEMENT", llama_written["LICENSE"])
+            self.assertIn("Acceptable Use Policy", llama_written["USE_POLICY"])
+
+            mit_dir = Path(tmp) / "mit"
+            mit_dir.mkdir()
             with self.assertRaises(pipeline.PipelineError):
                 pipeline.materialize_legal_files(
-                    llama, llama_dir, fetch_remote_licenses=False, strict_remote_licenses=True
+                    unbacked_mit, mit_dir, fetch_remote_licenses=False, strict_remote_licenses=True
                 )
 
     def test_merge_sha256sums_preserves_retained_files_and_publish_checks_merged_cap(self) -> None:

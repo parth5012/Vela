@@ -24,6 +24,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -35,6 +37,8 @@ DEFAULT_CATALOG_PATH = ROOT / "scripts" / "hf_models_catalog.json"
 DEFAULT_STAGE_DIR = ROOT / ".tmp" / "hf-repo-stage"
 DEFAULT_CACHE_DIR = ROOT / ".tmp" / "hf-cache"
 APACHE_2_LICENSE_PATH = ROOT / "scripts" / "licenses" / "Apache-2.0.txt"
+LLAMA_32_LICENSE_PATH = ROOT / "scripts" / "licenses" / "Llama-3.2-LICENSE.txt"
+LLAMA_32_USE_POLICY_PATH = ROOT / "scripts" / "licenses" / "Llama-3.2-USE_POLICY.txt"
 
 GIB = 1024 * 1024 * 1024
 MANUAL_APPROVAL_BYTES = 1 * GIB
@@ -175,6 +179,21 @@ def validate_catalog_entry(entry: dict[str, Any]) -> None:
 
     if entry.get("attributionRequired") and not (entry.get("attributionText") or "").strip():
         raise PipelineError(f"{model_id}: attributionRequired=true requires non-empty attributionText")
+
+    for text_field in ("name", "description"):
+        val = entry.get(text_field)
+        if not isinstance(val, str) or not val.strip():
+            raise PipelineError(f"{model_id}: {text_field} must be a non-empty string")
+
+    for floor_field in ("minRamGb", "minStorageGb", "recommendedRamGb"):
+        val = entry.get(floor_field)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+            raise PipelineError(f"{model_id}: {floor_field} must be a positive number, got {val!r}")
+
+    if float(entry["recommendedRamGb"]) < float(entry["minRamGb"]):
+        raise PipelineError(
+            f"{model_id}: recommendedRamGb ({entry['recommendedRamGb']}) < minRamGb ({entry['minRamGb']})"
+        )
 
 
 def select_models(catalog: dict[str, Any], model_ids: list[str] | None, select_all: bool) -> list[dict[str, Any]]:
@@ -319,6 +338,8 @@ def materialize_legal_files(
         lic = model["license"]
         if lic == "Apache-2.0" and APACHE_2_LICENSE_PATH.is_file():
             content = APACHE_2_LICENSE_PATH.read_text(encoding="utf-8")
+        elif lic == "llama3.2" and LLAMA_32_LICENSE_PATH.is_file():
+            content = LLAMA_32_LICENSE_PATH.read_text(encoding="utf-8")
         elif strict_remote_licenses:
             raise PipelineError(
                 f"{model['modelId']}: --publish requires complete LICENSE text (placeholder fallback forbidden)"
@@ -339,12 +360,16 @@ def materialize_legal_files(
             (model_dir / "NOTICE").write_text(LLAMA_32_NOTICE, encoding="utf-8")
             written["NOTICE"] = LLAMA_32_NOTICE
         if "USE_POLICY" not in written:
-            if strict_remote_licenses:
+            if LLAMA_32_USE_POLICY_PATH.is_file():
+                use_policy = LLAMA_32_USE_POLICY_PATH.read_text(encoding="utf-8")
+            elif strict_remote_licenses:
                 raise PipelineError(
                     f"{model['modelId']}: --publish requires complete USE_POLICY text (placeholder fallback forbidden)"
                 )
-            (model_dir / "USE_POLICY").write_text(LLAMA_32_USE_POLICY_REF, encoding="utf-8")
-            written["USE_POLICY"] = LLAMA_32_USE_POLICY_REF
+            else:
+                use_policy = LLAMA_32_USE_POLICY_REF
+            (model_dir / "USE_POLICY").write_text(use_policy, encoding="utf-8")
+            written["USE_POLICY"] = use_policy
 
     return written
 
@@ -548,8 +573,14 @@ def merge_sha256sums(existing_text: str | None, staged_lines: list[str], updated
 
 def _clear_stage_dir(stage_dir: Path) -> None:
     resolved = stage_dir.resolve()
-    if resolved in (Path("/"), ROOT.resolve()):
-        raise PipelineError(f"Refusing to clear unsafe stage_dir: {resolved}")
+    allowed_roots = (
+        (ROOT / ".tmp").resolve(),
+        Path(tempfile.gettempdir()).resolve(),
+    )
+    if not any(resolved != base and resolved.is_relative_to(base) for base in allowed_roots):
+        raise PipelineError(
+            f"Refusing to clear stage_dir outside .tmp or system temp directory: {resolved}"
+        )
     if resolved.exists():
         shutil.rmtree(resolved)
     resolved.mkdir(parents=True, exist_ok=True)
@@ -740,9 +771,12 @@ def publish_to_huggingface(
     (stage_dir / "SHA256SUMS").write_text(merged_sums, encoding="utf-8")
 
     # Root README should reflect all active models across prior + newly staged catalog entries.
-    prior_ids = {m["modelId"] for m in (existing_manifest.get("models") or [])} if existing_manifest else set()
-    active_ids = prior_ids | selected_ids
-    active_catalog_models = [m for m in catalog["models"] if m["modelId"] in active_ids]
+    prior_models = (existing_manifest.get("models") or []) if existing_manifest else []
+    by_id: dict[str, dict[str, Any]] = {m["modelId"]: dict(m) for m in prior_models}
+    for m in catalog["models"]:
+        if m["modelId"] in by_id or m["modelId"] in selected_ids:
+            by_id[m["modelId"]] = dict(m)
+    active_catalog_models = list(by_id.values())
     (stage_dir / "README.md").write_text(render_root_readme(repo_id, active_catalog_models), encoding="utf-8")
 
     binary_suffixes = tuple(FORMAT_EXTENSIONS.values())
@@ -784,7 +818,24 @@ def publish_to_huggingface(
     for item in manifest["models"]:
         if item["modelId"] not in selected_ids:
             continue
-        probe = probe_fn(item["downloadUrl"])
+        probe: dict[str, Any] = {"status": 0, "sizeBytes": None, "etag": ""}
+        for attempt in range(3):
+            try:
+                probe = probe_fn(item["downloadUrl"])
+            except PipelineError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            if (
+                probe.get("sizeBytes") == item["sizeBytes"]
+                and SHA256_RE.match(probe.get("etag") or "")
+                and probe.get("etag") == item["sha256"]
+            ):
+                break
+            if attempt < 2:
+                time.sleep(0.25 * (attempt + 1))
+
         if probe["sizeBytes"] is None or probe["sizeBytes"] != item["sizeBytes"]:
             raise PipelineError(
                 f"Remote pre-flight size mismatch for {item['downloadUrl']}: "
@@ -795,6 +846,17 @@ def publish_to_huggingface(
                 f"Remote pre-flight SHA-256 mismatch for {item['downloadUrl']}: "
                 f"expected {item['sha256']}, got {probe['etag']!r}"
             )
+
+    sums_by_rel = {
+        rel: digest
+        for raw in merged_sums.splitlines()
+        if "  " in raw.strip()
+        for digest, rel in [raw.strip().split("  ", 1)]
+    }
+    for item in manifest["models"]:
+        rel = f"models/{item['modelId']}/{item['filename']}"
+        if sums_by_rel.get(rel) != item["sha256"]:
+            raise PipelineError(f"SHA256SUMS mismatch for {rel}: expected {item['sha256']}, got {sums_by_rel.get(rel)!r}")
 
     manifest_path = stage_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
