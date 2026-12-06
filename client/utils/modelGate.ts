@@ -280,7 +280,11 @@ export async function fetchRemoteModelConfig(
     if (response.ok) {
       const data = await response.json();
       const isValidHex64 = typeof data?.sha256 === 'string' && /^[a-fA-F0-9]{64}$/.test(data.sha256);
-      const isValidHttps = typeof data?.downloadUrl === 'string' && data.downloadUrl.startsWith('https://');
+      const isValidHttps =
+        typeof data?.downloadUrl === 'string' &&
+        data.downloadUrl.startsWith('https://') &&
+        !data.downloadUrl.includes('/resolve/main/') &&
+        !data.downloadUrl.includes('..');
       const isValidSize = typeof data?.sizeBytes === 'number' && data.sizeBytes > 0;
       const isValidFormat = ['litertlm', 'task', 'gguf', 'cact'].includes(data?.format);
       const isValidModelId = typeof data?.modelId === 'string' && data.modelId.trim().length > 0;
@@ -448,8 +452,7 @@ export function checkNetworkDownloadAllowed(
  * checks are not integrity checks. If the provider is missing or throws,
  * verification fails closed (returns `false`).
  *
- * Note: not yet called by the download path — wiring post-download
- * verification into `ResumableModelDownloader` is tracked separately.
+ * Called by `verifyDownloadedModelArtifact` on every model download.
  */
 export async function verifyArtifactIntegrity(
   fileUri: string,
