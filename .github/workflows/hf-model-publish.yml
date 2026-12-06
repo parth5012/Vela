@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hf-model-publish
+  cancel-in-progress: false
+
 jobs:
   validate-and-stage:
     name: Validate Catalog & Dry-Run Stage

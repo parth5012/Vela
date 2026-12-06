@@ -172,7 +172,7 @@ The root `manifest.json` is the single catalog consumed by the Vela backend (HF-
 | `sha256` | `string` | Yes | `ModelArtifactConfig.sha256` | 64-char lowercase hex (`^[a-f0-9]{64}$`); matches HF LFS OID & `SHA256SUMS` |
 | `contextSize` | `integer \| null` | Yes | `LocalModelSpec.contextSize` | Native/recommended max context tokens (e.g. `8192`), or `null` if unspecified |
 | `minRamGb` | `number` | Yes | `ModelArtifactConfig.minRamGb` | Minimum RAM floor in GiB (`> 0`; see compatibility note below) |
-| `minStorageGb` | `number` | Yes | `ModelArtifactConfig.minStorageGb` | Minimum free storage in GiB (`>= ceil(sizeBytes * 1.2 / GiB)`) |
+| `minStorageGb` | `number` | Yes | `ModelArtifactConfig.minStorageGb` | Minimum free storage in GiB (`> 0`, recommended `>= round(sizeBytes * 1.2 / GiB, 1)`, minimum `0.5` GiB) |
 | `recommendedRamGb` | `number` | Yes | `ramDetection.ts` tiering | Recommended device RAM in GiB (`>= minRamGb`) |
 | `license` | `string` | Yes | HF-01 policy | SPDX ID or canonical license key (`"Apache-2.0"`, `"MIT"`, `"llama3.2"`) |
 | `attributionRequired` | `boolean` | Yes | HF-01 policy | `true` for licenses with required notice (e.g. Llama 3.2) |
