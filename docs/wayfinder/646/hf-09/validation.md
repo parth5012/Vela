@@ -16,9 +16,9 @@
 | **Gated / Inaccessible Repo Exclusion** | `LiquidAI/LFM-1.7B-GGUF`, `LiquidAI/LFM-D1-GGUF` | Both returned HTTP `401` and are excluded from `manifest.json` and `scripts/hf_models_catalog.json` |
 | **Live Backend Round-Trip** | `ModelManifestService` -> `TestClient` (`/api/models/manifest`, `/api/config/on-device-model`) | Unauthenticated returns `403`; authenticated returns `200`, `Cache-Control: max-age=300`, `ETag: "v1.0.0"`, `minRamGb >= 6.0`, `minStorageGb >= 3.0` |
 | **Playwright E2E UI Smoke** | `npx playwright test e2e/ui/specs/{local-ai,setup,settings}.spec.ts` | **11/11 passed** (`1.9m`) against live FastAPI + Expo web |
-| **Pipeline Unit & Dry-Run Suite** | `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v` | **9/9 passed** |
+| **Pipeline Unit & Dry-Run Suite** | `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v` | **11/11 passed** |
 | **Client Typecheck, Lint, Arch & Jest** | `tsc --noEmit`, `arch:check`, `eslint`, `jest --coverage --maxWorkers=2` | `tsc` clean, 0 arch violations (319 modules), 0 eslint errors, **170/170 Jest suites passed** (1,941 passed, 1 pre-existing skipped) |
-| **Backend CI Stack** | `python3 vela_ci.py ci --stack backend --ruff-base wf/646-654-hosting-docs` | Green (`pytest` + `ruff` + `bugs`) |
+| **Backend CI Stack** | `python3 vela_ci.py ci --stack backend --ruff-base wf/646-654-hosting-docs` (diff vs parent stacked leg) | Green (`pytest` + `scripts-tests` + `ruff` + `bugs`) |
 
 ## 2. What Was NOT Tested (Explicit Gaps & Environment Limits)
 
