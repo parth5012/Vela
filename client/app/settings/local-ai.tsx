@@ -789,6 +789,11 @@ export default function LocalAiScreen() {
                 <Text style={{ color: colors.textDark, fontSize: sizes.sub - 1, marginTop: 4, fontFamily: 'monospace' }}>
                   {model.filename}
                 </Text>
+                {model.attributionRequired && model.attributionText ? (
+                  <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, marginTop: 2 }}>
+                    {model.attributionText}
+                  </Text>
+                ) : null}
                 {model.format === 'cact' && !needleHasNative ? (
                   <Text style={{ color: '#fb923c', fontSize: sizes.sub - 1, marginTop: 4, fontWeight: '600' }}>
                     Mock fallback active — loading is blocked until the native library is packaged.

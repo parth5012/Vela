@@ -1633,10 +1633,9 @@ export default function ChatScreen() {
       // Warn/Prompt about cellular if wifiOnlyDownload is active
       const downloadModel = async () => {
         setConnectionMode('local');
+        const modelDir = `${FileSystem.documentDirectory}models/`;
+        const modelUri = `${modelDir}${selectedModel.filename}`;
         try {
-          const modelDir = `${FileSystem.documentDirectory}models/`;
-          const modelUri = `${modelDir}${selectedModel.filename}`;
-
           // Ensure models directory exists
           const dirInfo = await FileSystem.getInfoAsync(modelDir);
           if (!dirInfo.exists) {
@@ -1699,6 +1698,7 @@ export default function ChatScreen() {
           }
         } catch (downloadError: any) {
           console.error('[handleToggleLocalMode] Download failed:', downloadError);
+          await FileSystem.deleteAsync(modelUri, { idempotent: true }).catch(() => undefined);
           setLocalModelDownloadProgress(null);
           const fallbackMode: ConnectionMode = useConfigStore.getState().cloudApiKeys?.[useConfigStore.getState().activeCloudProvider || 'gemini']
             ? 'cloud'

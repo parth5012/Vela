@@ -2,7 +2,7 @@
  * Streaming RFC 6234 SHA-256 implementation for constant-memory hashing of
  * multi-gigabyte model files via `expo-file-system` `FileHandle.readBytes`.
  */
-import { File } from 'expo-file-system';
+import { File, FileMode } from 'expo-file-system';
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -143,7 +143,7 @@ export async function hashLocalFileSha256(fileUri: string): Promise<string> {
     throw new Error('Streaming file hasher unavailable: expo-file-system File API missing');
   }
   const file = new File(fileUri);
-  const handle = file.open();
+  const handle = file.open(FileMode?.ReadOnly);
   const hasher = new Sha256();
   let chunks = 0;
   try {
