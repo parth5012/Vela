@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CATALOG_PATH = ROOT / "scripts" / "hf_models_catalog.json"
 DEFAULT_STAGE_DIR = ROOT / ".tmp" / "hf-repo-stage"
 DEFAULT_CACHE_DIR = ROOT / ".tmp" / "hf-cache"
+APACHE_2_LICENSE_PATH = ROOT / "scripts" / "licenses" / "Apache-2.0.txt"
 
 GIB = 1024 * 1024 * 1024
 MANUAL_APPROVAL_BYTES = 1 * GIB
@@ -316,7 +317,13 @@ def materialize_legal_files(
 
     if "LICENSE" not in written:
         lic = model["license"]
-        if lic == "llama3.2":
+        if lic == "Apache-2.0" and APACHE_2_LICENSE_PATH.is_file():
+            content = APACHE_2_LICENSE_PATH.read_text(encoding="utf-8")
+        elif strict_remote_licenses:
+            raise PipelineError(
+                f"{model['modelId']}: --publish requires complete LICENSE text (placeholder fallback forbidden)"
+            )
+        elif lic == "llama3.2":
             content = LLAMA_32_LICENSE_REF
         elif lic == "MIT":
             content = f"MIT License\n\nUpstream repository: https://huggingface.co/{model['baseModel']}\n"
@@ -328,10 +335,16 @@ def materialize_legal_files(
         written["LICENSE"] = content
 
     if model["license"] == "llama3.2":
-        (model_dir / "NOTICE").write_text(LLAMA_32_NOTICE, encoding="utf-8")
-        (model_dir / "USE_POLICY").write_text(LLAMA_32_USE_POLICY_REF, encoding="utf-8")
-        written["NOTICE"] = LLAMA_32_NOTICE
-        written["USE_POLICY"] = LLAMA_32_USE_POLICY_REF
+        if "NOTICE" not in written:
+            (model_dir / "NOTICE").write_text(LLAMA_32_NOTICE, encoding="utf-8")
+            written["NOTICE"] = LLAMA_32_NOTICE
+        if "USE_POLICY" not in written:
+            if strict_remote_licenses:
+                raise PipelineError(
+                    f"{model['modelId']}: --publish requires complete USE_POLICY text (placeholder fallback forbidden)"
+                )
+            (model_dir / "USE_POLICY").write_text(LLAMA_32_USE_POLICY_REF, encoding="utf-8")
+            written["USE_POLICY"] = LLAMA_32_USE_POLICY_REF
 
     return written
 
@@ -515,7 +528,8 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
 
 
 def merge_sha256sums(existing_text: str | None, staged_lines: list[str], updated_model_ids: set[str]) -> str:
-    """Merge staged `SHA256SUMS` lines with existing remote lines for untouched models."""
+    """Merge staged `SHA256SUMS` lines with existing remote lines, keeping retained files."""
+    del updated_model_ids  # Retained remote files under updated modelIds keep their checksums.
     merged: dict[str, str] = {}
     if existing_text:
         for raw in existing_text.splitlines():
@@ -523,9 +537,6 @@ def merge_sha256sums(existing_text: str | None, staged_lines: list[str], updated
             if not line or "  " not in line:
                 continue
             digest, rel = line.split("  ", 1)
-            parts = rel.split("/")
-            if len(parts) >= 3 and parts[0] == "models" and parts[1] in updated_model_ids:
-                continue
             merged[rel] = f"{digest}  {rel}"
 
     for line in staged_lines:
@@ -693,6 +704,8 @@ def publish_to_huggingface(
     if any(getattr(t, "name", None) == tag for t in (getattr(refs, "tags", None) or [])):
         raise PipelineError(f"Release tag {tag!r} already exists on {repo_id}; bump version tag before publishing")
 
+    head_sha = api.repo_info(repo_id=repo_id, repo_type="model").sha
+
     remote_lfs: dict[str, tuple[str | None, int | None]] = {}
     remote_paths: set[str] = set()
     for entry in api.list_repo_tree(repo_id=repo_id, recursive=True, repo_type="model"):
@@ -706,6 +719,20 @@ def publish_to_huggingface(
     if remote_manifest_text := _load_remote_file_text(api, repo_id, "manifest.json", remote_paths):
         existing_manifest = json.loads(remote_manifest_text)
     existing_sums_text = _load_remote_file_text(api, repo_id, "SHA256SUMS", remote_paths)
+
+    pre_manifest = build_manifest(
+        catalog,
+        selected,
+        tag=tag,
+        revision=head_sha,
+        existing_manifest=existing_manifest,
+    )
+    repo_cap = int(catalog.get("softRepoCapBytes", SOFT_REPO_CAP_BYTES))
+    merged_total_bytes = sum(int(m["sizeBytes"]) for m in pre_manifest["models"])
+    if merged_total_bytes > repo_cap:
+        raise PipelineError(
+            f"Merged repository models sum to {merged_total_bytes} bytes, exceeding soft repo cap {repo_cap}"
+        )
 
     staged_sums_lines = (stage_dir / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     selected_ids = {m["modelId"] for m in selected}
@@ -741,10 +768,11 @@ def publish_to_huggingface(
             repo_type="model",
             operations=operations,
             commit_message=f"chore(models): sync artifacts and cards for {tag}",
+            parent_commit=head_sha,
         )
         artifact_sha = commit_info.oid
     else:
-        artifact_sha = api.repo_info(repo_id=repo_id, repo_type="model").sha
+        artifact_sha = head_sha
 
     manifest = build_manifest(
         catalog,
@@ -776,6 +804,7 @@ def publish_to_huggingface(
         repo_type="model",
         operations=[make_add("manifest.json", manifest_path)],
         commit_message=f"release({tag}): publish manifest pinned to {artifact_sha[:12]}",
+        parent_commit=artifact_sha,
     )
     api.create_tag(repo_id=repo_id, repo_type="model", tag=tag, revision=manifest_commit.oid, exist_ok=False)
     return {

@@ -28,6 +28,7 @@ class _FakeHfApi:
         self.created_tags: list[tuple[str, str, bool]] = []
         self.created_repos: list[str] = []
         self._commit_seq = 0
+        self._head_sha = "f" * 40
         self._tmp = tempfile.TemporaryDirectory()
 
     def close(self) -> None:
@@ -54,13 +55,24 @@ class _FakeHfApi:
         dest.write_text(self.remote_files[filename], encoding="utf-8")
         return str(dest)
 
-    def create_commit(self, repo_id: str, repo_type: str, operations: list[dict[str, str]], commit_message: str) -> SimpleNamespace:
+    def create_commit(
+        self,
+        repo_id: str,
+        repo_type: str,
+        operations: list[dict[str, str]],
+        commit_message: str,
+        parent_commit: str | None = None,
+    ) -> SimpleNamespace:
+        if parent_commit is not None and parent_commit != self._head_sha:
+            raise pipeline.PipelineError(f"Branch moved: expected {parent_commit}, head is {self._head_sha}")
         self._commit_seq += 1
         oid = f"{self._commit_seq:040x}"
+        self._head_sha = oid
         self.commits.append(
             {
                 "oid": oid,
                 "message": commit_message,
+                "parent_commit": parent_commit,
                 "paths": [op["path_in_repo"] for op in operations],
             }
         )
@@ -71,7 +83,7 @@ class _FakeHfApi:
         return SimpleNamespace(oid=oid)
 
     def repo_info(self, repo_id: str, repo_type: str) -> SimpleNamespace:
-        return SimpleNamespace(sha="f" * 40)
+        return SimpleNamespace(sha=self._head_sha)
 
     def create_tag(self, repo_id: str, repo_type: str, tag: str, revision: str, exist_ok: bool) -> None:
         self.created_tags.append((tag, revision, exist_ok))
@@ -298,6 +310,69 @@ class HfModelPipelineTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc, 0)
+
+    def test_strict_remote_licenses_uses_full_apache_and_blocks_llama_placeholder(self) -> None:
+        catalog = pipeline.load_catalog()
+        smol = pipeline.select_models(catalog, ["smollm-135m-instruct-q4km"], select_all=False)[0]
+        llama = pipeline.select_models(catalog, ["llama-3-2-1b-instruct-q4km"], select_all=False)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            smol_dir = Path(tmp) / "smol"
+            smol_dir.mkdir()
+            written = pipeline.materialize_legal_files(
+                smol, smol_dir, fetch_remote_licenses=False, strict_remote_licenses=True
+            )
+            self.assertIn("Apache License", written["LICENSE"])
+            self.assertGreater(len(written["LICENSE"]), 5000)
+
+            llama_dir = Path(tmp) / "llama"
+            llama_dir.mkdir()
+            with self.assertRaises(pipeline.PipelineError):
+                pipeline.materialize_legal_files(
+                    llama, llama_dir, fetch_remote_licenses=False, strict_remote_licenses=True
+                )
+
+    def test_merge_sha256sums_preserves_retained_files_and_publish_checks_merged_cap(self) -> None:
+        existing = "aaaa  models/smollm-135m-instruct-q4km/old.gguf\n"
+        staged = ["bbbb  models/smollm-135m-instruct-q4km/new.gguf"]
+        merged = pipeline.merge_sha256sums(existing, staged, {"smollm-135m-instruct-q4km"})
+        self.assertIn("aaaa  models/smollm-135m-instruct-q4km/old.gguf", merged)
+        self.assertIn("bbbb  models/smollm-135m-instruct-q4km/new.gguf", merged)
+
+        catalog = dict(pipeline.load_catalog(), softRepoCapBytes=120_000_000)
+        needle = pipeline.select_models(catalog, ["needle3-20layer-cact"], select_all=False)[0]
+        smol = pipeline.select_models(catalog, ["smollm-135m-instruct-q4km"], select_all=False)[0]
+        prior_manifest = pipeline.build_manifest(catalog, [needle], tag="v1.0.0", revision="a" * 40)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            pipeline.stage_repository(
+                catalog=catalog,
+                selected=[smol],
+                stage_dir=stage,
+                cache_dir=Path(tmp) / "cache",
+                tag="v1.1.0",
+                revision="0" * 40,
+                fetch_weights=False,
+                verify_upstream=False,
+                fetch_remote_licenses=False,
+            )
+            fake_api = _FakeHfApi(
+                remote_files={"manifest.json": json.dumps(prior_manifest)},
+                existing_tags=["v1.0.0"],
+            )
+            try:
+                with self.assertRaises(pipeline.PipelineError):
+                    pipeline.publish_to_huggingface(
+                        catalog=catalog,
+                        selected=[smol],
+                        stage_dir=stage,
+                        tag="v1.1.0",
+                        create_repo_if_missing=True,
+                        api_override=fake_api,
+                    )
+                self.assertEqual(len(fake_api.commits), 0)
+            finally:
+                fake_api.close()
 
 
 if __name__ == "__main__":
