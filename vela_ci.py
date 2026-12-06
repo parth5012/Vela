@@ -336,6 +336,11 @@ def build_steps(stack: str, *, ruff_base: str = DEFAULT_RUFF_BASE) -> list[Step]
                 env=BACKEND_ENV,
             ),
             Step(
+                name="scripts-tests",
+                cmd=[sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_*.py"],
+                cwd=ROOT,
+            ),
+            Step(
                 name="ruff",
                 # A subprocess (not an inline call) so the run is logged and
                 # summarized exactly like every other step. See run_ruff_changed
