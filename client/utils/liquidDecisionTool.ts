@@ -1,12 +1,22 @@
 import { useConfigStore } from '../store/useConfigStore';
+import { useDecisionResultsStore } from '../store/useDecisionResultsStore';
 import type {
   LiquidDecisionCostEstimate,
+  LiquidDecisionErrorEnvelope,
+  LiquidDecisionParsedEnvelope,
   LiquidDecisionResponse,
+  LiquidDecisionToolEnvelope,
   LiquidMediaInput,
   LiquidMediaSpec,
   LiquidQuestion,
   LiquidSystemOneRequest,
 } from '../types/liquidDecisions';
+
+export type {
+  LiquidDecisionErrorEnvelope,
+  LiquidDecisionParsedEnvelope,
+  LiquidDecisionToolEnvelope,
+};
 import {
   ensureDecisionConsent,
   type DecisionConsentHandler,
@@ -18,34 +28,6 @@ import {
   runCloudLiquidDecision,
   validateAndPrepareDecisionRequest,
 } from './providers/liquidDecisions';
-
-export interface LiquidDecisionToolEnvelope {
-  ok: true;
-  executionId?: string;
-  mode: 'cloud' | 'local';
-  model: string;
-  estimate: LiquidDecisionCostEstimate;
-  questions: Record<string, LiquidQuestion>;
-  stateSummary?: string;
-  response: LiquidDecisionResponse;
-  executedAt: string;
-}
-
-let nextDecisionExecutionSeq = 1;
-export function nextLiquidDecisionExecutionId(): string {
-  return `dec_${Date.now()}_${nextDecisionExecutionSeq++}`;
-}
-
-export interface LiquidDecisionErrorEnvelope {
-  ok: false;
-  error: string;
-  blockedByConsent?: boolean;
-  errorType?: string;
-}
-
-export type LiquidDecisionParsedEnvelope =
-  | LiquidDecisionToolEnvelope
-  | LiquidDecisionErrorEnvelope;
 
 export interface LiquidDecisionExecutionResult {
   success: boolean;
@@ -59,6 +41,7 @@ export interface LiquidDecisionToolDeps {
   runLocal?: typeof runLocalDecision;
   consentHandler?: DecisionConsentHandler;
   signal?: AbortSignal;
+  onCancel?: () => void;
   getConfig?: () => {
     connectionMode: 'server' | 'local' | 'cloud';
     liquidApiKey: string;
@@ -378,7 +361,8 @@ export function formatLiquidDecisionCallTag(
     .replace(/"/g, '\\"')
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e');
-  return `<call:liquid_decision input="${escapedInput}">${outputJson}</call:liquid_decision>`;
+  const safeOutputJson = outputJson.replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `<call:liquid_decision input="${escapedInput}">${safeOutputJson}</call:liquid_decision>`;
 }
 
 export function parseLiquidDecisionEnvelope(
@@ -389,9 +373,26 @@ export function parseLiquidDecisionEnvelope(
   const tryParse = (candidate: string): LiquidDecisionParsedEnvelope | null => {
     try {
       const parsed = JSON.parse(candidate);
-      if (parsed && typeof parsed === 'object' && typeof parsed.ok === 'boolean') {
-        return parsed as LiquidDecisionParsedEnvelope;
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.ok !== 'boolean') {
+        return null;
       }
+      if (parsed.ok === true) {
+        if (
+          !parsed.response ||
+          typeof parsed.response !== 'object' ||
+          !parsed.response.answers ||
+          typeof parsed.response.answers !== 'object' ||
+          !parsed.estimate ||
+          typeof parsed.estimate !== 'object'
+        ) {
+          return null;
+        }
+        return parsed as LiquidDecisionToolEnvelope;
+      }
+      if (typeof parsed.error !== 'string') {
+        return null;
+      }
+      return parsed as LiquidDecisionErrorEnvelope;
     } catch {
       // ignore non-JSON prose
     }
@@ -409,10 +410,52 @@ export function parseLiquidDecisionEnvelope(
   return null;
 }
 
+function extractSourceText(state: LiquidSystemOneRequest['state']): string | undefined {
+  if (typeof state === 'string') return state;
+  if (Array.isArray(state)) {
+    const texts = state
+      .filter((p): p is { type: 'text'; text: string } => p?.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text);
+    return texts.length > 0 ? texts.join('\n') : undefined;
+  }
+  return undefined;
+}
+
+function extractSourceImages(request: LiquidSystemOneRequest): string[] | undefined {
+  const uris: string[] = [];
+  if (Array.isArray(request.images)) {
+    for (const item of request.images) {
+      if (typeof item === 'string') {
+        uris.push(item);
+      } else if (item && typeof item === 'object' && item.base64 && item.content_type) {
+        uris.push(`data:${item.content_type};base64,${item.base64}`);
+      }
+    }
+  }
+  if (Array.isArray(request.state)) {
+    for (const part of request.state) {
+      if (part?.type === 'image_url' && typeof part.image_url?.url === 'string') {
+        uris.push(part.image_url.url);
+      }
+    }
+  }
+  return uris.length > 0 ? uris : undefined;
+}
+
 export async function executeLiquidDecisionTool(
   rawArgs: Record<string, unknown>,
   deps: LiquidDecisionToolDeps = {}
 ): Promise<LiquidDecisionExecutionResult> {
+  let execId: string | null = null;
+  const execController = new AbortController();
+  const onParentAbort = () => execController.abort();
+  if (deps.signal) {
+    if (deps.signal.aborted) {
+      execController.abort();
+    } else {
+      deps.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
   try {
     const {
       cfg,
@@ -425,6 +468,18 @@ export async function executeLiquidDecisionTool(
       questionTypes,
     } = prepareAndEstimateDecisionArgs(rawArgs, deps);
 
+    execId = useDecisionResultsStore.getState().startExecution({
+      mode: executionMode,
+      model: payload.model,
+      questionCount: questionEntries.length,
+      questionTypes,
+      estimate,
+      onCancel: () => {
+        execController.abort();
+        deps.onCancel?.();
+      },
+    });
+
     const consent = await ensureDecisionConsent(
       {
         executionMode,
@@ -434,14 +489,16 @@ export async function executeLiquidDecisionTool(
         questionTypes,
       },
       deps.consentHandler,
-      deps.signal
+      execController.signal
     );
 
-    if (!consent.approved || deps.signal?.aborted) {
+    if (!consent.approved || execController.signal.aborted) {
+      const reason = consent.reason || 'Decision execution cancelled by user.';
+      useDecisionResultsStore.getState().failExecution(execId, 'cancelled', reason);
       const envelope: LiquidDecisionErrorEnvelope = {
         ok: false,
         blockedByConsent: true,
-        error: consent.reason || 'Decision execution cancelled by user.',
+        error: reason,
         errorType: 'consent_denied',
       };
       return {
@@ -452,11 +509,10 @@ export async function executeLiquidDecisionTool(
       };
     }
 
-    const executionId = nextLiquidDecisionExecutionId();
     const response =
       executionMode === 'local'
         ? await (deps.runLocal ?? runLocalDecision)(payload, payload.model, {
-            signal: deps.signal,
+            signal: execController.signal,
           })
         : await (deps.runCloud ?? runCloudLiquidDecision)({
             apiKey: cfg.liquidApiKey,
@@ -464,12 +520,29 @@ export async function executeLiquidDecisionTool(
             request: payload,
             imageSpecs,
             audioSpecs,
-            signal: deps.signal,
+            signal: execController.signal,
           });
+
+    if (execController.signal.aborted) {
+      const reason = 'Decision execution cancelled.';
+      useDecisionResultsStore.getState().failExecution(execId, 'cancelled', reason);
+      const envelope: LiquidDecisionErrorEnvelope = {
+        ok: false,
+        blockedByConsent: true,
+        error: reason,
+        errorType: 'AbortError',
+      };
+      return {
+        success: false,
+        blockedByConsent: true,
+        output: JSON.stringify(envelope),
+        envelope,
+      };
+    }
 
     const envelope: LiquidDecisionToolEnvelope = {
       ok: true,
-      executionId,
+      executionId: execId,
       mode: executionMode,
       model: response.model || payload.model,
       estimate,
@@ -479,21 +552,37 @@ export async function executeLiquidDecisionTool(
       executedAt: new Date().toISOString(),
     };
 
+    useDecisionResultsStore.getState().completeExecution(execId, envelope, {
+      sourceText: extractSourceText(payload.state),
+      sourceImages: extractSourceImages(payload),
+    });
+
     return {
       success: true,
       output: JSON.stringify(envelope),
       envelope,
     };
   } catch (err: any) {
+    const errMessage = err?.message || String(err);
+    const wasAborted = Boolean(execController.signal.aborted || err?.name === 'AbortError');
+    if (execId) {
+      useDecisionResultsStore
+        .getState()
+        .failExecution(execId, wasAborted ? 'cancelled' : 'error', errMessage);
+    }
     const envelope: LiquidDecisionErrorEnvelope = {
       ok: false,
-      error: err?.message || String(err),
+      ...(wasAborted ? { blockedByConsent: true } : {}),
+      error: errMessage,
       errorType: err?.name || 'LiquidDecisionError',
     };
     return {
       success: false,
+      ...(wasAborted ? { blockedByConsent: true } : {}),
       output: JSON.stringify(envelope),
       envelope,
     };
+  } finally {
+    deps.signal?.removeEventListener('abort', onParentAbort);
   }
 }
