@@ -243,3 +243,26 @@ export interface LiquidDecisionCostEstimate {
   isLargeInput: boolean;
   warnings: string[];
 }
+
+export interface LiquidDecisionToolEnvelope {
+  ok: true;
+  executionId?: string;
+  mode: 'cloud' | 'local';
+  model: string;
+  estimate: LiquidDecisionCostEstimate;
+  questions: Record<string, LiquidQuestion>;
+  stateSummary?: string;
+  response: LiquidDecisionResponse;
+  executedAt: string;
+}
+
+export interface LiquidDecisionErrorEnvelope {
+  ok: false;
+  error: string;
+  blockedByConsent?: boolean;
+  errorType?: string;
+}
+
+export type LiquidDecisionParsedEnvelope =
+  | LiquidDecisionToolEnvelope
+  | LiquidDecisionErrorEnvelope;

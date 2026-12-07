@@ -67,7 +67,12 @@ import { streamCloudResponse } from '../utils/providers';
 import { buildContextMessages } from '../utils/providers/context';
 import { buildLocalPromptBlock } from '../utils/standalonePrompt';
 import { buildVercelCloudTools } from '../utils/cloudTools';
-import { formatLiquidDecisionCallTag } from '../utils/liquidDecisionTool';
+import {
+  formatLiquidDecisionCallTag,
+  parseLiquidDecisionEnvelope,
+} from '../utils/liquidDecisionTool';
+import { LiquidDecisionCard } from '../components/chat/LiquidDecisionCard';
+import { useDecisionResultsStore } from '../store/useDecisionResultsStore';
 import { saveMemory, deleteMemory } from '../db/memoryRepository';
 import { filterAvailable } from '../utils/toolRegistry';
 import { isSkillCommand, SKILL_PROMPTS, SKILL_METADATA } from '../utils/skillPrompts';
@@ -329,7 +334,7 @@ export const streamCloudChatResponse = async (
                     ? pendingDecisionArgsQueue.splice(idx, 1)[0]
                     : (pendingDecisionArgsQueue.shift() ?? {});
               }
-              if (res.result?.success && res.result?.output) {
+              if (res.result?.output) {
                 streamController.appendChunk(
                   threadId,
                   `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
@@ -1772,6 +1777,60 @@ export default function ChatScreen() {
     const isClosed = segment.isClosed;
     const hasChildren = segment.children && segment.children.length > 0;
     const isThoughtOrIntent = segment.type === 'thought' || segment.type === 'intent';
+
+    if (segment.type === 'tool_call' && segment.name === 'liquid_decision') {
+      const extractSegmentText = (seg: any): string => {
+        if (!seg) return '';
+        if (typeof seg.content === 'string' && seg.content) return seg.content;
+        if (Array.isArray(seg.children)) {
+          return seg.children.map(extractSegmentText).join('');
+        }
+        return '';
+      };
+      const rawBody = extractSegmentText(segment);
+      const parsedEnvelope = rawBody
+        ? parseLiquidDecisionEnvelope(rawBody)
+        : null;
+      const activeExec = useDecisionResultsStore.getState().activeExecution;
+      const sessionMatch =
+        parsedEnvelope && parsedEnvelope.ok
+          ? useDecisionResultsStore
+              .getState()
+              .results.find((r) => r.envelope.executedAt === parsedEnvelope.executedAt)
+          : undefined;
+      const cardStatus = !isClosed
+        ? 'evaluating'
+        : parsedEnvelope?.ok
+        ? 'completed'
+        : parsedEnvelope?.blockedByConsent
+        ? 'cancelled'
+        : 'error';
+      return (
+        <View key={idx} style={{ marginVertical: 4 }}>
+          <LiquidDecisionCard
+            status={cardStatus}
+            envelope={parsedEnvelope && parsedEnvelope.ok ? parsedEnvelope : null}
+            model={!isClosed ? activeExec?.model : undefined}
+            mode={!isClosed ? activeExec?.mode : undefined}
+            questionCount={!isClosed ? activeExec?.questionCount : undefined}
+            questionTypes={!isClosed ? activeExec?.questionTypes : undefined}
+            sourceText={sessionMatch?.sourceText}
+            sourceImageUri={sessionMatch?.sourceImages?.[0]}
+            errorMessage={
+              parsedEnvelope && !parsedEnvelope.ok ? parsedEnvelope.error : undefined
+            }
+            compact
+            onCancel={
+              !isClosed && activeExec?.status === 'evaluating'
+                ? () => useDecisionResultsStore.getState().cancelExecution(activeExec.id)
+                : undefined
+            }
+            onOpenScreen={() => router.navigate('/decisions')}
+          />
+        </View>
+      );
+    }
+
     // #160: prefer an explicit parser-provided tier, else derive it from the
     // segment's tool name/input against the active safety policy.
     const safetyTier =

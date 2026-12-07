@@ -469,6 +469,12 @@ export default function RootLayout() {
           }}
         />
         <Drawer.Screen
+          name="decisions"
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Drawer.Screen
           name="setup"
           options={{
             headerShown: false,

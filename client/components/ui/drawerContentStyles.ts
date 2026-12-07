@@ -181,8 +181,14 @@ export const styles = StyleSheet.create({
   },
   footer: {
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
     borderTopWidth: 1,
+    maxHeight: 220,
+  },
+  footerScroll: {
+    flexGrow: 0,
+  },
+  footerScrollContent: {
     gap: 4,
   },
   settingsButton: {

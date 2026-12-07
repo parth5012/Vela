@@ -134,6 +134,13 @@ const handleGallery = () => {
   }
 };
 
+const handleDecisions = () => {
+  router.navigate('/decisions');
+  if (typeof navigation.closeDrawer === 'function') {
+    navigation.closeDrawer();
+  }
+};
+
   const sortedThreads = React.useMemo(() => {
     const list = Array.isArray(threads) ? threads : [];
     return [...list].sort((a, b) => {
@@ -253,6 +260,11 @@ const handleGallery = () => {
       </ScrollView>
 
       <View style={[styles.footer, { borderTopColor: colors.border }]}>
+        <ScrollView
+          style={styles.footerScroll}
+          contentContainerStyle={styles.footerScrollContent}
+          showsVerticalScrollIndicator={false}
+        >
         <PressableScale
           scaleTo={PRESS_SCALE.row}
           accessibilityRole="button"
@@ -318,10 +330,19 @@ const handleGallery = () => {
           scaleTo={PRESS_SCALE.row}
           accessibilityRole="button"
           style={styles.settingsButton}
+          onPress={handleDecisions}
+        >
+          <Text style={[styles.settingsButtonText, { color: colors.textMuted }]}>⚡ Decisions</Text>
+        </PressableScale>
+        <PressableScale
+          scaleTo={PRESS_SCALE.row}
+          accessibilityRole="button"
+          style={styles.settingsButton}
           onPress={handleSettings}
         >
           <Text style={[styles.settingsButtonText, { color: colors.textMuted }]}>⚙ Settings</Text>
         </PressableScale>
+        </ScrollView>
       </View>
 
       <ThreadOptionsModal
