@@ -26,6 +26,7 @@ import {
   isLocalLlmDown,
   isStoredModelUsable,
   localModelStorageKey,
+  getLocalModelMmprojFilename,
   LOCAL_MODELS,
   getLoadedModelName,
   subscribeLocalModelLoadedState,
@@ -307,13 +308,20 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
         return;
       }
 
-      // Check space
+      // Check space (including any companion mmproj multimodal projector)
       try {
         const freeBytes = await FileSystem.getFreeDiskStorageAsync();
         if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
         const freeGB = freeBytes / (1024 * 1024 * 1024);
+        const totalExpectedBytes =
+          (selectedModel.sizeBytes ?? 0) + (selectedModel.mmprojSizeBytes ?? 0);
         const sizeMatch = selectedModel.size.match(/([\d.]+)/);
-        const requiredSpace = sizeMatch ? parseFloat(sizeMatch[1]) * 1.2 : 2.0;
+        const requiredSpace =
+          totalExpectedBytes > 0
+            ? (totalExpectedBytes / (1024 * 1024 * 1024)) * 1.2
+            : sizeMatch
+            ? parseFloat(sizeMatch[1]) * 1.2
+            : 2.0;
 
         if (freeGB < requiredSpace) {
           reportError(
@@ -335,6 +343,8 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
         setSharedActiveDownloadModel(targetModelName);
         const modelDir = `${FileSystem.documentDirectory}models/`;
         const modelUri = `${modelDir}${selectedModel.filename}`;
+        const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
+        const mmprojUri = mmprojFilename ? `${modelDir}${mmprojFilename}` : null;
 
         try {
           const dirInfo = await FileSystem.getInfoAsync(modelDir);
@@ -416,23 +426,88 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             });
             if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
 
+            if (selectedModel.mmprojUrl && mmprojUri) {
+              setLocalModelDownloadProgress(0);
+              const mmprojResult = await downloadResumableWithFallback({
+                primaryUrl: selectedModel.mmprojUrl,
+                modelUri: mmprojUri,
+                headers: { Accept: 'application/octet-stream' },
+                onProgress: (downloadProgress) => {
+                  const { totalBytesWritten, totalBytesExpectedToWrite } = downloadProgress;
+                  if (
+                    downloadGenerationRef.current !== generation ||
+                    !isMounted.current ||
+                    totalBytesExpectedToWrite <= 0
+                  ) {
+                    return;
+                  }
+                  const progress = Math.min(
+                    100,
+                    Math.round((totalBytesWritten / totalBytesExpectedToWrite) * 100)
+                  );
+                  setLocalModelDownloadProgress(progress);
+                },
+                onResumableCreated: (resumable) => {
+                  downloadResumableRef.current = resumable;
+                },
+                isAborted: () => downloadGenerationRef.current !== generation || isCancelledRef.current,
+              });
+              if (downloadGenerationRef.current !== generation) {
+                return;
+              }
+              downloadResumableRef.current = null;
+              if (isCancelledRef.current) {
+                isCancelledRef.current = false;
+                setSharedActiveDownloadModel(null);
+                setLocalModelDownloadProgress(null);
+                return;
+              }
+              if (!mmprojResult || mmprojResult.status !== 200) {
+                const status = mmprojResult?.status ?? 'unknown';
+                throw new Error(
+                  `Companion projector (mmproj) download failed with status ${status}.`
+                );
+              }
+              const mmprojInfo = await FileSystem.getInfoAsync(mmprojUri);
+              if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
+              const mmprojBytes =
+                mmprojInfo.exists && 'size' in mmprojInfo ? (mmprojInfo.size as number) : 0;
+              await verifyDownloadedModelArtifact({
+                modelUri: mmprojUri,
+                modelId: `${selectedModel.modelId ?? targetModelName}_mmproj`,
+                storageKey: `${storageKey}_mmproj`,
+                actualBytes: mmprojBytes,
+                expectedBytes: selectedModel.mmprojSizeBytes,
+                expectedSha256: selectedModel.mmprojSha256,
+                hashProvider: options?.hashProvider ?? hashLocalFileSha256,
+              });
+              if (downloadGenerationRef.current !== generation || isCancelledRef.current) return;
+            }
+
             let committed = false;
             const commitPromise = (async () => {
               if (downloadGenerationRef.current !== generation || isCancelledRef.current) {
                 return;
               }
-              await Promise.all([
+              const writes: Promise<void>[] = [
                 AsyncStorage.setItem(storageKey, 'true'),
                 AsyncStorage.setItem(`${storageKey}_path`, modelUri),
-              ]);
+              ];
+              if (mmprojUri) {
+                writes.push(AsyncStorage.setItem(`${storageKey}_mmproj_path`, mmprojUri));
+              }
+              await Promise.all(writes);
               if (downloadGenerationRef.current !== generation || isCancelledRef.current) {
                 await Promise.all([
                   AsyncStorage.removeItem(storageKey),
                   AsyncStorage.removeItem(`${storageKey}_path`),
+                  AsyncStorage.removeItem(`${storageKey}_mmproj_path`),
                 ]);
-                const partial = await FileSystem.getInfoAsync(modelUri);
-                if (partial.exists) {
-                  await FileSystem.deleteAsync(modelUri, { idempotent: true });
+                for (const uri of mmprojUri ? [modelUri, mmprojUri] : [modelUri]) {
+                  const partial = await FileSystem.getInfoAsync(uri);
+                  if (partial.exists) {
+                    await FileSystem.deleteAsync(uri, { idempotent: true });
+                  }
                 }
                 return;
               }
@@ -486,9 +561,11 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           }
           const failureCleanupPromise = (async () => {
             try {
-              const partial = await FileSystem.getInfoAsync(modelUri);
-              if (partial.exists && downloadGenerationRef.current === generation) {
-                await FileSystem.deleteAsync(modelUri, { idempotent: true });
+              for (const uri of mmprojUri ? [modelUri, mmprojUri] : [modelUri]) {
+                const partial = await FileSystem.getInfoAsync(uri);
+                if (partial.exists && downloadGenerationRef.current === generation) {
+                  await FileSystem.deleteAsync(uri, { idempotent: true });
+                }
               }
             } catch (cleanupError) {
               console.warn('[handleDownloadModel] Failed to clean up partial file:', cleanupError);
@@ -598,12 +675,19 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             await Promise.all([
               AsyncStorage.removeItem(storageKey),
               AsyncStorage.removeItem(`${storageKey}_path`),
+              AsyncStorage.removeItem(`${storageKey}_mmproj_path`),
             ]);
             if (selectedModel) {
-              const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
-              const partial = await FileSystem.getInfoAsync(modelUri);
-              if (partial.exists) {
-                await FileSystem.deleteAsync(modelUri, { idempotent: true });
+              const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
+              const uris = [`${FileSystem.documentDirectory}models/${selectedModel.filename}`];
+              if (mmprojFilename) {
+                uris.push(`${FileSystem.documentDirectory}models/${mmprojFilename}`);
+              }
+              for (const uri of uris) {
+                const partial = await FileSystem.getInfoAsync(uri);
+                if (partial.exists) {
+                  await FileSystem.deleteAsync(uri, { idempotent: true });
+                }
               }
             }
           } catch (err) {
@@ -665,14 +749,21 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             try {
               const selectedModel = LOCAL_MODELS.find((m) => m.name === targetModelName);
               if (selectedModel) {
-                const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
-                const fileInfo = await FileSystem.getInfoAsync(modelUri);
-                if (fileInfo.exists) {
-                  await FileSystem.deleteAsync(modelUri);
+                const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
+                const uris = [`${FileSystem.documentDirectory}models/${selectedModel.filename}`];
+                if (mmprojFilename) {
+                  uris.push(`${FileSystem.documentDirectory}models/${mmprojFilename}`);
+                }
+                for (const uri of uris) {
+                  const fileInfo = await FileSystem.getInfoAsync(uri);
+                  if (fileInfo.exists) {
+                    await FileSystem.deleteAsync(uri);
+                  }
                 }
               }
               await AsyncStorage.removeItem(localModelStorageKey(targetModelName));
               await AsyncStorage.removeItem(`${localModelStorageKey(targetModelName)}_path`);
+              await AsyncStorage.removeItem(`${localModelStorageKey(targetModelName)}_mmproj_path`);
             } catch (err) {
               console.warn('[handleDeleteModel] Failed to delete model file:', err);
             }

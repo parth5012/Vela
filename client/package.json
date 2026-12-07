@@ -39,7 +39,7 @@
     "expo-system-ui": "~57.0.0",
     "expo-task-manager": "^57.0.9",
     "expo-web-browser": "~57.0.2",
-    "llama.rn": "0.12.9",
+    "llama.rn": "0.13.0-rc.13",
     "needle": "file:./modules/needle",
     "react": "19.2.3",
     "react-dom": "19.2.3",

@@ -111,12 +111,33 @@ function notifyLoadedStateChanged() {
   loadedStateListeners.forEach((listener) => listener());
 }
 
+/** Whether multimodal projector (mmproj) is initialized on the active llamaContext. */
+let isMultimodalInitializedForLoaded = false;
+
+/** Serializes on-device runLocalDecision swaps so concurrent calls never race llamaContext. */
+let localDecisionQueue: Promise<void> = Promise.resolve();
+
 /**
  * Name of the model currently loaded in RAM, or null. Lets the UI reflect and
  * control RAM usage (load on demand, unload to free memory).
  */
 export function getLoadedModelName(): string | null {
   return loadedModelName;
+}
+
+export function getLocalModelMmprojFilename(
+  spec?: Pick<LocalModelSpec, 'mmprojUrl'> | null
+): string | null {
+  if (!spec?.mmprojUrl) return null;
+  const last = spec.mmprojUrl.split('/').pop();
+  return last ? last.split('?')[0] : null;
+}
+
+export function isLocalDecisionRuntimeSupported(): boolean {
+  const proto = (LlamaContext as unknown as { prototype?: Record<string, unknown> } | undefined)
+    ?.prototype;
+  const active = llamaContext as unknown as Record<string, unknown> | null;
+  return typeof proto?.decide === 'function' || typeof active?.decide === 'function';
 }
 
 /** Subscribes to load/unload changes; returns an unsubscribe function. */
@@ -617,11 +638,35 @@ export async function initializeLocalModel(
             }
           }
         );
+        isMultimodalInitializedForLoaded = false;
+        if (spec?.mmprojUrl) {
+          const mmprojPath = await AsyncStorage.getItem(
+            `${localModelStorageKey(localModelName)}_mmproj_path`
+          );
+          if (mmprojPath && typeof (llamaContext as any)?.initMultimodal === 'function') {
+            const cleanMmprojPath = mmprojPath.startsWith('file://')
+              ? mmprojPath.slice(7)
+              : mmprojPath;
+            await (llamaContext as any).initMultimodal({
+              path: cleanMmprojPath,
+              use_gpu: true,
+            });
+            isMultimodalInitializedForLoaded = true;
+          }
+        }
         loadedModelName = localModelName;
         loadedModelFormat = 'gguf';
         notifyLoadedStateChanged();
       } catch (error: any) {
+        if (llamaContext && typeof llamaContext.release === 'function') {
+          try {
+            await llamaContext.release();
+          } catch {
+            // best-effort cleanup after partial initialization failure
+          }
+        }
         llamaContext = null;
+        isMultimodalInitializedForLoaded = false;
         loadedModelName = null;
         loadedModelFormat = null;
         notifyLoadedStateChanged();
@@ -758,6 +803,7 @@ export async function unloadLocalModel(): Promise<void> {
   loadedModelName = null;
   loadedModelFormat = null;
   isLocalModelLoaded = false;
+  isMultimodalInitializedForLoaded = false;
   useFallback = false;
   localLlmFallbackReason = null;
   notifyLoadedStateChanged();
@@ -1214,7 +1260,8 @@ export async function* streamLocalLlmResponse(
  */
 export async function runLocalDecision(
   request: LiquidSystemOneRequest,
-  modelNameOverride?: string
+  modelNameOverride?: string,
+  options?: { signal?: AbortSignal }
 ): Promise<LiquidDecisionResponse> {
   const targetModel =
     modelNameOverride ||
@@ -1225,19 +1272,98 @@ export async function runLocalDecision(
     throw new Error(`Model "${targetModel}" is not registered as an on-device decision model.`);
   }
 
-  if (!isLocalModelLoaded || loadedModelName !== targetModel) {
-    await initializeLocalModel(true, targetModel);
-  }
-
-  type DecisionLlamaContext = LlamaContext & {
-    decide?: (req: LiquidSystemOneRequest) => Promise<LiquidDecisionResponse>;
+  const createAbortError = () => {
+    const err = new Error('Decision request cancelled.');
+    err.name = 'AbortError';
+    return err;
   };
-  const ctx = llamaContext as DecisionLlamaContext | null;
-  if (!ctx || typeof ctx.decide !== 'function') {
-    throw new Error(
-      `On-device d1 execution for "${targetModel}" requires llama.rn >= 0.13.0-rc.13 with LlamaContext.decide(). Use Cloud d1.2 or upgrade llama.rn.`
-    );
+
+  if (options?.signal?.aborted) {
+    throw createAbortError();
   }
 
-  return ctx.decide(request);
+  const runTask = async (): Promise<LiquidDecisionResponse> => {
+    if (options?.signal?.aborted) {
+      throw createAbortError();
+    }
+
+    const wasLoaded = isLocalModelLoaded;
+    const previousModelName = loadedModelName;
+    const didSwap = !wasLoaded || previousModelName !== targetModel;
+
+    try {
+      if (didSwap) {
+        await initializeLocalModel(true, targetModel);
+      }
+
+      if (options?.signal?.aborted) {
+        throw createAbortError();
+      }
+
+      const targetSpec = LOCAL_MODELS.find((m) => m.name === targetModel);
+      const hasImages =
+        (Array.isArray(request.images) && request.images.length > 0) ||
+        (Array.isArray(request.state) &&
+          request.state.some((p) => p?.type === 'image_url'));
+      const hasAudio = Array.isArray(request.audio) && request.audio.length > 0;
+      if ((hasImages || hasAudio) && targetSpec?.mmprojUrl && !isMultimodalInitializedForLoaded) {
+        throw new Error(
+          `Multimodal projector (mmproj) is not downloaded/initialized for "${targetModel}". Download it in Local AI Settings.`
+        );
+      }
+
+      type DecisionLlamaContext = LlamaContext & {
+        decide?: (req: Record<string, unknown>) => Promise<LiquidDecisionResponse>;
+        stopCompletion?: () => Promise<void>;
+      };
+      const ctx = llamaContext as DecisionLlamaContext | null;
+      if (!ctx || typeof ctx.decide !== 'function') {
+        throw new Error(
+          `On-device d1 execution for "${targetModel}" requires llama.rn >= 0.13.0-rc.13 with LlamaContext.decide(). Use Cloud d1.2 or upgrade llama.rn.`
+        );
+      }
+
+      let onAbort: (() => void) | null = null;
+      if (options?.signal) {
+        onAbort = () => {
+          if (typeof ctx.stopCompletion === 'function') {
+            void ctx.stopCompletion().catch(() => {});
+          }
+        };
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        const result = await ctx.decide(request as unknown as Record<string, unknown>);
+        if (options?.signal?.aborted) {
+          throw createAbortError();
+        }
+        return result;
+      } finally {
+        if (onAbort && options?.signal) {
+          options.signal.removeEventListener('abort', onAbort);
+        }
+      }
+    } finally {
+      if (
+        didSwap &&
+        wasLoaded &&
+        previousModelName &&
+        previousModelName !== targetModel &&
+        loadedModelName !== previousModelName
+      ) {
+        try {
+          await initializeLocalModel(true, previousModelName);
+        } catch (restoreErr) {
+          console.warn('[runLocalDecision] Failed to restore previous local model:', restoreErr);
+        }
+      }
+    }
+  };
+
+  const chained = localDecisionQueue.then(runTask, runTask);
+  localDecisionQueue = chained.then(
+    () => undefined,
+    () => undefined
+  );
+  return chained;
 }
