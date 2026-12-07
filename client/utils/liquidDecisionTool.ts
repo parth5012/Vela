@@ -21,6 +21,7 @@ import {
 
 export interface LiquidDecisionToolEnvelope {
   ok: true;
+  executionId?: string;
   mode: 'cloud' | 'local';
   model: string;
   estimate: LiquidDecisionCostEstimate;
@@ -28,6 +29,11 @@ export interface LiquidDecisionToolEnvelope {
   stateSummary?: string;
   response: LiquidDecisionResponse;
   executedAt: string;
+}
+
+let nextDecisionExecutionSeq = 1;
+export function nextLiquidDecisionExecutionId(): string {
+  return `dec_${Date.now()}_${nextDecisionExecutionSeq++}`;
 }
 
 export interface LiquidDecisionErrorEnvelope {
@@ -387,9 +393,12 @@ export async function executeLiquidDecisionTool(
       };
     }
 
+    const executionId = nextLiquidDecisionExecutionId();
     const response =
       executionMode === 'local'
-        ? await (deps.runLocal ?? runLocalDecision)(payload, payload.model)
+        ? await (deps.runLocal ?? runLocalDecision)(payload, payload.model, {
+            signal: deps.signal,
+          })
         : await (deps.runCloud ?? runCloudLiquidDecision)({
             apiKey: cfg.liquidApiKey,
             baseUrl: cfg.liquidDecisionsBaseUrl || undefined,
@@ -401,6 +410,7 @@ export async function executeLiquidDecisionTool(
 
     const envelope: LiquidDecisionToolEnvelope = {
       ok: true,
+      executionId,
       mode: executionMode,
       model: response.model || payload.model,
       estimate,
