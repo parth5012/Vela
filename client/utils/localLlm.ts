@@ -1,6 +1,7 @@
 import { NativeModules, NativeEventEmitter } from 'react-native';
 import { initLlama, LlamaContext } from 'llama.rn';
 import { useConfigStore } from '../store/useConfigStore';
+import type { LiquidDecisionResponse, LiquidSystemOneRequest } from '../types/liquidDecisions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NeedleModule from '../modules/needle';
 import {
@@ -209,6 +210,16 @@ export interface LocalModelSpec {
   /** License attribution requirements (e.g. `"Built with Llama"`) */
   attributionRequired?: boolean;
   attributionText?: string;
+  /** 'chat' (autoregressive completion) vs 'decision' (zero-token forward pass via decide()) */
+  modelRole?: 'chat' | 'decision';
+  /** Companion multimodal projector GGUF for vision/audio decisions */
+  mmprojUrl?: string;
+  mmprojSizeBytes?: number;
+  mmprojSha256?: string;
+  /** Single-batch prompt evaluation floor required by d1 models (4096 or 8192) */
+  recommendedBatchSize?: number;
+  supportsVision?: boolean;
+  supportsAudio?: boolean;
 }
 
 const VELA_MODELS_V1_REVISION = 'c70fae661104bab151c0597919a3466cda01ceb8';
@@ -352,28 +363,88 @@ export const LOCAL_MODELS: LocalModelSpec[] = [
     format: 'gguf',
   },
   {
-    name: 'Liquid LFM 1.7B (GGUF)',
-    size: '~1.15 GB',
-    description: 'Liquid Foundation Model 1.7B, fast edge reasoning and device automation, 32k context, llama.rn engine',
+    name: 'Liquid d1-omni 600M (GGUF)',
+    modelId: 'liquid-d1-omni-600m-q8_0',
+    size: '~0.41 GB',
+    sizeBytes: 407207584,
+    sha256: 'cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3',
+    description:
+      'Edge decision model (text, image, <=30s audio; zero output tokens). Requires llama.rn >=0.13.0-rc.13.',
     downloadUrl:
-      'https://huggingface.co/LiquidAI/LFM-1.7B-GGUF/resolve/main/LFM-1.7B-Q4_K_M.gguf',
+      'https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/main/d1-omni-600M-Q8_0.gguf',
     selfHosted: false,
-    filename: 'LFM-1.7B-Q4_K_M.gguf',
+    filename: 'd1-omni-600M-Q8_0.gguf',
     format: 'gguf',
-    contextSize: 8192,
+    contextSize: 16384,
+    modelRole: 'decision',
+    recommendedBatchSize: 4096,
+    supportsVision: true,
+    supportsAudio: true,
+    mmprojUrl:
+      'https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/main/mmproj-d1-omni-600M-Q8_0.gguf',
+    mmprojSizeBytes: 262791232,
+    mmprojSha256: 'df887978550cdbb45f0f57d7b436a0f844689f9f561395a144ced500606c3a89',
   },
   {
-    name: 'Liquid LFM-D1 (GGUF)',
-    size: '~2.1 GB',
-    description: 'Liquid Foundation Model D1 reasoning model with step-by-step thinking, 32k context, llama.rn engine',
+    name: 'Liquid d1 2B (GGUF)',
+    modelId: 'liquid-d1-2b-q4km',
+    size: '~1.10 GB',
+    sizeBytes: 1099629888,
+    sha256: 'adca5789ad30ae6027e8e936749bb9f19673097492ab26fa1c5b69643ca50b4b',
+    description:
+      'On-device decision model (text & vision; zero output tokens). Requires llama.rn >=0.13.0-rc.13.',
     downloadUrl:
-      'https://huggingface.co/LiquidAI/LFM-D1-GGUF/resolve/main/LFM-D1-Q4_K_M.gguf',
+      'https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/d1-2B-Q4_K_M.gguf',
     selfHosted: false,
-    filename: 'LFM-D1-Q4_K_M.gguf',
+    filename: 'd1-2B-Q4_K_M.gguf',
     format: 'gguf',
     contextSize: 8192,
+    modelRole: 'decision',
+    recommendedBatchSize: 8192,
+    supportsVision: true,
+    supportsAudio: false,
+    mmprojUrl:
+      'https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/main/mmproj-d1-2B-Q8_0.gguf',
+    mmprojSizeBytes: 203031584,
+    mmprojSha256: '62cc6d74fd1e5b1d6b48518566bf4c0cfd2468079a0c096ea323b74eed01e0d1',
+  },
+  {
+    name: 'Liquid d1-Omni 2B (GGUF)',
+    modelId: 'liquid-d1-omni-2b-q8_0',
+    size: '~1.85 GB',
+    sizeBytes: 1846241184,
+    sha256: 'aedf1a7c341b4281979423dbc39e9c3d3ad1da8834156c8e75af5399ca3b0861',
+    description:
+      'Omnimodal decision model (text, vision & audio; Q8_0). Requires llama.rn >=0.13.0-rc.13.',
+    downloadUrl:
+      'https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF/resolve/main/d1-Omni-2B-Q8_0.gguf',
+    selfHosted: false,
+    filename: 'd1-Omni-2B-Q8_0.gguf',
+    format: 'gguf',
+    contextSize: 8192,
+    modelRole: 'decision',
+    recommendedBatchSize: 8192,
+    supportsVision: true,
+    supportsAudio: true,
+    mmprojUrl:
+      'https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF/resolve/main/mmproj-d1-Omni-2B-Q8_0.gguf',
+    mmprojSizeBytes: 326104096,
+    mmprojSha256: '31778160ac0ec70f9b59f296aa1c8e70cbd1eb7e3a3ff873d695aaa4c7b8d674',
   },
 ];
+
+export function isDecisionLocalModel(modelName: string): boolean {
+  const spec = LOCAL_MODELS.find((m) => m.name === modelName);
+  return spec?.modelRole === 'decision';
+}
+
+export function getChatLocalModels(): LocalModelSpec[] {
+  return LOCAL_MODELS.filter((m) => m.modelRole !== 'decision');
+}
+
+export function getDecisionLocalModels(): LocalModelSpec[] {
+  return LOCAL_MODELS.filter((m) => m.modelRole === 'decision');
+}
 
 // Determine if native bridge is available.
 const GemmaNative = NativeModules?.GemmaReactNativeModule;
@@ -521,14 +592,25 @@ export async function initializeLocalModel(
     if (typeof initLlama === 'function') {
       try {
         const cleanPath = modelPath.startsWith('file://') ? modelPath.slice(7) : modelPath;
+        const spec = LOCAL_MODELS.find((m) => m.name === localModelName);
+        const baseCtx = useConfigStore.getState().localContextSize || spec?.contextSize || 2048;
+        const nCtx =
+          spec?.modelRole === 'decision'
+            ? Math.max(baseCtx, spec.contextSize || 0, spec.recommendedBatchSize || 4096)
+            : baseCtx;
+        const initOpts: Record<string, any> = {
+          model: cleanPath,
+          n_ctx: nCtx,
+          n_threads: 4,
+          use_mmap: true,
+          use_mlock: false,
+        };
+        if (spec?.recommendedBatchSize) {
+          initOpts.n_batch = spec.recommendedBatchSize;
+          initOpts.n_ubatch = spec.recommendedBatchSize;
+        }
         llamaContext = await initLlama(
-          {
-            model: cleanPath,
-            n_ctx: useConfigStore.getState().localContextSize || 2048,
-            n_threads: 4,
-            use_mmap: true,
-            use_mlock: false,
-          },
+          initOpts as any,
           (progress) => {
             if (progress < 1) {
               console.log(`[localLlm] Loading ${localModelName}: ${Math.round(progress * 100)}%`);
@@ -701,6 +783,13 @@ export async function* streamLocalLlmResponse(
 
   if (!isLocalModelLoaded) {
     throw new Error('Local model not loaded. Call initializeLocalModel() first.');
+  }
+
+  const activeModelForGuard = loadedModelName || useConfigStore.getState().localModelName || '';
+  if (activeModelForGuard && isDecisionLocalModel(activeModelForGuard)) {
+    throw new Error(
+      `Model "${activeModelForGuard}" is a zero-token Liquid decision model and cannot stream chat completions. Use runLocalDecision() instead.`
+    );
   }
 
   const isCactModel = loadedModelFormat === 'cact' || (loadedModelName ? (
@@ -1117,4 +1206,38 @@ export async function* streamLocalLlmResponse(
     }
     yield token;
   }
+}
+
+/**
+ * Evaluates a zero-token Liquid decision request on-device via `LlamaContext.decide()`.
+ * Requires `llama.rn >= 0.13.0-rc.13`; throws an explicit runtime error on older bridges.
+ */
+export async function runLocalDecision(
+  request: LiquidSystemOneRequest,
+  modelNameOverride?: string
+): Promise<LiquidDecisionResponse> {
+  const targetModel =
+    modelNameOverride ||
+    useConfigStore.getState().localDecisionModelName ||
+    'Liquid d1-omni 600M (GGUF)';
+
+  if (!isDecisionLocalModel(targetModel)) {
+    throw new Error(`Model "${targetModel}" is not registered as an on-device decision model.`);
+  }
+
+  if (!isLocalModelLoaded || loadedModelName !== targetModel) {
+    await initializeLocalModel(true, targetModel);
+  }
+
+  type DecisionLlamaContext = LlamaContext & {
+    decide?: (req: LiquidSystemOneRequest) => Promise<LiquidDecisionResponse>;
+  };
+  const ctx = llamaContext as DecisionLlamaContext | null;
+  if (!ctx || typeof ctx.decide !== 'function') {
+    throw new Error(
+      `On-device d1 execution for "${targetModel}" requires llama.rn >= 0.13.0-rc.13 with LlamaContext.decide(). Use Cloud d1.2 or upgrade llama.rn.`
+    );
+  }
+
+  return ctx.decide(request);
 }

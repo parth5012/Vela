@@ -663,7 +663,7 @@ describe('useConfigStore', () => {
         const snapshotAfterFailure = await AsyncStorage.getItem('vela-config-storage');
         expect(snapshotAfterFailure).toBeTruthy();
         const parsedAfterFailure = JSON.parse(snapshotAfterFailure!);
-        expect(parsedAfterFailure.version).toBe(11);
+        expect(parsedAfterFailure.version).toBe(12);
         expect(parsedAfterFailure.state._v11ReconcileOnboarding).toBe(true);
 
         // Simulate a cold app restart: clear in-memory state while keeping the persisted v11 snapshot
@@ -779,6 +779,25 @@ describe('useConfigStore', () => {
         useConfigStore.getState().clearConfig();
         Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
       }
+    });
+
+    it('migrates retired HTTP-401 Liquid LFM localModelName entries via persist.rehydrate() and populates localDecisionModelName', async () => {
+      await AsyncStorage.setItem(
+        'vela-config-storage',
+        JSON.stringify({
+          state: {
+            localModelName: 'Liquid LFM 1.7B (GGUF)',
+          },
+          version: 11,
+        })
+      );
+      await useConfigStore.persist.rehydrate();
+      expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+      expect(useConfigStore.getState().localDecisionModelName).toBe('Liquid d1-omni 600M (GGUF)');
+
+      const migrate = (useConfigStore as any).persist.getOptions().migrate;
+      const migratedD1 = migrate({ localModelName: 'Liquid LFM-D1 (GGUF)' }, 11);
+      expect(migratedD1.localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
     });
   });
 });

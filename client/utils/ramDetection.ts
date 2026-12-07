@@ -515,6 +515,9 @@ export async function detectRamBytes(options?: { allowEmulator?: boolean }): Pro
  * | Qwen2.5 1.5B (GGUF)      | ~1.06 GB | unsupported| borderline | recommended| recommended|
  * | DeepSeek-R1 1.5B (GGUF)  | ~1.06 GB | unsupported| borderline | recommended| recommended|
  * | Phi-4 Mini (GGUF)        | ~2.5 GB  | unsupported| unsupported| recommended| recommended|
+ * | Liquid d1-omni 600M (GGUF)| ~0.41 GB| recommended| recommended| recommended| recommended|
+ * | Liquid d1 2B (GGUF)      | ~1.10 GB | unsupported| borderline | recommended| recommended|
+ * | Liquid d1-Omni 2B (GGUF) | ~1.85 GB | unsupported| borderline | recommended| recommended|
  *
  * Every shipped row is GGUF or cact; the LiteRT `.task` rows were removed when
  * the `.task` entries were replaced by GGUF equivalents.
@@ -538,7 +541,8 @@ export function getModelStatusForRam(modelName: string, ramBytes: number): Model
     }
     if (
       modelName === 'Needle-3 (20-layer)' ||
-      modelName === 'SmolLM 135M'
+      modelName === 'SmolLM 135M' ||
+      modelName === 'Liquid d1-omni 600M (GGUF)'
     ) {
       return 'recommended';
     }
@@ -549,7 +553,8 @@ export function getModelStatusForRam(modelName: string, ramBytes: number): Model
       modelName === 'Needle-3 (20-layer)' ||
       modelName === 'SmolLM 135M' ||
       modelName === 'Qwen2.5 0.5B' ||
-      modelName === 'Llama 3.2 1B (GGUF)'
+      modelName === 'Llama 3.2 1B (GGUF)' ||
+      modelName === 'Liquid d1-omni 600M (GGUF)'
     ) {
       return 'recommended';
     }
@@ -557,8 +562,8 @@ export function getModelStatusForRam(modelName: string, ramBytes: number): Model
       modelName === 'TinyLlama 1.1B' ||
       modelName === 'Qwen2.5 1.5B (GGUF)' ||
       modelName === 'DeepSeek-R1 1.5B (GGUF)' ||
-      modelName === 'Liquid LFM 1.7B (GGUF)' ||
-      modelName === 'Liquid LFM-D1 (GGUF)'
+      modelName === 'Liquid d1 2B (GGUF)' ||
+      modelName === 'Liquid d1-Omni 2B (GGUF)'
     ) {
       return 'borderline';
     }

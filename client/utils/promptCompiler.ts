@@ -121,7 +121,12 @@ export function compileLocalPrompt(params: CompileLocalPromptParams): string {
 
       prompt += `<｜User｜>\n${userContent}\n<｜Assistant｜>\n`;
       return prompt;
-    } else if (modelName.includes('LFM') || modelName.startsWith('Liquid')) {
+    } else if (
+      modelName.includes('LFM') ||
+      modelName.startsWith('Liquid') ||
+      modelName.includes('d1-') ||
+      modelName.includes('d1 ')
+    ) {
       // Liquid LFM format (ChatML style with <|im_start|> / <|im_end|>)
       let prompt = `<|im_start|>system\n${systemContent}`;
       if (toolsContent) {
