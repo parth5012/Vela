@@ -41,6 +41,9 @@ export const DEFAULT_CLOUD_PROVIDERS: Record<ProviderSlug, CloudProviderConfig> 
   custom: { model: '', baseUrl: '' },
 };
 
+export const DEFAULT_LIQUID_DECISION_MODEL = 'd1.2';
+export const DEFAULT_LIQUID_DECISIONS_BASE_URL = 'https://api.liquid.ai/decisions';
+
 export const getCloudKeyStorageKey = (provider: ProviderSlug) => `vela-key-${provider}`;
 
 export const computeIsConfigured = (state: {
@@ -248,6 +251,12 @@ interface ConfigState {
   setMaxImagesPerMessage: (val: number) => void;
   setCloudPrivacyConsent: (val: boolean) => void;
 
+  // Liquid Decision Models (#683, #689)
+  liquidDecisionModel: string;
+  liquidDecisionsBaseUrl: string;
+  setLiquidDecisionModel: (model: string) => void;
+  setLiquidDecisionsBaseUrl: (url: string) => void;
+
   // Floating Overlay (mini-chat bubble) (#596, #599)
   floatingOverlay: FloatingOverlayConfig;
   setFloatingOverlay: (partial: Partial<FloatingOverlayConfig>) => void;
@@ -397,6 +406,10 @@ export const useConfigStore = create<ConfigState>()(
       maxImagesPerMessage: 2,
       cloudPrivacyConsent: false,
 
+      // Liquid Decision Models defaults (#683, #689)
+      liquidDecisionModel: DEFAULT_LIQUID_DECISION_MODEL,
+      liquidDecisionsBaseUrl: DEFAULT_LIQUID_DECISIONS_BASE_URL,
+
       // Floating Overlay defaults (#596, #599)
       floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
 
@@ -444,6 +457,8 @@ export const useConfigStore = create<ConfigState>()(
           cloudProviders: DEFAULT_CLOUD_PROVIDERS,
           activeCloudProvider: 'gemini',
           cloudApiKeys: {},
+          liquidDecisionModel: DEFAULT_LIQUID_DECISION_MODEL,
+          liquidDecisionsBaseUrl: DEFAULT_LIQUID_DECISIONS_BASE_URL,
           localModelDownloadProgress: null,
           wifiOnlyDownload: true,
           localModelName: 'DeepSeek-R1 1.5B (GGUF)',
@@ -705,6 +720,15 @@ export const useConfigStore = create<ConfigState>()(
         }),
       setCloudPrivacyConsent: (cloudPrivacyConsent) => set({ cloudPrivacyConsent }),
 
+      // Liquid Decision Models setters (#683, #689)
+      setLiquidDecisionModel: (liquidDecisionModel) =>
+        set({ liquidDecisionModel: liquidDecisionModel.trim() || DEFAULT_LIQUID_DECISION_MODEL }),
+      setLiquidDecisionsBaseUrl: (liquidDecisionsBaseUrl) =>
+        set({
+          liquidDecisionsBaseUrl:
+            liquidDecisionsBaseUrl.trim().replace(/\/+$/, '') || DEFAULT_LIQUID_DECISIONS_BASE_URL,
+        }),
+
       // Floating Overlay setters (#596, #599)
       setFloatingOverlay: (partial) =>
         set((state) => ({
@@ -856,6 +880,12 @@ export const useConfigStore = create<ConfigState>()(
             if (!configuredAlready) {
               persistedState._v11ReconcileOnboarding = true;
             }
+          }
+          if (persistedState.liquidDecisionModel === undefined) {
+            persistedState.liquidDecisionModel = DEFAULT_LIQUID_DECISION_MODEL;
+          }
+          if (persistedState.liquidDecisionsBaseUrl === undefined) {
+            persistedState.liquidDecisionsBaseUrl = DEFAULT_LIQUID_DECISIONS_BASE_URL;
           }
         }
         return persistedState;

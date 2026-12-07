@@ -262,4 +262,47 @@ describe('Cloud Providers and Connection Settings Screens', () => {
       component.unmount();
     });
   });
+
+  it('expands Liquid AI card to show d1.2 / d1.2-ultra decision controls and updates store', async () => {
+    let component: any;
+    await act(async () => {
+      component = renderer.create(<CloudProvidersScreen />);
+    });
+
+    const root = component.root;
+    expect(await flushUntil(() => joinedText(root).includes('Liquid AI'))).toBe(true);
+
+    const liquidHeader = root.find(
+      (node: any) => node.type === 'Text' && node.props.children === 'Liquid AI'
+    );
+    let pressable = liquidHeader;
+    while (pressable && !pressable.props.onPress) {
+      pressable = pressable.parent;
+    }
+
+    await act(async () => {
+      await pressable.props.onPress();
+    });
+
+    expect(await flushUntil(() => joinedText(root).includes('Decision Models'))).toBe(true);
+    const joined = joinedText(root);
+    expect(joined).toContain('d1.2');
+    expect(joined).toContain('d1.2-ultra');
+
+    const ultraChip = root.find(
+      (node: any) => node.type === 'Text' && node.props.children === 'd1.2-ultra'
+    );
+    let chipPressable = ultraChip;
+    while (chipPressable && !chipPressable.props.onPress) {
+      chipPressable = chipPressable.parent;
+    }
+    act(() => {
+      chipPressable.props.onPress();
+    });
+    expect(useConfigStore.getState().liquidDecisionModel).toBe('d1.2-ultra');
+
+    act(() => {
+      component.unmount();
+    });
+  });
 });
