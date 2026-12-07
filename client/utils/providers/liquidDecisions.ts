@@ -68,20 +68,51 @@ export function resolveLiquidDecisionsBaseUrl(configuredBaseUrl?: string): strin
   const raw = (configuredBaseUrl || '').trim().replace(/\/+$/, '');
   if (!raw) return LIQUID_DECISIONS_BASE_URL;
 
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  try {
-    const parsed = new URL(withScheme);
-    const path = parsed.pathname.replace(/\/+$/, '');
-    if (path.endsWith('/decisions')) {
-      return `${parsed.origin}${path}`;
-    }
-    if (path === '' || path === '/v1' || path === '/openai/v1' || path === '/openai') {
-      return `${parsed.origin}/decisions`;
-    }
-    return `${parsed.origin}${path}`;
-  } catch {
-    return LIQUID_DECISIONS_BASE_URL;
+  if (/\s/.test(raw)) {
+    throw new CloudProviderError('validation', 'Decisions Base URL is not a valid URL.', 'liquid');
   }
+
+  const schemeMatch = raw.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  const hasHttpScheme = /^https?:\/\//i.test(raw);
+  if (schemeMatch && !hasHttpScheme && !/^\d+(?:\/|$)/.test(raw.slice(schemeMatch[0].length))) {
+    throw new CloudProviderError(
+      'validation',
+      'Decisions Base URL must use http:// or https://.',
+      'liquid'
+    );
+  }
+
+  const withScheme = hasHttpScheme ? raw : `https://${raw}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new CloudProviderError('validation', 'Decisions Base URL is not a valid URL.', 'liquid');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new CloudProviderError(
+      'validation',
+      'Decisions Base URL must use http:// or https://.',
+      'liquid'
+    );
+  }
+  if (!parsed.hostname || parsed.username || parsed.password) {
+    throw new CloudProviderError(
+      'validation',
+      'Decisions Base URL must include a valid host without embedded credentials.',
+      'liquid'
+    );
+  }
+
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (path.endsWith('/decisions')) {
+    return `${parsed.origin}${path}`;
+  }
+  if (path === '' || path === '/v1' || path === '/openai/v1' || path === '/openai') {
+    return `${parsed.origin}/decisions`;
+  }
+  return `${parsed.origin}${path}`;
 }
 
 export function isLiquidDecisionModel(modelId: string): boolean {
@@ -165,9 +196,26 @@ function validateMediaItem(item: LiquidMediaInput, kind: 'image' | 'audio'): Liq
   throw new LiquidDecisionLimitError(`Invalid ${kind} input object.`);
 }
 
+const INSTRUCTIONS_REQUIRED_TYPES = new Set([
+  'text',
+  'number',
+  'date',
+  'spans',
+  'box',
+  'boxes',
+]);
+
 function validateQuestion(id: string, q: LiquidQuestion): void {
   if (!id.trim()) {
     throw new LiquidDecisionLimitError('Question IDs must be non-empty strings.');
+  }
+  if (INSTRUCTIONS_REQUIRED_TYPES.has(q.type)) {
+    const instr = typeof q.instructions === 'string' ? q.instructions.trim() : '';
+    if (!instr) {
+      throw new LiquidDecisionLimitError(
+        `${q.type} question "${id}" requires non-empty instructions.`
+      );
+    }
   }
   if (q.type === 'choice') {
     const count = Object.keys(q.criteria || {}).length;
@@ -183,15 +231,22 @@ function validateQuestion(id: string, q: LiquidQuestion): void {
         `Score question "${id}" must define between 2 and 10 levels (got ${count}).`
       );
     }
-  } else if (q.type === 'number' && q.range) {
-    const [low, high] = q.range;
-    if (!Number.isFinite(low) || !Number.isFinite(high) || low >= high) {
+  } else if (q.type === 'number') {
+    if (q.step !== undefined && !q.range) {
       throw new LiquidDecisionLimitError(
-        `Number question "${id}" range [low, high] must satisfy low < high.`
+        `Number question "${id}" cannot specify step without range.`
       );
     }
-    if (q.step !== undefined && (!Number.isFinite(q.step) || q.step <= 0)) {
-      throw new LiquidDecisionLimitError(`Number question "${id}" step must be positive.`);
+    if (q.range) {
+      const [low, high] = q.range;
+      if (!Number.isFinite(low) || !Number.isFinite(high) || low >= high) {
+        throw new LiquidDecisionLimitError(
+          `Number question "${id}" range [low, high] must satisfy low < high.`
+        );
+      }
+      if (q.step !== undefined && (!Number.isFinite(q.step) || q.step <= 0)) {
+        throw new LiquidDecisionLimitError(`Number question "${id}" step must be positive.`);
+      }
     }
   } else if ((q.type === 'spans' || q.type === 'boxes') && q.max !== undefined) {
     if (!Number.isInteger(q.max) || q.max < 1 || q.max > 64) {
@@ -276,9 +331,14 @@ export function validateAndPrepareDecisionRequest(options: ValidateDecisionOptio
       `Too many images (${totalImages}); maximum is ${MAX_IMAGES_PER_REQUEST} per request.`
     );
   }
-  if (requiresSingleImage && totalImages !== 1) {
+  if (requiresSingleImage && stateImageCount > 0) {
     throw new LiquidDecisionLimitError(
-      `box/boxes questions require exactly 1 image (got ${totalImages}).`
+      "box/boxes questions require exactly 1 image in top-level 'images' (nested state image_url parts are not supported)."
+    );
+  }
+  if (requiresSingleImage && normalizedImages.length !== 1) {
+    throw new LiquidDecisionLimitError(
+      `box/boxes questions require exactly 1 image (got ${normalizedImages.length}).`
     );
   }
 
@@ -444,12 +504,134 @@ function classifySanitizedError(
   return new CloudProviderError(base.kind, redacted, 'liquid');
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isFiniteNumberRecord(value: unknown): value is Record<string, number> {
+  if (!isPlainObject(value)) return false;
+  return Object.values(value).every((v) => typeof v === 'number' && Number.isFinite(v));
+}
+
+function isValidBoundingBoxShape(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.top === 'number' &&
+    Number.isFinite(value.top) &&
+    typeof value.bottom === 'number' &&
+    Number.isFinite(value.bottom) &&
+    typeof value.left === 'number' &&
+    Number.isFinite(value.left) &&
+    typeof value.right === 'number' &&
+    Number.isFinite(value.right)
+  );
+}
+
+function validateDecisionAnswers(rawAnswers: unknown): LiquidDecisionResponse['answers'] {
+  if (!isPlainObject(rawAnswers)) {
+    throw new CloudProviderError(
+      'unknown',
+      'Malformed response from Liquid Decisions API: missing answers.',
+      'liquid'
+    );
+  }
+  for (const [qId, entry] of Object.entries(rawAnswers)) {
+    if (!isPlainObject(entry) || typeof entry.type !== 'string' || !entry.type.trim()) {
+      throw new CloudProviderError(
+        'unknown',
+        `Malformed response from Liquid Decisions API: invalid answer for "${qId}".`,
+        'liquid'
+      );
+    }
+    switch (entry.type) {
+      case 'noul':
+        if (typeof entry.noul !== 'number' || !Number.isFinite(entry.noul)) {
+          throw new CloudProviderError('unknown', `Malformed noul answer for "${qId}".`, 'liquid');
+        }
+        break;
+      case 'choice':
+        if (!isFiniteNumberRecord(entry.probabilities)) {
+          throw new CloudProviderError(
+            'unknown',
+            `Malformed choice probabilities for "${qId}".`,
+            'liquid'
+          );
+        }
+        if (
+          entry.choices !== undefined &&
+          (!Array.isArray(entry.choices) || !entry.choices.every((c) => typeof c === 'string'))
+        ) {
+          throw new CloudProviderError(
+            'unknown',
+            `Malformed choice selections for "${qId}".`,
+            'liquid'
+          );
+        }
+        break;
+      case 'score':
+        if (
+          typeof entry.score !== 'number' ||
+          !Number.isFinite(entry.score) ||
+          !isFiniteNumberRecord(entry.probabilities)
+        ) {
+          throw new CloudProviderError('unknown', `Malformed score answer for "${qId}".`, 'liquid');
+        }
+        break;
+      case 'spans':
+        if (!Array.isArray(entry.spans)) {
+          throw new CloudProviderError('unknown', `Malformed spans list for "${qId}".`, 'liquid');
+        }
+        for (const sp of entry.spans) {
+          if (
+            !isPlainObject(sp) ||
+            typeof sp.text !== 'string' ||
+            !Array.isArray(sp.span) ||
+            sp.span.length < 2 ||
+            typeof sp.span[0] !== 'number' ||
+            !Number.isFinite(sp.span[0]) ||
+            typeof sp.span[1] !== 'number' ||
+            !Number.isFinite(sp.span[1])
+          ) {
+            throw new CloudProviderError('unknown', `Malformed span item for "${qId}".`, 'liquid');
+          }
+        }
+        break;
+      case 'box':
+        if (entry.box !== null && entry.box !== undefined && !isValidBoundingBoxShape(entry.box)) {
+          throw new CloudProviderError(
+            'unknown',
+            `Malformed bounding box for "${qId}".`,
+            'liquid'
+          );
+        }
+        break;
+      case 'boxes':
+        if (!Array.isArray(entry.boxes)) {
+          throw new CloudProviderError('unknown', `Malformed boxes list for "${qId}".`, 'liquid');
+        }
+        for (const item of entry.boxes) {
+          if (!isPlainObject(item) || !isValidBoundingBoxShape(item.box)) {
+            throw new CloudProviderError('unknown', `Malformed box item for "${qId}".`, 'liquid');
+          }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return rawAnswers as LiquidDecisionResponse['answers'];
+}
+
 export async function runCloudLiquidDecision(
   options: RunCloudDecisionOptions
 ): Promise<LiquidDecisionResponse> {
   const cleanKey = (options.apiKey || '').trim().replace(/^bearer\s+/i, '').trim();
   if (!cleanKey) {
     throw new CloudProviderError('auth', 'Liquid AI API key is required.', 'liquid');
+  }
+
+  if (options.signal?.aborted) {
+    throw new CloudProviderError('network', 'Decision request cancelled.', 'liquid');
   }
 
   const { payload } = validateAndPrepareDecisionRequest({
@@ -495,17 +677,11 @@ export async function runCloudLiquidDecision(
     }
 
     const json: any = await res.json();
-    if (!json || typeof json !== 'object' || typeof json.answers !== 'object') {
-      throw new CloudProviderError(
-        'unknown',
-        'Malformed response from Liquid Decisions API: missing answers.',
-        'liquid'
-      );
-    }
+    const answers = validateDecisionAnswers(json?.answers);
 
     return {
       model: String(json.model || payload.model),
-      answers: json.answers,
+      answers,
       usage: {
         input_tokens: Number(json.usage?.input_tokens ?? 0),
         output_tokens: Number(json.usage?.output_tokens ?? 0),
@@ -584,7 +760,13 @@ export async function testLiquidDecisionConnection(
     return { ok: false, message: 'API key is required.' };
   }
 
-  const endpoint = `${resolveLiquidDecisionsBaseUrl(baseUrl)}/v1/models`;
+  let endpoint: string;
+  try {
+    endpoint = `${resolveLiquidDecisionsBaseUrl(baseUrl)}/v1/models`;
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Decisions Base URL is not a valid URL.';
+    return { ok: false, message };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
 

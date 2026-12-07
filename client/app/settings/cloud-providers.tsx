@@ -30,6 +30,7 @@ import {
   LIQUID_DECISION_DOCS_URL,
   LIQUID_DECISION_MODELS,
   LIQUID_DECISIONS_BASE_URL,
+  resolveLiquidDecisionsBaseUrl,
   testLiquidDecisionConnection,
 } from '../../utils/providers/liquidDecisions';
 
@@ -199,15 +200,23 @@ export default function CloudProvidersScreen() {
       Alert.alert('Key Required', 'Please enter an API key.');
       return;
     }
+    let normalizedDecisionsUrl: string | null = null;
+    if (slug === 'liquid') {
+      try {
+        normalizedDecisionsUrl = resolveLiquidDecisionsBaseUrl(decisionsBaseUrlInput);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Decisions Base URL is not a valid URL.';
+        Alert.alert('Invalid Decisions Base URL', message);
+        return;
+      }
+    }
     await setCloudApiKey(slug, rawClean);
     setKeyInput(rawClean);
     setCloudProviderConfig(slug, {
       model: modelInput.trim() || DEFAULT_CLOUD_PROVIDERS[slug].model,
       baseUrl: baseUrlInput.trim() || undefined,
     });
-    if (slug === 'liquid') {
-      const normalizedDecisionsUrl =
-        decisionsBaseUrlInput.trim().replace(/\/+$/, '') || LIQUID_DECISIONS_BASE_URL;
+    if (slug === 'liquid' && normalizedDecisionsUrl) {
       setLiquidDecisionsBaseUrl(normalizedDecisionsUrl);
       setDecisionsBaseUrlInput(normalizedDecisionsUrl);
     }
@@ -252,15 +261,12 @@ export default function CloudProvidersScreen() {
   };
 
   const handleTestLiquidDecisions = async () => {
-    const candidate = decisionsBaseUrlInput.trim().replace(/\/+$/, '') || LIQUID_DECISIONS_BASE_URL;
+    let candidate: string;
     try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        setTestResult({ ok: false, message: 'Decisions Base URL must use http:// or https://.' });
-        return;
-      }
-    } catch {
-      setTestResult({ ok: false, message: 'Decisions Base URL is not a valid URL.' });
+      candidate = resolveLiquidDecisionsBaseUrl(decisionsBaseUrlInput);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Decisions Base URL is not a valid URL.';
+      setTestResult({ ok: false, message });
       return;
     }
 

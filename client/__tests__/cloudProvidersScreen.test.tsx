@@ -301,6 +301,34 @@ describe('Cloud Providers and Connection Settings Screens', () => {
     });
     expect(useConfigStore.getState().liquidDecisionModel).toBe('d1.2-ultra');
 
+    // Reject malformed Decisions Base URL on save without overwriting store
+    const mockAlert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
+    const urlInput = root.find(
+      (node: any) => node.props.placeholder === 'https://api.liquid.ai/decisions'
+    );
+    const keyInput = root.find((node: any) => node.props.placeholder === 'Enter Liquid AI API Key');
+    const saveBtn = root.find(
+      (node: any) => node.type === 'Text' && node.props.children === 'Save Key'
+    );
+    let savePressable = saveBtn;
+    while (savePressable && !savePressable.props.onPress) {
+      savePressable = savePressable.parent;
+    }
+
+    act(() => {
+      keyInput.props.onChangeText('liquid_test_key');
+      urlInput.props.onChangeText('https://example.com:abc');
+    });
+    await act(async () => {
+      await savePressable.props.onPress();
+    });
+    expect(mockAlert).toHaveBeenCalledWith(
+      'Invalid Decisions Base URL',
+      expect.any(String)
+    );
+    expect(useConfigStore.getState().liquidDecisionsBaseUrl).toBe('https://api.liquid.ai/decisions');
+    mockAlert.mockRestore();
+
     act(() => {
       component.unmount();
     });
