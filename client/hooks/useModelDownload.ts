@@ -67,9 +67,17 @@ let sharedActiveCancelPromise: Promise<void> | null = null;
 let sharedActiveCommitPromise: Promise<void> | null = null;
 let sharedActiveFailureCleanupPromise: Promise<void> | null = null;
 let sharedActiveCancelHandler: (() => Promise<void>) | null = null;
+let sharedActiveDownloadModelName: string | null = null;
 
 const downloadedStateListeners = new Set<() => void>();
 const cancelStateListeners = new Set<() => void>();
+
+const setSharedActiveDownloadModel = (name: string | null) => {
+  sharedActiveDownloadModelName = name;
+  for (const listener of cancelStateListeners) {
+    listener();
+  }
+};
 
 const subscribeDownloadedState = (listener: () => void) => {
   downloadedStateListeners.add(listener);
@@ -105,6 +113,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
   const [ownsActiveDownload, setOwnsActiveDownload] = useState(false);
   const [hasSharedCancelHandler, setHasSharedCancelHandler] = useState(
     () => sharedActiveCancelHandler !== null
+  );
+  const [activeDownloadModelName, setActiveDownloadModelName] = useState<string | null>(
+    () => sharedActiveDownloadModelName
   );
   // Active built-in model DownloadResumable so Cancel can pauseAsync + clean up.
   const downloadResumableRef = useRef<any>(null);
@@ -144,6 +155,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     const updateCancelAvailability = () => {
       if (isMounted.current) {
         setHasSharedCancelHandler(sharedActiveCancelHandler !== null);
+        setActiveDownloadModelName(sharedActiveDownloadModelName);
       }
     };
     cancelStateListeners.add(updateCancelAvailability);
@@ -320,6 +332,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           return;
         }
         activeDownloadModelRef.current = targetModelName;
+        setSharedActiveDownloadModel(targetModelName);
         const modelDir = `${FileSystem.documentDirectory}models/`;
         const modelUri = `${modelDir}${selectedModel.filename}`;
 
@@ -382,6 +395,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           // 'Download Failed' alert; progress already reset by handleCancelDownload.
           if (isCancelledRef.current) {
             isCancelledRef.current = false;
+            setSharedActiveDownloadModel(null);
             setLocalModelDownloadProgress(null);
             return;
           }
@@ -425,6 +439,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               committed = true;
               transferCommittedRef.current = true;
               activeDownloadModelRef.current = null;
+              setSharedActiveDownloadModel(null);
               setLocalModelDownloadProgress(null);
             })();
             sharedActiveCommitPromise = commitPromise;
@@ -465,6 +480,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           // real failure, so reset progress silently without the alert.
           if (isCancelledRef.current) {
             isCancelledRef.current = false;
+            setSharedActiveDownloadModel(null);
             setLocalModelDownloadProgress(null);
             return;
           }
@@ -490,6 +506,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           }
           if (downloadGenerationRef.current === generation) {
             activeDownloadModelRef.current = null;
+            setSharedActiveDownloadModel(null);
             setLocalModelDownloadProgress(null);
             reportError(
               'Download Failed',
@@ -563,6 +580,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           return;
         }
         activeDownloadModelRef.current = null;
+        setSharedActiveDownloadModel(null);
         if (resumable) {
           try {
             await resumable.pauseAsync();
@@ -632,10 +650,12 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     await executeOwnedCancel();
   };
 
-  const handleDeleteModel = () => {
+  const handleDeleteModel = (modelNameOverride?: string) => {
+    const targetModelName =
+      typeof modelNameOverride === 'string' ? modelNameOverride : localModelName;
     Alert.alert(
       'Delete Model',
-      `Are you sure you want to delete the downloaded ${localModelName} model file?`,
+      `Are you sure you want to delete the downloaded ${targetModelName} model file?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -643,7 +663,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           style: 'destructive',
           onPress: async () => {
             try {
-              const selectedModel = LOCAL_MODELS.find((m) => m.name === localModelName);
+              const selectedModel = LOCAL_MODELS.find((m) => m.name === targetModelName);
               if (selectedModel) {
                 const modelUri = `${FileSystem.documentDirectory}models/${selectedModel.filename}`;
                 const fileInfo = await FileSystem.getInfoAsync(modelUri);
@@ -651,17 +671,17 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
                   await FileSystem.deleteAsync(modelUri);
                 }
               }
-              await AsyncStorage.removeItem(localModelStorageKey(localModelName));
-              await AsyncStorage.removeItem(`${localModelStorageKey(localModelName)}_path`);
+              await AsyncStorage.removeItem(localModelStorageKey(targetModelName));
+              await AsyncStorage.removeItem(`${localModelStorageKey(targetModelName)}_path`);
             } catch (err) {
               console.warn('[handleDeleteModel] Failed to delete model file:', err);
             }
             notifyDownloadedStateChanged();
             if (isMounted.current) {
-              setDownloadedModels((prev) => ({ ...prev, [localModelName]: false }));
+              setDownloadedModels((prev) => ({ ...prev, [targetModelName]: false }));
             }
-            Alert.alert('Model Deleted', `${localModelName} has been removed from storage.`);
-            if (isLocalMode) {
+            Alert.alert('Model Deleted', `${targetModelName} has been removed from storage.`);
+            if (isLocalMode && targetModelName === localModelName) {
               const fallback = useConfigStore.getState().cloudApiKeys?.[useConfigStore.getState().activeCloudProvider || 'gemini']
                 ? 'cloud'
                 : 'server';
@@ -706,13 +726,15 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     }
   };
 
-  const handleImportModel = async () => {
+  const handleImportModel = async (modelNameOverride?: string) => {
     if (isLocalLlmDown) {
       Alert.alert('Local Model Down', 'The local LLM is currently down/unavailable.');
       return;
     }
 
-    const selectedModel = LOCAL_MODELS.find((m) => m.name === localModelName);
+    const targetModelName =
+      typeof modelNameOverride === 'string' ? modelNameOverride : localModelName;
+    const selectedModel = LOCAL_MODELS.find((m) => m.name === targetModelName);
     if (!selectedModel) {
       Alert.alert('Error', 'Selected model not found.');
       return;
@@ -809,6 +831,7 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
     modelBusy,
     ownsActiveDownload,
     canCancelActiveDownload: ownsActiveDownload || hasSharedCancelHandler,
+    activeDownloadModelName,
     isActiveModelDownloaded,
     isActiveModelLoaded,
     handleLoadIntoRam,

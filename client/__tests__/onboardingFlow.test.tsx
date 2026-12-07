@@ -197,7 +197,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
 
     it('migrates v10 configured users to hasCompletedOnboarding: true', () => {
       const persistApi = (useConfigStore as any).persist;
-      expect(persistApi.getOptions().version).toBe(11);
+      expect(persistApi.getOptions().version).toBe(12);
       const migrate = persistApi.getOptions().migrate;
       const migratedConfigured = migrate({ isConfigured: true, theme: 'berry' }, 10);
       expect(migratedConfigured.hasCompletedOnboarding).toBe(true);

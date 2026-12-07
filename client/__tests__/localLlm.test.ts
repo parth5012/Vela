@@ -78,6 +78,9 @@ import {
   setLocalLlmDown,
   getLocalLlmFallbackReason,
   LOCAL_MODELS,
+  isDecisionLocalModel,
+  getDecisionLocalModels,
+  runLocalDecision,
 } from '../utils/localLlm';
 import { useConfigStore } from '../store/useConfigStore';
 import {
@@ -491,14 +494,83 @@ describe('localLlm wrapper', () => {
   });
 
   describe('LOCAL_MODELS catalog', () => {
-    it('includes Liquid LFM-1.7B and LFM-D1 in LOCAL_MODELS', () => {
-      const lfm17 = LOCAL_MODELS.find((m) => m.name === 'Liquid LFM 1.7B (GGUF)');
-      expect(lfm17).toBeDefined();
-      expect(lfm17?.format).toBe('gguf');
+    it('registers verified d1-omni-600M, d1-2B, and d1-Omni-2B decision models and removes broken 401 entries', () => {
+      expect(LOCAL_MODELS.find((m) => m.name === 'Liquid LFM 1.7B (GGUF)')).toBeUndefined();
+      expect(LOCAL_MODELS.find((m) => m.name === 'Liquid LFM-D1 (GGUF)')).toBeUndefined();
 
-      const lfmD1 = LOCAL_MODELS.find((m) => m.name === 'Liquid LFM-D1 (GGUF)');
-      expect(lfmD1).toBeDefined();
-      expect(lfmD1?.format).toBe('gguf');
+      const d600 = LOCAL_MODELS.find((m) => m.name === 'Liquid d1-omni 600M (GGUF)');
+      expect(d600).toBeDefined();
+      expect(d600?.format).toBe('gguf');
+      expect(d600?.modelRole).toBe('decision');
+      expect(d600?.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(d600?.sizeBytes).toBe(407207584);
+      expect(d600?.recommendedBatchSize).toBe(4096);
+
+      const d2b = LOCAL_MODELS.find((m) => m.name === 'Liquid d1 2B (GGUF)');
+      expect(d2b).toBeDefined();
+      expect(d2b?.format).toBe('gguf');
+      expect(d2b?.modelRole).toBe('decision');
+      expect(d2b?.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(d2b?.recommendedBatchSize).toBe(8192);
+
+      const dOmni2b = LOCAL_MODELS.find((m) => m.name === 'Liquid d1-Omni 2B (GGUF)');
+      expect(dOmni2b).toBeDefined();
+      expect(dOmni2b?.format).toBe('gguf');
+      expect(dOmni2b?.modelRole).toBe('decision');
+      expect(dOmni2b?.sha256).toMatch(/^[a-f0-9]{64}$/);
+
+      expect(getDecisionLocalModels().map((m) => m.name)).toEqual([
+        'Liquid d1-omni 600M (GGUF)',
+        'Liquid d1 2B (GGUF)',
+        'Liquid d1-Omni 2B (GGUF)',
+      ]);
+      expect(isDecisionLocalModel('Liquid d1 2B (GGUF)')).toBe(true);
+      expect(isDecisionLocalModel('DeepSeek-R1 1.5B (GGUF)')).toBe(false);
+    });
+
+    it('fails explicitly when running runLocalDecision without LlamaContext.decide() and refuses chat completion on decision models', async () => {
+      await AsyncStorage.setItem(
+        'local_model_downloaded_Liquid d1-omni 600M (GGUF)',
+        'true'
+      );
+      await AsyncStorage.setItem(
+        'local_model_downloaded_Liquid d1-omni 600M (GGUF)_path',
+        'file:///models/d1-omni-600M-Q8_0.gguf'
+      );
+
+      await expect(
+        runLocalDecision(
+          { model: 'd1-omni-600M', state: 'hello', questions: { q: { type: 'noul' } } },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/LlamaContext\.decide\(\)/);
+
+      expect(initLlama).toHaveBeenCalledWith(
+        expect.objectContaining({
+          n_ctx: 16384,
+          n_batch: 4096,
+          n_ubatch: 4096,
+        }),
+        expect.any(Function)
+      );
+
+      await expect(async () => {
+        for await (const _ of streamLocalLlmResponse('hi')) {
+          // should throw before emitting
+        }
+      }).rejects.toThrow(/zero-token Liquid decision model/);
+
+      // Also refuses chat completion in fallback mode when loadedModelName is null
+      await unloadLocalModel();
+      useConfigStore.getState().setLocalModelName('Liquid d1-omni 600M (GGUF)');
+      (initLlama as jest.Mock).mockRejectedValueOnce(new Error('native load failed'));
+      await initializeLocalModel(false, 'Liquid d1-omni 600M (GGUF)');
+      await expect(async () => {
+        for await (const _ of streamLocalLlmResponse('hi')) {
+          // should throw even in fallback mode
+        }
+      }).rejects.toThrow(/zero-token Liquid decision model/);
+      useConfigStore.getState().setLocalModelName('DeepSeek-R1 1.5B (GGUF)');
     });
   });
 });

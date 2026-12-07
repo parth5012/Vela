@@ -244,4 +244,22 @@ describe('ramDetection', () => {
       expect(tierInf.label).toBe('Flagship (>8 GB)');
     });
   });
+
+  describe('Liquid d1 RAM tiers (LQ-07)', () => {
+    const GB = 1024 * 1024 * 1024;
+
+    it('classifies Liquid d1-omni 600M, d1 2B, and d1-Omni 2B across entry/mid/high tiers', () => {
+      expect(getModelStatusForRam('Liquid d1-omni 600M (GGUF)', 4 * GB)).toBe('recommended');
+      expect(getModelStatusForRam('Liquid d1-omni 600M (GGUF)', 6 * GB)).toBe('recommended');
+      expect(getModelStatusForRam('Liquid d1-omni 600M (GGUF)', 8 * GB)).toBe('recommended');
+
+      expect(getModelStatusForRam('Liquid d1 2B (GGUF)', 4 * GB)).toBe('unsupported');
+      expect(getModelStatusForRam('Liquid d1 2B (GGUF)', 6 * GB)).toBe('borderline');
+      expect(getModelStatusForRam('Liquid d1 2B (GGUF)', 8 * GB)).toBe('recommended');
+
+      expect(getModelStatusForRam('Liquid d1-Omni 2B (GGUF)', 4 * GB)).toBe('unsupported');
+      expect(getModelStatusForRam('Liquid d1-Omni 2B (GGUF)', 6 * GB)).toBe('borderline');
+      expect(getModelStatusForRam('Liquid d1-Omni 2B (GGUF)', 8 * GB)).toBe('recommended');
+    });
+  });
 });

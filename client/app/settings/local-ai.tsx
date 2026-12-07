@@ -6,7 +6,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { useConfigStore, selectIsRecommendationApplied } from '../../store/useConfigStore';
 import {
   localModelStorageKey,
-  LOCAL_MODELS,
+  getChatLocalModels,
+  getDecisionLocalModels,
 } from '../../utils/localLlm';
 import {
   detectRamBytes,
@@ -42,6 +43,7 @@ import {
   Label,
   PillGroup,
   PrimaryButton,
+  SecondaryButton,
   DangerButton,
   useAurora,
 } from '../../components/ui/settingsKit';
@@ -96,6 +98,8 @@ export default function LocalAiScreen() {
   const setConnectionMode = useConfigStore((s) => s.setConnectionMode);
   const isLocalMode = connectionMode === 'local';
   const localModelName = useConfigStore((s) => s.localModelName);
+  const localDecisionModelName = useConfigStore((s) => s.localDecisionModelName);
+  const setLocalDecisionModelName = useConfigStore((s) => s.setLocalDecisionModelName);
   const localModelDownloadProgress = useConfigStore((s) => s.localModelDownloadProgress);
   const setLocalModelDownloadProgress = useConfigStore((s) => s.setLocalModelDownloadProgress);
   const wifiOnlyDownload = useConfigStore((s) => s.wifiOnlyDownload);
@@ -611,6 +615,7 @@ export default function LocalAiScreen() {
     downloadedModels,
     modelBusy,
     canCancelActiveDownload,
+    activeDownloadModelName,
     isActiveModelDownloaded,
     isActiveModelLoaded,
     handleLoadIntoRam,
@@ -626,6 +631,7 @@ export default function LocalAiScreen() {
     refreshFreeDiskBytes();
   }, [downloadedModels, customModels, refreshFreeDiskBytes]);
 
+  const activeDownloadTarget = activeDownloadModelName || localModelName;
   const isDownloading = localModelDownloadProgress !== null;
 
   return (
@@ -712,7 +718,7 @@ export default function LocalAiScreen() {
             </Text>
           </Pressable>
         </View>
-        {LOCAL_MODELS.filter((model) => {
+        {getChatLocalModels().filter((model) => {
           if (showUnsupportedModels) return true;
           return modelStatus(model.name) !== 'unsupported';
         }).map((model) => {
@@ -725,7 +731,8 @@ export default function LocalAiScreen() {
             : status === 'unknown' ? '#94a3b8'
             : '#ef4444';
           const statusText = status.charAt(0).toUpperCase() + status.slice(1);
-          const isActiveDownloading = isSelected && localModelDownloadProgress !== null;
+          const isActiveDownloading =
+            isSelected && localModelDownloadProgress !== null && activeDownloadTarget === model.name;
           return (
             <Pressable
               key={model.name}
@@ -1194,6 +1201,139 @@ export default function LocalAiScreen() {
       </Card>
 
       <Card>
+        <Label>On-Device Decision Models (d1)</Label>
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginBottom: 8 }}>
+          Zero-token classification &amp; extraction models (separate from chat completion).
+        </Text>
+        {getDecisionLocalModels().map((model) => {
+          const isSelected = localDecisionModelName === model.name;
+          const isDownloaded = downloadedModels[model.name];
+          const status = modelStatus(model.name);
+          const statusColor =
+            status === 'recommended' ? '#10b981'
+            : status === 'borderline' ? '#fb923c'
+            : '#ef4444';
+          const statusText = status.charAt(0).toUpperCase() + status.slice(1);
+          const isDecisionDownloading =
+            isSelected && localModelDownloadProgress !== null && activeDownloadTarget === model.name;
+          return (
+            <Pressable
+              key={model.name}
+              onPress={() => setLocalDecisionModelName(model.name)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isDecisionDownloading
+                  ? `Downloading ${model.name} ${localModelDownloadProgress}%`
+                  : `Decision model ${model.name} ${statusText}`
+              }
+              accessibilityState={{ selected: isSelected }}
+              style={[
+                styles.modelRow,
+                {
+                  borderColor: isSelected ? aurora.acc1 : colors.glassBorder,
+                  backgroundColor: 'rgba(0,0,0,0.25)',
+                  marginBottom: 8,
+                  minHeight: 48,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
+                    {model.name}
+                  </Text>
+                  <View style={{ backgroundColor: 'rgba(0,0,0,0.3)', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: statusColor }}>
+                    <Text style={{ color: statusColor, fontSize: sizes.sub - 2, fontWeight: '700' }}>
+                      {statusText}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+                  {model.size} · {model.description}
+                </Text>
+                <Text style={{ color: isDownloaded ? '#10b981' : colors.textMuted, fontSize: sizes.sub }}>
+                  {isDownloaded ? 'Downloaded' : 'Not downloaded'}
+                </Text>
+                {isDecisionDownloading ? (
+                  <View style={{ marginTop: 8, gap: 4 }}>
+                    <View
+                      style={{
+                        height: 8,
+                        borderRadius: 4,
+                        overflow: 'hidden',
+                        backgroundColor: 'rgba(255,255,255,0.08)',
+                        borderWidth: 1,
+                        borderColor: colors.glassBorder,
+                      }}
+                      accessibilityLabel={`Downloading ${model.name} ${localModelDownloadProgress}%`}
+                    >
+                      <View
+                        style={{
+                          height: '100%',
+                          width: `${localModelDownloadProgress ?? 0}%`,
+                          backgroundColor: aurora.acc1,
+                          borderRadius: 4,
+                        }}
+                      />
+                    </View>
+                    <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontWeight: '600' }}>
+                      Downloading {model.name} {localModelDownloadProgress}%
+                    </Text>
+                    {canCancelActiveDownload ? (
+                      <Pressable
+                        onPress={() => void handleCancelDownload()}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Cancel download ${model.name}`}
+                        style={{
+                          alignSelf: 'flex-start',
+                          backgroundColor: 'rgba(239,68,68,0.15)',
+                          borderColor: 'rgba(239,68,68,0.4)',
+                          borderWidth: 1,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 6,
+                          marginTop: 4,
+                        }}
+                      >
+                        <Text style={{ color: '#f87171', fontSize: sizes.sub - 1, fontWeight: '700' }}>
+                          Cancel Download
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+              {isSelected ? <Text style={{ color: aurora.acc1, fontSize: 16 }}>✓</Text> : null}
+            </Pressable>
+          );
+        })}
+        <View style={{ gap: 8, marginTop: 8 }}>
+          {downloadedModels[localDecisionModelName] ? (
+            <DangerButton
+              label={`Delete ${localDecisionModelName}`}
+              onPress={() => {
+                if (!isDownloading) handleDeleteModel(localDecisionModelName);
+              }}
+            />
+          ) : (
+            <>
+              <PrimaryButton
+                label={`Download ${localDecisionModelName}`}
+                onPress={() => void handleDownloadModel({ modelName: localDecisionModelName })}
+                disabled={isDownloading}
+              />
+              <SecondaryButton
+                label={`Import ${localDecisionModelName} File`}
+                onPress={() => void handleImportModel(localDecisionModelName)}
+                disabled={isDownloading}
+              />
+            </>
+          )}
+        </View>
+      </Card>
+
+      <Card>
         <Label>Download Network</Label>
         <PillGroup
           options={NETWORK_OPTIONS}
@@ -1338,7 +1478,7 @@ export default function LocalAiScreen() {
 
       {isDownloading ? (
         <Card>
-          <Label>Downloading {localModelName} — {localModelDownloadProgress}%</Label>
+          <Label>Downloading {activeDownloadTarget} — {localModelDownloadProgress}%</Label>
           <View style={[styles.progressBg, { borderColor: colors.glassBorder, backgroundColor: 'rgba(0,0,0,0.25)' }]}>
             <View
               style={[styles.progressFill, { width: `${localModelDownloadProgress ?? 0}%`, backgroundColor: aurora.acc1 }]}
@@ -1348,7 +1488,7 @@ export default function LocalAiScreen() {
             <Pressable
               onPress={() => void handleCancelDownload()}
               accessibilityRole="button"
-              accessibilityLabel={`Cancel download ${localModelName}`}
+              accessibilityLabel={`Cancel download ${activeDownloadTarget}`}
               style={{
                 marginTop: 10,
                 backgroundColor: 'rgba(239, 68, 68, 0.15)',
@@ -1389,7 +1529,7 @@ export default function LocalAiScreen() {
               disabled={isDownloading}
             />
             <Pressable
-              onPress={handleImportModel}
+              onPress={() => void handleImportModel()}
               disabled={isDownloading}
               style={({ pressed }) => [
                 {

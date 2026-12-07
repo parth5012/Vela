@@ -47,6 +47,7 @@ export const DEFAULT_CLOUD_PROVIDERS: Record<ProviderSlug, CloudProviderConfig> 
 
 export const DEFAULT_LIQUID_DECISION_MODEL = 'd1.2';
 export const DEFAULT_LIQUID_DECISIONS_BASE_URL = LIQUID_DECISIONS_BASE_URL;
+export const DEFAULT_LOCAL_DECISION_MODEL_NAME = 'Liquid d1-omni 600M (GGUF)';
 
 export const getCloudKeyStorageKey = (provider: ProviderSlug) => `vela-key-${provider}`;
 
@@ -255,11 +256,13 @@ interface ConfigState {
   setMaxImagesPerMessage: (val: number) => void;
   setCloudPrivacyConsent: (val: boolean) => void;
 
-  // Liquid Decision Models (#683, #689)
+  // Liquid Decision Models (#683, #689, #690)
   liquidDecisionModel: string;
   liquidDecisionsBaseUrl: string;
+  localDecisionModelName: string;
   setLiquidDecisionModel: (model: string) => void;
   setLiquidDecisionsBaseUrl: (url: string) => void;
+  setLocalDecisionModelName: (name: string) => void;
 
   // Floating Overlay (mini-chat bubble) (#596, #599)
   floatingOverlay: FloatingOverlayConfig;
@@ -410,9 +413,10 @@ export const useConfigStore = create<ConfigState>()(
       maxImagesPerMessage: 2,
       cloudPrivacyConsent: false,
 
-      // Liquid Decision Models defaults (#683, #689)
+      // Liquid Decision Models defaults (#683, #689, #690)
       liquidDecisionModel: DEFAULT_LIQUID_DECISION_MODEL,
       liquidDecisionsBaseUrl: DEFAULT_LIQUID_DECISIONS_BASE_URL,
+      localDecisionModelName: DEFAULT_LOCAL_DECISION_MODEL_NAME,
 
       // Floating Overlay defaults (#596, #599)
       floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
@@ -463,6 +467,7 @@ export const useConfigStore = create<ConfigState>()(
           cloudApiKeys: {},
           liquidDecisionModel: DEFAULT_LIQUID_DECISION_MODEL,
           liquidDecisionsBaseUrl: DEFAULT_LIQUID_DECISIONS_BASE_URL,
+          localDecisionModelName: DEFAULT_LOCAL_DECISION_MODEL_NAME,
           localModelDownloadProgress: null,
           wifiOnlyDownload: true,
           localModelName: 'DeepSeek-R1 1.5B (GGUF)',
@@ -734,6 +739,10 @@ export const useConfigStore = create<ConfigState>()(
         }
         set({ liquidDecisionsBaseUrl: parsed.url });
       },
+      setLocalDecisionModelName: (localDecisionModelName) =>
+        set({
+          localDecisionModelName: localDecisionModelName.trim() || DEFAULT_LOCAL_DECISION_MODEL_NAME,
+        }),
 
       // Floating Overlay setters (#596, #599)
       setFloatingOverlay: (partial) =>
@@ -779,7 +788,8 @@ export const useConfigStore = create<ConfigState>()(
       // legacy oled users cleanly migrate to noir.
       // v10 (#612, #615): RAM auto-config UI & per-model overrides.
       // v11 (#620, #623): multi-step onboarding completion flag.
-      version: 11,
+      // v12 (#683, #690): retire broken HTTP-401 Liquid LFM localModelName entries & default localDecisionModelName.
+      version: 12,
       migrate: (persistedState: any, fromVersion: number) => {
         if (persistedState) {
           if (fromVersion < 10) {
@@ -892,6 +902,15 @@ export const useConfigStore = create<ConfigState>()(
           }
           if (persistedState.liquidDecisionsBaseUrl === undefined) {
             persistedState.liquidDecisionsBaseUrl = DEFAULT_LIQUID_DECISIONS_BASE_URL;
+          }
+          if (persistedState.localDecisionModelName === undefined) {
+            persistedState.localDecisionModelName = DEFAULT_LOCAL_DECISION_MODEL_NAME;
+          }
+          if (
+            persistedState.localModelName === 'Liquid LFM 1.7B (GGUF)' ||
+            persistedState.localModelName === 'Liquid LFM-D1 (GGUF)'
+          ) {
+            persistedState.localModelName = 'DeepSeek-R1 1.5B (GGUF)';
           }
         }
         return persistedState;

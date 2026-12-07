@@ -36,6 +36,7 @@ jest.mock('expo-file-system/legacy', () => ({
   makeDirectoryAsync: jest.fn(async () => {}),
   deleteAsync: jest.fn(async () => {}),
   copyAsync: jest.fn(async () => {}),
+  getFreeDiskStorageAsync: jest.fn(async () => 12 * 1024 * 1024 * 1024),
   readAsStringAsync: jest.fn(async () => ''),
   writeAsStringAsync: jest.fn(async () => {}),
   createDownloadResumable: jest.fn(),
@@ -617,5 +618,122 @@ describe('LocalAiScreen RAM Auto-Config Integration (#612, #615)', () => {
     expect(useConfigStore.getState().localMaxTokens).toBe(128);
     expect(ctxInput().props.value).toBe('128');
     expect(maxInput().props.value).toBe('128');
+  });
+
+  it('keeps chat picker separate from On-Device Decision Models card with Download and Import controls', async () => {
+    let component: renderer.ReactTestRenderer | undefined;
+    await act(async () => {
+      component = renderer.create(<LocalAiScreen />);
+    });
+    mounted = component;
+
+    expect(
+      await flushUntil(() =>
+        component!.root.findAllByProps({ label: 'Download Liquid d1-omni 600M (GGUF)' }).length > 0
+      )
+    ).toBe(true);
+
+    // Chat picker must not contain decision models
+    expect(
+      component!.root.findAllByProps({
+        accessibilityLabel: 'Liquid d1-omni 600M (GGUF) Recommended, Not downloaded',
+      })
+    ).toHaveLength(0);
+
+    // Selecting Liquid d1 2B (GGUF) in Decision Models card updates localDecisionModelName only
+    const d2bRow = component!.root.findByProps({
+      accessibilityLabel: 'Decision model Liquid d1 2B (GGUF) Recommended',
+    });
+    act(() => {
+      d2bRow.props.onPress();
+    });
+    expect(useConfigStore.getState().localDecisionModelName).toBe('Liquid d1 2B (GGUF)');
+    expect(useConfigStore.getState().localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+    expect(
+      component!.root.findAllByProps({ label: 'Download Liquid d1 2B (GGUF)' }).length
+    ).toBeGreaterThan(0);
+    expect(
+      component!.root.findAllByProps({ label: 'Import Liquid d1 2B (GGUF) File' }).length
+    ).toBeGreaterThan(0);
+  });
+
+  it('attributes download progress and cancel controls to the active decision model rather than the chat model', async () => {
+    const FileSystem = require('expo-file-system/legacy');
+    const { Platform } = require('react-native');
+    const originalPlatform = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    useConfigStore.getState().setWifiOnlyDownload(false);
+    (FileSystem.getFreeDiskStorageAsync as jest.Mock).mockResolvedValue(12 * 1024 * 1024 * 1024);
+
+    let rejectDownload!: (err: Error) => void;
+    const pauseAsyncMock = jest.fn(async () => {
+      rejectDownload(new Error('cancelled'));
+    });
+    (FileSystem.createDownloadResumable as jest.Mock).mockImplementation(
+      (_url: string, _uri: string, _opts: any, cb: any) => ({
+        downloadAsync: jest.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectDownload = reject;
+              cb({ totalBytesWritten: 40, totalBytesExpectedToWrite: 100 });
+            })
+        ),
+        pauseAsync: pauseAsyncMock,
+      })
+    );
+
+    try {
+      let component: renderer.ReactTestRenderer | undefined;
+      await act(async () => {
+        component = renderer.create(<LocalAiScreen />);
+      });
+      mounted = component;
+
+      const d2bRow = await flushUntil(() =>
+        component!.root.findAllByProps({
+          accessibilityLabel: 'Decision model Liquid d1 2B (GGUF) Recommended',
+        }).length > 0
+      );
+      expect(d2bRow).toBe(true);
+
+      act(() => {
+        component!.root
+          .findByProps({ accessibilityLabel: 'Decision model Liquid d1 2B (GGUF) Recommended' })
+          .props.onPress();
+      });
+
+      const downloadBtn = component!.root.findByProps({ label: 'Download Liquid d1 2B (GGUF)' });
+      await act(async () => {
+        void downloadBtn.props.onPress();
+      });
+
+      expect(
+        await flushUntil(() =>
+          component!.root.findAllByProps({
+            accessibilityLabel: 'Downloading Liquid d1 2B (GGUF) 40%',
+          }).length > 0
+        )
+      ).toBe(true);
+
+      // Chat model row must NOT receive decision download progress
+      expect(
+        component!.root.findAllByProps({
+          accessibilityLabel: 'Downloading DeepSeek-R1 1.5B (GGUF) 40%',
+        })
+      ).toHaveLength(0);
+
+      const cancelBtn = component!.root.findAllByProps({
+        accessibilityLabel: 'Cancel download Liquid d1 2B (GGUF)',
+      });
+      expect(cancelBtn.length).toBeGreaterThan(0);
+
+      await act(async () => {
+        await cancelBtn[0].props.onPress();
+      });
+    } finally {
+      (FileSystem.createDownloadResumable as jest.Mock).mockReset();
+      Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+    }
   });
 });
