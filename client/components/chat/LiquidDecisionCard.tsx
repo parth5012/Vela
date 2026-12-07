@@ -304,9 +304,12 @@ export function LiquidDecisionCard({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
@@ -322,14 +325,22 @@ export function LiquidDecisionCard({
   const effectiveModel = envelope?.model || model || 'd1.2';
   const effectiveMode = envelope?.mode || mode || 'cloud';
   const answerEntries = useMemo(
-    () => (envelope?.response?.answers ? Object.entries(envelope.response.answers) : []),
+    () =>
+      envelope?.response?.answers &&
+      typeof envelope.response.answers === 'object' &&
+      !Array.isArray(envelope.response.answers)
+        ? Object.entries(envelope.response.answers)
+        : [],
     [envelope]
   );
 
   const showActionError = (msg: string) => {
+    if (!isMountedRef.current) return;
     setActionError(msg);
     if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
-    errorTimerRef.current = setTimeout(() => setActionError(null), 3000);
+    errorTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setActionError(null);
+    }, 3000);
   };
 
   const buildReportText = (): string => {
@@ -350,10 +361,13 @@ export function LiquidDecisionCard({
     if (!envelope) return;
     try {
       await Clipboard.setStringAsync(JSON.stringify(envelope, null, 2));
+      if (!isMountedRef.current) return;
       setCopiedJson(true);
       setActionError(null);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedJson(false), 2000);
+      copyTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setCopiedJson(false);
+      }, 2000);
     } catch (err: any) {
       console.warn('[LiquidDecisionCard] Failed to copy JSON:', err);
       showActionError('Failed to copy JSON');
@@ -391,10 +405,13 @@ export function LiquidDecisionCard({
           message: JSON.stringify(envelope, null, 2),
         });
       }
+      if (!isMountedRef.current) return;
       setSavedSuccess(true);
       setActionError(null);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(() => setSavedSuccess(false), 2000);
+      saveTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setSavedSuccess(false);
+      }, 2000);
     } catch (err: any) {
       console.warn('[LiquidDecisionCard] Failed to save decision:', err);
       showActionError('Failed to save decision report');
@@ -414,7 +431,33 @@ export function LiquidDecisionCard({
     }
   };
 
-  const renderAnswerBlock = (qId: string, answer: LiquidAnswer, question?: LiquidQuestion) => {
+  const renderAnswerBlock = (qId: string, rawAnswer: LiquidAnswer, question?: LiquidQuestion) => {
+    if (!rawAnswer || typeof rawAnswer !== 'object' || typeof rawAnswer.type !== 'string') {
+      return (
+        <View
+          key={qId}
+          testID={`decision-answer-${qId}`}
+          style={[
+            styles.answerCard,
+            { backgroundColor: colors.glass, borderColor: colors.glassBorder },
+          ]}
+        >
+          <View style={styles.answerHeader}>
+            <Text style={[styles.questionId, { color: colors.text }]} numberOfLines={1}>
+              {qId}
+            </Text>
+            <View style={[styles.typeBadge, { backgroundColor: hexToRgba(accent, 0.14) }]}>
+              <Text style={[styles.typeBadgeText, { color: accent }]}>invalid</Text>
+            </View>
+          </View>
+          <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
+            Malformed answer payload
+          </Text>
+        </View>
+      );
+    }
+
+    const answer = rawAnswer;
     const rawInstructions = question?.instructions;
     let promptHint: string | null = null;
     if (typeof rawInstructions === 'string') {
@@ -430,12 +473,30 @@ export function LiquidDecisionCard({
 
     const selectedChoices =
       answer.type === 'choice'
-        ? answer.choices && answer.choices.length > 0
-          ? answer.choices
-          : answer.choice
+        ? Array.isArray(answer.choices) && answer.choices.length > 0
+          ? answer.choices.filter((c): c is string => typeof c === 'string')
+          : typeof answer.choice === 'string' && answer.choice
           ? [answer.choice]
           : []
         : [];
+    const safeProbs = (value: unknown): Record<string, number> | null => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      const entries = Object.entries(value as Record<string, unknown>).filter(
+        (entry): entry is [string, number] =>
+          typeof entry[1] === 'number' && Number.isFinite(entry[1])
+      );
+      return entries.length > 0 ? Object.fromEntries(entries) : null;
+    };
+    const isKnownType =
+      answer.type === 'noul' ||
+      answer.type === 'choice' ||
+      answer.type === 'score' ||
+      answer.type === 'text' ||
+      answer.type === 'number' ||
+      answer.type === 'date' ||
+      answer.type === 'spans' ||
+      answer.type === 'box' ||
+      answer.type === 'boxes';
 
     return (
       <View
@@ -466,63 +527,76 @@ export function LiquidDecisionCard({
               <View
                 style={[
                   styles.probFill,
-                  { width: `${Math.round(clampUnit(answer.noul) * 100)}%`, backgroundColor: accent },
+                  {
+                    width: `${Math.round(
+                      clampUnit(typeof answer.noul === 'number' ? answer.noul : 0) * 100
+                    )}%`,
+                    backgroundColor: accent,
+                  },
                 ]}
               />
             </View>
             <Text style={[styles.primaryValue, { color: accent }]}>
-              {`${formatPct(answer.noul)} Yes`}
+              {`${formatPct(typeof answer.noul === 'number' ? answer.noul : 0)} Yes`}
             </Text>
           </View>
         )}
 
-        {answer.type === 'choice' && (
-          <View style={styles.typedBody}>
-            <View style={styles.valueRow}>
-              <Text style={[styles.primaryValue, { color: colors.text }]}>
-                {selectedChoices.length > 0 ? selectedChoices.join(', ') : 'No selection'}
-              </Text>
-              {answer.confidence !== undefined && (
-                <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
-                  {`Confidence ${formatPct(answer.confidence)}`}
+        {answer.type === 'choice' && (() => {
+          const probs = safeProbs(answer.probabilities);
+          return (
+            <View style={styles.typedBody}>
+              <View style={styles.valueRow}>
+                <Text style={[styles.primaryValue, { color: colors.text }]}>
+                  {selectedChoices.length > 0 ? selectedChoices.join(', ') : 'No selection'}
                 </Text>
-              )}
+                {typeof answer.confidence === 'number' && Number.isFinite(answer.confidence) && (
+                  <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
+                    {`Confidence ${formatPct(answer.confidence)}`}
+                  </Text>
+                )}
+              </View>
+              {probs &&
+                renderProbabilityRows(
+                  probs,
+                  selectedChoices,
+                  accent,
+                  colors.text,
+                  colors.textMuted,
+                  trackColor
+                )}
             </View>
-            {answer.probabilities &&
-              renderProbabilityRows(
-                answer.probabilities,
-                selectedChoices,
-                accent,
-                colors.text,
-                colors.textMuted,
-                trackColor
-              )}
-          </View>
-        )}
+          );
+        })()}
 
-        {answer.type === 'score' && (
-          <View style={styles.typedBody}>
-            <View style={styles.valueRow}>
-              <Text style={[styles.primaryValue, { color: colors.text }]}>
-                {`Score: ${answer.score}`}
-              </Text>
-              {answer.confidence !== undefined && (
-                <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
-                  {`Confidence ${formatPct(answer.confidence)}`}
+        {answer.type === 'score' && (() => {
+          const probs = safeProbs(answer.probabilities);
+          const scoreVal =
+            typeof answer.score === 'number' && Number.isFinite(answer.score) ? answer.score : 0;
+          return (
+            <View style={styles.typedBody}>
+              <View style={styles.valueRow}>
+                <Text style={[styles.primaryValue, { color: colors.text }]}>
+                  {`Score: ${scoreVal}`}
                 </Text>
-              )}
+                {typeof answer.confidence === 'number' && Number.isFinite(answer.confidence) && (
+                  <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
+                    {`Confidence ${formatPct(answer.confidence)}`}
+                  </Text>
+                )}
+              </View>
+              {probs &&
+                renderProbabilityRows(
+                  probs,
+                  [String(scoreVal)],
+                  accent,
+                  colors.text,
+                  colors.textMuted,
+                  trackColor
+                )}
             </View>
-            {answer.probabilities &&
-              renderProbabilityRows(
-                answer.probabilities,
-                [String(answer.score)],
-                accent,
-                colors.text,
-                colors.textMuted,
-                trackColor
-              )}
-          </View>
-        )}
+          );
+        })()}
 
         {answer.type === 'text' && (
           <View style={styles.typedBody}>
@@ -577,6 +651,12 @@ export function LiquidDecisionCard({
 
         {(answer.type === 'box' || answer.type === 'boxes') &&
           renderBoxAnswer(answer, accent)}
+
+        {!isKnownType && (
+          <Text style={[styles.confidenceText, { color: colors.textMuted }]}>
+            {JSON.stringify(answer)}
+          </Text>
+        )}
       </View>
     );
   };
@@ -587,9 +667,15 @@ export function LiquidDecisionCard({
     themeColors: typeof colors,
     _trackColor: string
   ) => {
+    const spansList = Array.isArray(answer.spans)
+      ? answer.spans.filter(
+          (sp): sp is NonNullable<typeof sp> =>
+            Boolean(sp && typeof sp === 'object' && typeof sp.text === 'string')
+        )
+      : [];
     const effectiveSource = sourceText || envelope?.stateSummary;
     const segments = effectiveSource
-      ? buildHighlightedTextSegments(effectiveSource, answer.spans || [])
+      ? buildHighlightedTextSegments(effectiveSource, spansList)
       : null;
 
     return (
@@ -624,7 +710,7 @@ export function LiquidDecisionCard({
         ) : null}
 
         <View style={styles.spansChipsRow}>
-          {(answer.spans || []).map((sp, spIdx) => (
+          {spansList.map((sp, spIdx) => (
             <View
               key={`${sp.text}_${spIdx}`}
               style={[
@@ -636,13 +722,13 @@ export function LiquidDecisionCard({
               ]}
             >
               <Text style={[styles.spanChipText, { color: themeColors.text }]}>
-                {`"${sp.text}" (${formatPct(sp.found)})`}
+                {`"${sp.text}" (${formatPct(typeof sp.found === 'number' ? sp.found : 0)})`}
               </Text>
             </View>
           ))}
         </View>
         <Text style={[styles.confidenceText, { color: themeColors.textMuted }]}>
-          {`${answer.count}${answer.at_least ? '+' : ''} span(s) matched`}
+          {`${typeof answer.count === 'number' ? answer.count : spansList.length}${answer.at_least ? '+' : ''} span(s) matched`}
         </Text>
       </View>
     );
@@ -654,13 +740,15 @@ export function LiquidDecisionCard({
         ? answer.box && typeof answer.box === 'object'
           ? [{ box: answer.box, label: '#1', confidence: answer.confidence }]
           : []
-        : (answer.boxes || [])
+        : Array.isArray(answer.boxes)
+        ? answer.boxes
             .filter((item): item is NonNullable<typeof item> => Boolean(item && item.box && typeof item.box === 'object'))
             .map((item, idx) => ({
               box: item.box,
               label: `#${idx + 1}`,
               confidence: item.confidence,
-            }));
+            }))
+        : [];
 
     if (boxes.length === 0) {
       return (

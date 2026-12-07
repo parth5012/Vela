@@ -71,8 +71,14 @@ import {
   formatLiquidDecisionCallTag,
   parseLiquidDecisionEnvelope,
 } from '../utils/liquidDecisionTool';
+import { ensureDecisionConsent } from '../utils/liquidDecisionConsent';
+import {
+  estimateDecisionInput,
+  validateAndPrepareDecisionRequest,
+} from '../utils/providers/liquidDecisions';
 import { LiquidDecisionCard } from '../components/chat/LiquidDecisionCard';
 import { useDecisionResultsStore } from '../store/useDecisionResultsStore';
+import type { LiquidSystemOneRequest } from '../types/liquidDecisions';
 import { saveMemory, deleteMemory } from '../db/memoryRepository';
 import { filterAvailable } from '../utils/toolRegistry';
 import { isSkillCommand, SKILL_PROMPTS, SKILL_METADATA } from '../utils/skillPrompts';
@@ -322,11 +328,15 @@ export const streamCloudChatResponse = async (
                 }
                 const idx = envelopeQuestionsKey
                   ? pendingDecisionArgsQueue.findIndex((candidate) => {
-                      const rawQ =
-                        typeof candidate.questions === 'string'
-                          ? candidate.questions
-                          : JSON.stringify(candidate.questions ?? null);
-                      return rawQ === envelopeQuestionsKey;
+                      let normalizedCandidateQ: unknown = candidate.questions ?? null;
+                      if (typeof normalizedCandidateQ === 'string') {
+                        try {
+                          normalizedCandidateQ = JSON.parse(normalizedCandidateQ);
+                        } catch {
+                          return false;
+                        }
+                      }
+                      return JSON.stringify(normalizedCandidateQ) === envelopeQuestionsKey;
                     })
                   : -1;
                 matchedArgs =
@@ -644,6 +654,7 @@ function AssistantAnswerEntrance({
 export default function ChatScreen() {
   const router = useRouter();
   const executedDeviceToolsRef = React.useRef(new Set());
+  const handledDecisionConsentRef = React.useRef(new Set<string>());
   const insets = useSafeAreaInsets();
 
   // Config State
@@ -1161,6 +1172,86 @@ export default function ChatScreen() {
       }
     }
   }, [lastMsg?.content, activeThreadId]);
+
+  // Interactive per-call consent bridge for server-mode SSE `<call:liquid_decision>`
+  React.useEffect(() => {
+    if (!lastMsg || lastMsg.role !== 'assistant' || !activeThreadId || connectionMode !== 'server') {
+      return;
+    }
+
+    const decisionRegex = /<call:liquid_decision\s+input="((?:[^"\\]|\\.)*)"\s*>/g;
+    let match: RegExpExecArray | null;
+    while ((match = decisionRegex.exec(lastMsg.content)) !== null) {
+      const afterTag = lastMsg.content.slice(match.index + match[0].length);
+      const nextCallIdx = afterTag.indexOf('<call:');
+      const scopeSlice = nextCallIdx === -1 ? afterTag : afterTag.slice(0, nextCallIdx);
+      if (scopeSlice.includes('</call:liquid_decision>')) {
+        continue;
+      }
+
+      const consentExecutionId = `decision_consent_${lastMsg.id}_${match.index}`;
+      if (handledDecisionConsentRef.current.has(consentExecutionId)) {
+        continue;
+      }
+      handledDecisionConsentRef.current.add(consentExecutionId);
+
+      const rawInput = match[1];
+      (async () => {
+        if (await isToolMarked(consentExecutionId)) {
+          return;
+        }
+        try {
+          const unescapedVal = rawInput
+            .replace(/\\"/g, '"')
+            .replace(/\\\\/g, '\\')
+            .replace(/\\u003c/gi, '<')
+            .replace(/\\u003e/gi, '>');
+          const parsedInput = JSON.parse(unescapedVal);
+          const fullConvId =
+            typeof parsedInput.conversation_id === 'string' ? parsedInput.conversation_id : '';
+          const lastUnderscore = fullConvId.lastIndexOf('_');
+          if (lastUnderscore === -1) return;
+          const conversationId = fullConvId.slice(0, lastUnderscore);
+          const taskToken = fullConvId.slice(lastUnderscore + 1);
+          if (!conversationId || !taskToken) return;
+
+          const parsedQuestions =
+            typeof parsedInput.questions === 'string'
+              ? JSON.parse(parsedInput.questions)
+              : parsedInput.questions;
+          const model =
+            typeof parsedInput.model === 'string' && parsedInput.model.trim()
+              ? parsedInput.model.trim()
+              : useConfigStore.getState().liquidDecisionModel || 'd1.2';
+          const req: LiquidSystemOneRequest = {
+            model,
+            questions: parsedQuestions,
+            ...(parsedInput.state !== undefined ? { state: parsedInput.state } : {}),
+          };
+          const { payload } = validateAndPrepareDecisionRequest({ request: req });
+          const estimate = estimateDecisionInput({ request: payload });
+          const entries = Object.values(payload.questions);
+          const consent = await ensureDecisionConsent({
+            executionMode: 'cloud',
+            model: payload.model,
+            estimate,
+            questionCount: entries.length,
+            questionTypes: Array.from(new Set(entries.map((q) => q.type))),
+          });
+
+          await sendDeviceResponse(
+            conversationId,
+            taskToken,
+            consent.approved ? 'success' : 'error',
+            consent.approved ? 'approved' : consent.reason || 'Declined by user'
+          );
+          await markToolExecuted(consentExecutionId);
+        } catch (err) {
+          console.warn('[ChatScreen] Failed to handle server liquid_decision consent:', err);
+        }
+      })();
+    }
+  }, [lastMsg?.content, lastMsg?.id, activeThreadId, connectionMode]);
 
   const reversedChatItems = useMemo(() => {
     return buildChatFeedItems(activeMessages);
@@ -1791,12 +1882,58 @@ export default function ChatScreen() {
       const parsedEnvelope = rawBody
         ? parseLiquidDecisionEnvelope(rawBody)
         : null;
-      const activeExec = useDecisionResultsStore.getState().activeExecution;
+
+      let parsedInputObj: Record<string, any> | null = null;
+      if (typeof segment.input === 'string' && segment.input.trim()) {
+        try {
+          const unescaped = segment.input
+            .replace(/\\"/g, '"')
+            .replace(/\\\\/g, '\\')
+            .replace(/\\u003c/gi, '<')
+            .replace(/\\u003e/gi, '>');
+          const parsed = JSON.parse(unescaped);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsedInputObj = parsed;
+          }
+        } catch {
+          parsedInputObj = null;
+        }
+      }
+
+      let previewQuestionCount: number | undefined;
+      let previewQuestionTypes: string[] | undefined;
+      if (parsedInputObj?.questions) {
+        let qObj: unknown = parsedInputObj.questions;
+        if (typeof qObj === 'string') {
+          try {
+            qObj = JSON.parse(qObj);
+          } catch {
+            qObj = null;
+          }
+        }
+        if (qObj && typeof qObj === 'object' && !Array.isArray(qObj)) {
+          const entries = Object.values(qObj as Record<string, any>);
+          previewQuestionCount = entries.length;
+          previewQuestionTypes = Array.from(
+            new Set(entries.map((q) => (typeof q?.type === 'string' ? q.type : 'noul')))
+          );
+        }
+      }
+
+      const inputExecutionId =
+        typeof parsedInputObj?.executionId === 'string' ? parsedInputObj.executionId : undefined;
+      const storeState = useDecisionResultsStore.getState();
+      const matchedActiveExec =
+        inputExecutionId && storeState.activeExecutions?.[inputExecutionId]?.status === 'evaluating'
+          ? storeState.activeExecutions[inputExecutionId]
+          : undefined;
+
       const sessionMatch =
         parsedEnvelope && parsedEnvelope.ok
-          ? useDecisionResultsStore
-              .getState()
-              .results.find((r) => r.envelope.executedAt === parsedEnvelope.executedAt)
+          ? (parsedEnvelope.executionId
+              ? storeState.results.find((r) => r.id === parsedEnvelope.executionId)
+              : undefined) ??
+            storeState.results.find((r) => r.envelope.executedAt === parsedEnvelope.executedAt)
           : undefined;
       const cardStatus = !isClosed
         ? 'evaluating'
@@ -1805,15 +1942,32 @@ export default function ChatScreen() {
         : parsedEnvelope?.blockedByConsent
         ? 'cancelled'
         : 'error';
+      const openPreviewModel =
+        typeof parsedInputObj?.model === 'string' && parsedInputObj.model.trim()
+          ? parsedInputObj.model.trim()
+          : parsedInputObj?.execution_mode === 'local'
+          ? useConfigStore.getState().localDecisionModelName || 'Liquid d1-omni 600M (GGUF)'
+          : useConfigStore.getState().liquidDecisionModel || 'd1.2';
+      const openPreviewMode: 'cloud' | 'local' =
+        parsedInputObj?.execution_mode === 'local'
+          ? 'local'
+          : parsedInputObj?.execution_mode === 'cloud'
+          ? 'cloud'
+          : parsedInputObj?.conversation_id
+          ? 'cloud'
+          : connectionMode === 'local'
+          ? 'local'
+          : 'cloud';
+
       return (
         <View key={idx} style={{ marginVertical: 4 }}>
           <LiquidDecisionCard
             status={cardStatus}
             envelope={parsedEnvelope && parsedEnvelope.ok ? parsedEnvelope : null}
-            model={!isClosed ? activeExec?.model : undefined}
-            mode={!isClosed ? activeExec?.mode : undefined}
-            questionCount={!isClosed ? activeExec?.questionCount : undefined}
-            questionTypes={!isClosed ? activeExec?.questionTypes : undefined}
+            model={!isClosed ? matchedActiveExec?.model ?? openPreviewModel : undefined}
+            mode={!isClosed ? matchedActiveExec?.mode ?? openPreviewMode : undefined}
+            questionCount={!isClosed ? matchedActiveExec?.questionCount ?? previewQuestionCount : undefined}
+            questionTypes={!isClosed ? matchedActiveExec?.questionTypes ?? previewQuestionTypes : undefined}
             sourceText={sessionMatch?.sourceText}
             sourceImageUri={sessionMatch?.sourceImages?.[0]}
             errorMessage={
@@ -1821,8 +1975,8 @@ export default function ChatScreen() {
             }
             compact
             onCancel={
-              !isClosed && activeExec?.status === 'evaluating'
-                ? () => useDecisionResultsStore.getState().cancelExecution(activeExec.id)
+              !isClosed && matchedActiveExec
+                ? () => useDecisionResultsStore.getState().cancelExecution(matchedActiveExec.id)
                 : undefined
             }
             onOpenScreen={() => router.navigate('/decisions')}

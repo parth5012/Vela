@@ -61,9 +61,12 @@ export default function DecisionResultsScreen() {
   const [executionMode, setExecutionMode] = useState<'auto' | 'cloud' | 'local'>('auto');
   const [inlineError, setInlineError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       abortControllerRef.current?.abort();
     };
   }, []);
@@ -140,7 +143,7 @@ export default function DecisionResultsScreen() {
       }
     );
 
-    if (!res.success && res.envelope && !res.envelope.ok) {
+    if (isMountedRef.current && !res.success && res.envelope && !res.envelope.ok) {
       setInlineError(res.envelope.error);
     }
   };
