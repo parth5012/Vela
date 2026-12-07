@@ -1,6 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ProviderSlug } from '../../store/useConfigStore';
 import { streamCloudResponse } from './index';
+import {
+  LIQUID_DECISION_MODELS,
+  LIQUID_DECISIONS_BASE_URL,
+  isLiquidDecisionModel,
+  testLiquidDecisionConnection,
+} from './liquidDecisions';
+
+export { LIQUID_DECISION_MODELS, LIQUID_DECISIONS_BASE_URL, isLiquidDecisionModel };
 
 export const OPENROUTER_FREE_MODEL = 'gpt-oss-120b:free';
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -126,6 +134,10 @@ export const CURATED_MODELS: Record<ProviderSlug, string[]> = {
 
 export function getCuratedModels(provider: ProviderSlug): string[] {
   return CURATED_MODELS[provider] || [];
+}
+
+export function getLiquidDecisionModels(): string[] {
+  return [...LIQUID_DECISION_MODELS];
 }
 
 const CACHE_PREFIX = 'cloud_models_cache_';
@@ -268,6 +280,10 @@ export async function testProviderConnection(
 
   if (provider === 'custom' && (!baseUrl || !baseUrl.trim())) {
     return { ok: false, message: 'Base URL is required for custom provider.' };
+  }
+
+  if (provider === 'liquid' && isLiquidDecisionModel(model)) {
+    return testLiquidDecisionConnection(apiKey, model, baseUrl);
   }
 
   const controller = new AbortController();

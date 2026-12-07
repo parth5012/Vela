@@ -5,6 +5,8 @@ export type CloudErrorKind =
   | 'quota'
   | 'rate_limit'
   | 'model_not_found'
+  | 'validation'
+  | 'payload_too_large'
   | 'network'
   | 'unknown';
 
@@ -41,7 +43,8 @@ export function classifyCloudError(error: any, provider: ProviderSlug): CloudPro
   const message = rawMessage
     .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
     .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[REDACTED]')
-    .replace(/(sk-[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/gi, '$1...');
+    .replace(/(sk-[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/gi, '$1...')
+    .replace(/(liquid_[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/gi, '$1...');
 
   const status = error?.status || error?.statusCode || error?.response?.status;
   const lowerMsg = message.toLowerCase();
@@ -85,6 +88,10 @@ export function classifyCloudError(error: any, provider: ProviderSlug): CloudPro
     lowerMsg.includes('unsupported model')
   ) {
     kind = 'model_not_found';
+  } else if (status === 413 || lowerMsg.includes('request_too_large')) {
+    kind = 'payload_too_large';
+  } else if (status === 400 || status === 422 || lowerMsg.includes('invalid_request_error')) {
+    kind = 'validation';
   } else if (
     lowerMsg.includes('network') ||
     lowerMsg.includes('timeout') ||

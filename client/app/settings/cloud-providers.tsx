@@ -26,6 +26,12 @@ import {
   OPENROUTER_FREE_MODEL,
   OPENROUTER_BASE_URL,
 } from '../../utils/providers/models';
+import {
+  LIQUID_DECISION_DOCS_URL,
+  LIQUID_DECISION_MODELS,
+  LIQUID_DECISIONS_BASE_URL,
+  testLiquidDecisionConnection,
+} from '../../utils/providers/liquidDecisions';
 
 interface ProviderMeta {
   name: string;
@@ -67,9 +73,9 @@ const PROVIDER_METAS: Record<ProviderSlug, ProviderMeta> = {
   },
   liquid: {
     name: 'Liquid AI',
-    description: 'Liquid Foundation Models (LFM-D1, LFM-1.7B, LFM-3B) with dynamical state-space architecture.',
+    description: 'Liquid Foundation Models (LFM chat) plus zero-token d1.2 & d1.2-ultra Decision Models.',
     icon: '💧',
-    docsUrl: 'https://labs.liquid.ai',
+    docsUrl: LIQUID_DECISION_DOCS_URL,
   },
   custom: {
     name: 'Custom (OpenAI-Compatible)',
@@ -90,6 +96,10 @@ export default function CloudProvidersScreen() {
   const setCloudApiKey = useConfigStore((s) => s.setCloudApiKey);
   const deleteCloudApiKey = useConfigStore((s) => s.deleteCloudApiKey);
   const loadCloudApiKeys = useConfigStore((s) => s.loadCloudApiKeys);
+  const liquidDecisionModel = useConfigStore((s) => s.liquidDecisionModel);
+  const setLiquidDecisionModel = useConfigStore((s) => s.setLiquidDecisionModel);
+  const liquidDecisionsBaseUrl = useConfigStore((s) => s.liquidDecisionsBaseUrl);
+  const setLiquidDecisionsBaseUrl = useConfigStore((s) => s.setLiquidDecisionsBaseUrl);
 
   const { colors, sizes, aurora } = useAurora();
   const isMounted = useRef(true);
@@ -112,6 +122,9 @@ export default function CloudProvidersScreen() {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [onlyFreeModels, setOnlyFreeModels] = useState(false);
   const [modelFetchError, setModelFetchError] = useState<string | null>(null);
+  const [decisionsBaseUrlInput, setDecisionsBaseUrlInput] = useState(
+    liquidDecisionsBaseUrl || LIQUID_DECISIONS_BASE_URL
+  );
 
   const temperature = useConfigStore((s) => s.temperature);
   const setTemperature = useConfigStore((s) => s.setTemperature);
@@ -136,6 +149,9 @@ export default function CloudProvidersScreen() {
       setKeyInput(key);
       setModelInput(currentConfig?.model || '');
       setBaseUrlInput(currentConfig?.baseUrl || '');
+      if (slug === 'liquid') {
+        setDecisionsBaseUrlInput(state.liquidDecisionsBaseUrl || LIQUID_DECISIONS_BASE_URL);
+      }
       setTestResult(null);
 
       setModelFetchError(null);
@@ -189,6 +205,12 @@ export default function CloudProvidersScreen() {
       model: modelInput.trim() || DEFAULT_CLOUD_PROVIDERS[slug].model,
       baseUrl: baseUrlInput.trim() || undefined,
     });
+    if (slug === 'liquid') {
+      const normalizedDecisionsUrl =
+        decisionsBaseUrlInput.trim().replace(/\/+$/, '') || LIQUID_DECISIONS_BASE_URL;
+      setLiquidDecisionsBaseUrl(normalizedDecisionsUrl);
+      setDecisionsBaseUrlInput(normalizedDecisionsUrl);
+    }
     Alert.alert('Saved', `${PROVIDER_METAS[slug].name} credentials saved.`);
   };
 
@@ -226,6 +248,44 @@ export default function CloudProvidersScreen() {
       setTestResult({ ok: false, message: e?.message || 'Connection failed' });
     } finally {
       setIsTesting(false);
+    }
+  };
+
+  const handleTestLiquidDecisions = async () => {
+    const candidate = decisionsBaseUrlInput.trim().replace(/\/+$/, '') || LIQUID_DECISIONS_BASE_URL;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        setTestResult({ ok: false, message: 'Decisions Base URL must use http:// or https://.' });
+        return;
+      }
+    } catch {
+      setTestResult({ ok: false, message: 'Decisions Base URL is not a valid URL.' });
+      return;
+    }
+
+    setIsTesting(true);
+    setTestResult(null);
+    setLiquidDecisionsBaseUrl(candidate);
+    setDecisionsBaseUrlInput(candidate);
+    try {
+      const res = await testLiquidDecisionConnection(
+        trimBearerToken(keyInput),
+        liquidDecisionModel,
+        candidate
+      );
+      if (isMounted.current) {
+        setTestResult(res);
+      }
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : 'Decisions API check failed';
+      if (isMounted.current) {
+        setTestResult({ ok: false, message });
+      }
+    } finally {
+      if (isMounted.current) {
+        setIsTesting(false);
+      }
     }
   };
 
@@ -463,6 +523,44 @@ export default function CloudProvidersScreen() {
                     return null;
                   })()}
                 </View>
+
+                {slug === 'liquid' && (
+                  <View style={{ marginBottom: 12 }}>
+                    <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '700', marginBottom: 4 }}>
+                      Decision Models (Zero-Token Classification & Extraction)
+                    </Text>
+                    <Field
+                      label="Decisions Base URL"
+                      placeholder={LIQUID_DECISIONS_BASE_URL}
+                      value={decisionsBaseUrlInput}
+                      onChangeText={setDecisionsBaseUrlInput}
+                      onBlur={() => {
+                        const normalized =
+                          decisionsBaseUrlInput.trim().replace(/\/+$/, '') ||
+                          LIQUID_DECISIONS_BASE_URL;
+                        setLiquidDecisionsBaseUrl(normalized);
+                        setDecisionsBaseUrlInput(normalized);
+                      }}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 2, marginTop: 6, marginBottom: 4 }}>
+                      Default Decision Model:
+                    </Text>
+                    <ChipGroup
+                      options={LIQUID_DECISION_MODELS.map((m) => ({ value: m, label: m }))}
+                      value={liquidDecisionModel}
+                      onChange={(m) => setLiquidDecisionModel(m)}
+                    />
+                    <View style={{ marginTop: 8 }}>
+                      <SecondaryButton
+                        label={isTesting ? 'Testing...' : 'Test Decisions API'}
+                        onPress={handleTestLiquidDecisions}
+                        disabled={isTesting}
+                      />
+                    </View>
+                  </View>
+                )}
 
                 {testResult && (
                   <View
