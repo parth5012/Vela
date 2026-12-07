@@ -521,4 +521,57 @@ describe('LiquidDecisionCard & DecisionResultsScreen (#692)', () => {
     expect(cancelledOutcome.success).toBe(false);
     expect(cancelledOutcome.blockedByConsent).toBe(true);
   });
+
+  it('tracks concurrent executions independently by ID and survives null/malformed answer entries', async () => {
+    const cancel1 = jest.fn();
+    const cancel2 = jest.fn();
+    const id1 = useDecisionResultsStore.getState().startExecution({
+      mode: 'cloud',
+      model: 'd1.2',
+      questionCount: 1,
+      questionTypes: ['noul'],
+      onCancel: cancel1,
+    });
+    const id2 = useDecisionResultsStore.getState().startExecution({
+      mode: 'local',
+      model: 'Liquid d1-omni 600M (GGUF)',
+      questionCount: 1,
+      questionTypes: ['choice'],
+      onCancel: cancel2,
+    });
+
+    // Cancelling id1 specifically must not cancel id2
+    useDecisionResultsStore.getState().cancelExecution(id1);
+    expect(cancel1).toHaveBeenCalledTimes(1);
+    expect(cancel2).not.toHaveBeenCalled();
+    expect(useDecisionResultsStore.getState().activeExecutions[id1].status).toBe('cancelled');
+    expect(useDecisionResultsStore.getState().activeExecutions[id2].status).toBe('evaluating');
+
+    // Malformed / null / unknown answers render gracefully without crashing
+    const weirdEnvelope: LiquidDecisionToolEnvelope = {
+      ...FULL_ENVELOPE,
+      executionId: id2,
+      response: {
+        model: 'd1.2',
+        answers: {
+          q_null: null as any,
+          q_future: { type: 'future_type', score: 1 } as any,
+          q_bad_choice: { type: 'choice', choices: 'not-an-array' as any, probabilities: null as any },
+        },
+        usage: { input_tokens: 10, output_tokens: 0 },
+      },
+    };
+    let weirdTree!: renderer.ReactTestRenderer;
+    act(() => {
+      weirdTree = renderer.create(<LiquidDecisionCard status="completed" envelope={weirdEnvelope} />);
+    });
+    expect(
+      weirdTree.root.findAll(
+        (n) => typeof n.props?.children === 'string' && n.props.children.includes('Malformed answer payload')
+      ).length
+    ).toBeGreaterThan(0);
+    act(() => {
+      weirdTree.unmount();
+    });
+  });
 });

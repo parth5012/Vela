@@ -603,7 +603,34 @@ describe('liquid_decision tool, consent & wiring (#691)', () => {
 
     const r1 = await executeLiquidDecisionTool(args, deps);
     const r2 = await executeLiquidDecisionTool(args, deps);
-    expect(receivedSignals).toEqual([controller.signal, controller.signal]);
+    expect(receivedSignals).toHaveLength(2);
+    expect(receivedSignals[0]?.aborted).toBe(false);
+    expect(receivedSignals[1]?.aborted).toBe(false);
+
+    // Mid-flight parent abort propagates to execController.signal passed into runLocal
+    const c3 = new AbortController();
+    let resolveInflight!: (val: any) => void;
+    const inflightPromise = executeLiquidDecisionTool(args, {
+      ...deps,
+      signal: c3.signal,
+      runLocal: jest.fn(async (_req, _model, opts) => {
+        receivedSignals.push(opts?.signal);
+        return await new Promise((resolve) => {
+          resolveInflight = resolve;
+        });
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    c3.abort();
+    expect(receivedSignals[2]?.aborted).toBe(true);
+    resolveInflight({
+      model: 'd1-omni-600M',
+      answers: { q: { type: 'noul' as const, noul: 0.88 } },
+      usage: { input_tokens: 12, output_tokens: 0 },
+    });
+    const abortedOutcome = await inflightPromise;
+    expect(abortedOutcome.success).toBe(false);
+    expect(abortedOutcome.blockedByConsent).toBe(true);
     expect(r1.envelope && r1.envelope.ok && r1.envelope.executionId).toBeTruthy();
     expect(r2.envelope && r2.envelope.ok && r2.envelope.executionId).toBeTruthy();
     expect(

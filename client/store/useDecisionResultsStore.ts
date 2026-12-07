@@ -34,6 +34,7 @@ export interface DecisionSessionRecord {
 
 interface DecisionResultsStore {
   activeExecution: ActiveDecisionExecution | null;
+  activeExecutions: Record<string, ActiveDecisionExecution>;
   results: DecisionSessionRecord[];
   selectedResultId: string | null;
   startExecution: (
@@ -59,62 +60,122 @@ let nextExecCounter = 1;
 
 export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
   activeExecution: null,
+  activeExecutions: {},
   results: [],
   selectedResultId: null,
   startExecution: (exec) => {
     const id = `dec_${Date.now()}_${nextExecCounter++}`;
-    set({
-      activeExecution: {
-        ...exec,
-        id,
-        status: 'evaluating',
-        startedAt: new Date().toISOString(),
+    const entry: ActiveDecisionExecution = {
+      ...exec,
+      id,
+      status: 'evaluating',
+      startedAt: new Date().toISOString(),
+    };
+    set((state) => ({
+      activeExecution: entry,
+      activeExecutions: {
+        ...state.activeExecutions,
+        [id]: entry,
       },
-    });
+    }));
     return id;
   },
   completeExecution: (id, envelope, sourceContext) => {
+    const normalizedEnvelope: LiquidDecisionToolEnvelope = envelope.executionId
+      ? envelope
+      : { ...envelope, executionId: id };
     const record: DecisionSessionRecord = {
       id,
-      envelope,
+      envelope: normalizedEnvelope,
       sourceText: sourceContext?.sourceText,
       sourceImages: sourceContext?.sourceImages,
-      createdAt: envelope.executedAt || new Date().toISOString(),
+      createdAt: normalizedEnvelope.executedAt || new Date().toISOString(),
     };
-    set((state) => ({
-      activeExecution:
-        state.activeExecution?.id === id
-          ? {
-              ...state.activeExecution,
-              status: 'completed',
-              errorMessage: undefined,
-              onCancel: undefined,
-            }
-          : state.activeExecution,
-      results: [record, ...state.results].slice(0, MAX_SESSION_RESULTS),
-      selectedResultId: id,
-    }));
+    set((state) => {
+      const existing = state.activeExecutions[id];
+      const nextExecs = { ...state.activeExecutions };
+      if (existing) {
+        nextExecs[id] = {
+          ...existing,
+          status: 'completed',
+          errorMessage: undefined,
+          onCancel: undefined,
+        };
+      }
+      const nextActive =
+        state.activeExecution?.id === id && nextExecs[id]
+          ? nextExecs[id]
+          : state.activeExecution;
+      return {
+        activeExecution: nextActive,
+        activeExecutions: nextExecs,
+        results: [record, ...state.results.filter((r) => r.id !== id)].slice(
+          0,
+          MAX_SESSION_RESULTS
+        ),
+        selectedResultId: id,
+      };
+    });
   },
   failExecution: (id, status, errorMessage) => {
-    set((state) => ({
-      activeExecution:
-        state.activeExecution?.id === id
-          ? { ...state.activeExecution, status, errorMessage, onCancel: undefined }
-          : state.activeExecution,
-    }));
+    set((state) => {
+      const existing = state.activeExecutions[id];
+      const nextExecs = { ...state.activeExecutions };
+      if (existing) {
+        nextExecs[id] = { ...existing, status, errorMessage, onCancel: undefined };
+      }
+      return {
+        activeExecution:
+          state.activeExecution?.id === id && nextExecs[id]
+            ? nextExecs[id]
+            : state.activeExecution,
+        activeExecutions: nextExecs,
+      };
+    });
   },
   cancelExecution: (id) => {
     set((state) => {
-      const target = state.activeExecution;
-      if (!target || target.status !== 'evaluating' || (id && target.id !== id)) return state;
-      target.onCancel?.();
-      return {
-        activeExecution: {
+      const nextExecs = { ...state.activeExecutions };
+      let changed = false;
+      const targets = id
+        ? nextExecs[id]
+          ? [nextExecs[id]]
+          : []
+        : Object.values(nextExecs).filter((e) => e.status === 'evaluating');
+
+      for (const target of targets) {
+        if (target.status !== 'evaluating') continue;
+        target.onCancel?.();
+        nextExecs[target.id] = {
           ...target,
           status: 'cancelled',
           errorMessage: 'Decision evaluation cancelled.',
           onCancel: undefined,
-        },
+        };
+        changed = true;
+      }
+
+      if (!changed && state.activeExecution?.status === 'evaluating' && (!id || state.activeExecution.id === id)) {
+        state.activeExecution.onCancel?.();
+        changed = true;
+      }
+      if (!changed) return state;
+
+      const updatedActive =
+        state.activeExecution && nextExecs[state.activeExecution.id]
+          ? nextExecs[state.activeExecution.id]
+          : state.activeExecution && (!id || state.activeExecution.id === id)
+          ? {
+              ...state.activeExecution,
+              status: 'cancelled' as const,
+              errorMessage: 'Decision evaluation cancelled.',
+              onCancel: undefined,
+            }
+          : state.activeExecution;
+
+      return {
+        activeExecution: updatedActive,
+        activeExecutions: nextExecs,
       };
     });
   },
@@ -122,6 +183,7 @@ export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
   clearResults: () =>
     set({
       activeExecution: null,
+      activeExecutions: {},
       results: [],
       selectedResultId: null,
     }),
