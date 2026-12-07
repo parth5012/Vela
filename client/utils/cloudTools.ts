@@ -2,6 +2,7 @@ import { tool } from 'ai'
 import { z } from 'zod'
 import { StandaloneCapabilities, filterAvailable, isAvailable } from './toolRegistry'
 import { executeDeviceAction } from './deviceActionExecutor'
+import { executeLiquidDecisionTool } from './liquidDecisionTool'
 import { evaluateSafety } from './safetyManager'
 import { searchStandalone } from './standaloneSearch'
 import { saveMemory as defaultSaveMemory, deleteMemory as defaultDeleteMemory } from '../db/memoryRepository'
@@ -40,7 +41,8 @@ export interface CloudExecutorDeps {
     options?: NeedleAutomationOptions
   ) => Promise<NeedleAutomationResult>
   executeLiquidDecision?: (
-    rawArgs: Record<string, unknown>
+    rawArgs: Record<string, unknown>,
+    deps?: { signal?: AbortSignal }
   ) => Promise<{ success: boolean; output: string }>
   signal?: AbortSignal
 }
@@ -284,9 +286,10 @@ export async function executeCloudTool(
   if (toolName === 'liquid_decision') {
     try {
       if (deps.executeLiquidDecision) {
-        return await deps.executeLiquidDecision(args || {})
+        return deps.signal
+          ? await deps.executeLiquidDecision(args || {}, { signal: deps.signal })
+          : await deps.executeLiquidDecision(args || {})
       }
-      const { executeLiquidDecisionTool } = await import('./liquidDecisionTool')
       const res = await executeLiquidDecisionTool(args || {}, { signal: deps.signal })
       return {
         success: res.success,

@@ -347,6 +347,9 @@ describe('liquid_decision tool, consent & wiring (#691)', () => {
       expect.objectContaining({
         questions: { q_noul: { type: 'noul', instructions: 'Is it urgent?' } },
         state: { name: 'db-primary', status: 'down' },
+      }),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
       })
     );
     expect(result.completed).toBe(true);

@@ -30,6 +30,7 @@ The factory tracks three core metrics per completed task to measure factory effi
 | Task / PR | Description | Contract Boundaries Touched | Catches (Mech / Agent) | Blueprint Corrections | Wall-Clock (min) | Human Touch (min) | Manual Est (min) | Verdict / Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Map #669 (PRs #682, #695-#701, #710, #711) | Complete Device-Free Playwright E2E Harness (20 Features, Waves A/B/C, Visual Baselines, CI Wiring) | backend/agent/testing, client/e2e, client/store, client/app, .github/workflows, .woodpecker | 2 / 3 | 0 | 180 | 0 | 720 | PASS: 10 stacked PRs delivered bottom-up; 55/55 specs passing, advisory visual green, dedicated CI e2e job wired. |
+| Map #683 (PRs #1225-#1229 + #693 closeout PR) | Liquid Decision Models (d1) Integration (Backend HTTP Client, Cloud d1.2/d1.2-ultra, On-Device d1 GGUFs, liquid_decision Tool + Consent, /decisions UI, Closeout) | backend/utils, backend/tools, backend/agent/spec, client/types, client/store, client/utils/providers, client/components/chat, client/app | 3 / 29 | 0 | 240 | 5 | 600 | Review: 5 open stacked PRs (#1225-#1229) + #693 closeout PR; client/corpus/bugs/scripts-tests/ruff green; backend pytest 713/716 (2 pre-existing `test_vela_ci.py`, 1 order-dependent `test_sync.py` passing standalone). |
 
 ---
 

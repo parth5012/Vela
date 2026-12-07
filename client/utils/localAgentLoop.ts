@@ -1,4 +1,5 @@
 import { streamLocalLlmResponse } from './localLlm';
+import { executeLiquidDecisionTool } from './liquidDecisionTool';
 import { evaluateSafety } from './safetyManager';
 import { executeDeviceAction, DeviceActionOutcome, DeviceActionResult } from './deviceActionExecutor';
 import { db } from '../db/client';
@@ -82,7 +83,10 @@ export interface LocalAgentLoopOptions {
   searchFn?: (query: string) => Promise<string>;
   saveMemoryFn?: (conversationId: string, fact: string) => Promise<string>;
   deleteMemoryFn?: (conversationId: string, fact: string) => Promise<string>;
-  liquidDecisionFn?: (args: Record<string, unknown>) => Promise<{ success: boolean; output: string }>;
+  liquidDecisionFn?: (
+    args: Record<string, unknown>,
+    deps?: { signal?: AbortSignal }
+  ) => Promise<{ success: boolean; output: string }>;
 }
 
 export interface LocalAgentLoopResult {
@@ -1315,10 +1319,15 @@ export async function runLocalAgentLoop(
 
       let observation: string;
       let safetyStatus: 'success' | 'error' = 'success';
+      const toolAbortController = new AbortController();
+      currentAbortController = toolAbortController;
+      if (runStoppedByKillSwitch || useDeviceSessionStore.getState().killSwitchTriggered) {
+        toolAbortController.abort();
+      }
       try {
         const res = options.liquidDecisionFn
-          ? await options.liquidDecisionFn(decisionArgs)
-          : await (await import('./liquidDecisionTool')).executeLiquidDecisionTool(decisionArgs);
+          ? await options.liquidDecisionFn(decisionArgs, { signal: toolAbortController.signal })
+          : await executeLiquidDecisionTool(decisionArgs, { signal: toolAbortController.signal });
         observation = res.output;
         if (!res.success) {
           safetyStatus = 'error';
@@ -1329,6 +1338,19 @@ export async function runLocalAgentLoop(
           ok: false,
           error: `Liquid decision failed: ${err?.message || String(err)}`,
         });
+      } finally {
+        currentAbortController = null;
+      }
+
+      if (
+        runStoppedByKillSwitch ||
+        useDeviceSessionStore.getState().killSwitchTriggered ||
+        toolAbortController.signal.aborted
+      ) {
+        runStoppedByKillSwitch = true;
+        completed = false;
+        finalResponse = 'Automation stopped by user emergency kill switch.';
+        break;
       }
 
       steps.push({
