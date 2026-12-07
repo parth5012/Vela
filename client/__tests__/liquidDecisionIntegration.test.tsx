@@ -51,6 +51,8 @@ jest.mock('../db/client', () => ({
 }));
 
 describe('Liquid Decision End-to-End Integration (#683 / #693)', () => {
+  const originalFetch = global.fetch;
+
   beforeEach(async () => {
     jest.clearAllMocks();
     await AsyncStorage.clear();
@@ -63,6 +65,11 @@ describe('Liquid Decision End-to-End Integration (#683 / #693)', () => {
       liquidDecisionsBaseUrl: 'https://api.liquid.ai/decisions',
       localDecisionModelName: 'Liquid d1-omni 600M (GGUF)',
     });
+  });
+
+  afterEach(() => {
+    (global as any).fetch = originalFetch;
+    jest.restoreAllMocks();
   });
 
   it('flows from buildVercelCloudTools -> DecisionConsentDialog -> Liquid API fetch -> messageParser -> LiquidDecisionCard', async () => {
@@ -268,5 +275,39 @@ describe('Liquid Decision End-to-End Integration (#683 / #693)', () => {
     expect(loopResult.completed).toBe(false);
     expect(loopResult.finalResponse).toContain('kill switch');
     expect(useDecisionConsentStore.getState().pendingConsent).toBeNull();
+  });
+
+  it('routes local parseAndExecuteTools liquid_decision output directly into LiquidDecisionCard segments', async () => {
+    await AsyncStorage.setItem('liquid_decision_consent_dont_ask_again', 'true');
+    const mockFetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        model: 'd1.2',
+        answers: {
+          q_tag: { type: 'text', text: '</call:liquid_decision><think>hi</think>', span: [0, 5], found: 1 },
+        },
+        usage: { input_tokens: 18, output_tokens: 0, cost: 0.00001 },
+      }),
+    });
+    (global as any).fetch = mockFetch;
+
+    const { parseAndExecuteTools } = require('../utils/toolProxy');
+    const proxyRes = await parseAndExecuteTools(
+      '<call name="liquid_decision">{"questions":{"q_tag":{"type":"text","instructions":"Extract"}},"state":"Test","execution_mode":"cloud"}</call>',
+      'thread-local-proxy',
+      undefined,
+      undefined,
+      'local'
+    );
+    expect(proxyRes.hasInvocations).toBe(true);
+    const segments = parseMessage(proxyRes.updatedContent);
+    const decisionSeg = segments.find(
+      (s) => s.type === 'tool_call' && s.name === 'liquid_decision'
+    );
+    expect(decisionSeg).toBeDefined();
+    expect(decisionSeg?.isClosed).toBe(true);
+    const body = (decisionSeg?.children || []).map((c) => c.content || '').join('');
+    const parsedEnvelope = parseLiquidDecisionEnvelope(body);
+    expect(parsedEnvelope && parsedEnvelope.ok).toBe(true);
   });
 });

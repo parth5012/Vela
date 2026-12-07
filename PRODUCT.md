@@ -58,7 +58,7 @@ Not yet verified (recorded, not claimed):
 - The `needle_embed` paraphrase quality gate for hybrid message search is UNRUN (needs a device); its UI half is parked — there is no search affordance and `searchMessages()` has no production caller. Hybrid merge weights (0.5/0.5) are PLACEHOLDER.
 - Ladder slice sizes for 4/8/12-layer Needle-3 variants — unverified and out of scope; the "8–29 MB" claim is not used anywhere in the product.
 - Kotlin/JNI changes from the extraction screen and `embed()` — not compile-verified without the NDK.
-- On-device `LlamaContext.decide()` execution for Liquid `d1-omni 600M`, `d1 2B`, and `d1-Omni 2B` GGUFs (requires `llama.rn >= 0.13.0-rc.13` and physical Android/iOS hardware; host Jest suites mock `LlamaContext` and `runLocalDecision()` fails explicitly when `ctx.decide` is absent).
+- On-device `LlamaContext.decide()` execution for Liquid `d1-omni 600M`, `d1 2B`, and `d1-Omni 2B` GGUFs (`client/package.json` upgraded to `llama.rn@0.13.0-rc.13` with automatic companion `mmproj` download/SHA-256 verification and `initMultimodal()`; requires native rebuild and physical Android/iOS hardware to test end-to-end, while host Jest suites mock `LlamaContext`).
 
 ## On-Device Verification Plan
 
@@ -77,7 +77,7 @@ Steps 1–3, plus the toolchain prerequisites (NDK 27.1.12297006, CMake 3.22.1+,
 
 ### Liquid Decision (`d1`) On-Device Verification
 1. **Cloud smoke (`/decisions` + Settings → Cloud Providers):** Enter a valid `LIQUID_API_KEY`, tap **Test Decisions API** (`GET /decisions/v1/models`), then open `/decisions`, run a single-question `choice` decision and a separate `spans` decision (multi-question batches run via chat `liquid_decision`), verify `DecisionConsentDialog` first-use prompt + cost estimate, and confirm probability bars and highlighted spans render.
-2. **On-device download & RAM tiering (Settings → Local AI → On-Device Decision Models):** Download `Liquid d1-omni 600M (GGUF)` (and `mmproj` on multimodal devices), confirm SHA-256 verification succeeds and the picker updates `localDecisionModelName`.
+2. **On-device download & RAM tiering (Settings → Local AI → On-Device Decision Models):** Download `Liquid d1-omni 600M (GGUF)` (companion `mmproj` projector downloads and SHA-256 verifies automatically), confirm SHA-256 verification succeeds, and verify `localDecisionModelName` updates.
 3. **On-device execution & chat model restoration:** With `llama.rn >= 0.13.0-rc.13`, trigger `liquid_decision` (`execution_mode: "local"`) from a multi-turn local chat session, verify `runLocalDecision()` evaluates zero-token output without breaking the subsequent chat turn (`initializeLocalModel` restores the previous chat model in `finally`).
 4. **Device safety policy:** Do **not** install `androidTest` / instrumentation APKs or delete device files without explicit Owner approval (`client/AGENTS.md`). Read-only `adb logcat` inspection needs no approval.
 
