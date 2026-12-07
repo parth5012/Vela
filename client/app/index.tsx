@@ -67,6 +67,7 @@ import { streamCloudResponse } from '../utils/providers';
 import { buildContextMessages } from '../utils/providers/context';
 import { buildLocalPromptBlock } from '../utils/standalonePrompt';
 import { buildVercelCloudTools } from '../utils/cloudTools';
+import { formatLiquidDecisionCallTag } from '../utils/liquidDecisionTool';
 import { saveMemory, deleteMemory } from '../db/memoryRepository';
 import { filterAvailable } from '../utils/toolRegistry';
 import { isSkillCommand, SKILL_PROMPTS, SKILL_METADATA } from '../utils/skillPrompts';
@@ -273,10 +274,12 @@ export const streamCloudChatResponse = async (
         maxMessages: config.contextCompression ? 30 : 100,
       });
 
+      const pendingDecisionArgsQueue: Record<string, unknown>[] = [];
       const cloudTools = buildVercelCloudTools(
         {},
         {
           evaluateSafety,
+          signal,
           memoryStore: {
             saveMemory: (_convId, fact) => saveMemory(threadId, fact),
             deleteMemory: (_convId, fact) => deleteMemory(threadId, fact),
@@ -289,6 +292,9 @@ export const streamCloudChatResponse = async (
               err.name = 'AbortError';
               throw err;
             }
+            if (call.toolName === 'liquid_decision') {
+              pendingDecisionArgsQueue.push(call.args || {});
+            }
             streamController.appendChunk(threadId, `\n\n🔧 *Executing ${call.toolName}...*\n`);
           },
           onToolResult: (res) => {
@@ -297,7 +303,41 @@ export const streamCloudChatResponse = async (
               err.name = 'AbortError';
               throw err;
             }
-            if (!res.result?.success) {
+            if (res.toolName === 'liquid_decision') {
+              let matchedArgs: Record<string, unknown> = {};
+              if (pendingDecisionArgsQueue.length > 0) {
+                let envelopeQuestionsKey: string | null = null;
+                try {
+                  const parsed = JSON.parse(String(res.result?.output || ''));
+                  if (parsed?.questions && typeof parsed.questions === 'object') {
+                    envelopeQuestionsKey = JSON.stringify(parsed.questions);
+                  }
+                } catch {
+                  // fallback to FIFO dequeue
+                }
+                const idx = envelopeQuestionsKey
+                  ? pendingDecisionArgsQueue.findIndex((candidate) => {
+                      const rawQ =
+                        typeof candidate.questions === 'string'
+                          ? candidate.questions
+                          : JSON.stringify(candidate.questions ?? null);
+                      return rawQ === envelopeQuestionsKey;
+                    })
+                  : -1;
+                matchedArgs =
+                  idx >= 0
+                    ? pendingDecisionArgsQueue.splice(idx, 1)[0]
+                    : (pendingDecisionArgsQueue.shift() ?? {});
+              }
+              if (res.result?.success && res.result?.output) {
+                streamController.appendChunk(
+                  threadId,
+                  `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
+                );
+              } else {
+                streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
+              }
+            } else if (!res.result?.success) {
               streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
             }
           },

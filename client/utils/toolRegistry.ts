@@ -1,9 +1,10 @@
 export type ConnectionMode = 'server' | 'local' | 'cloud'
 
 export interface ToolParameter {
-  type: 'string' | 'number' | 'boolean'
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array'
   description: string
   required?: boolean
+  enum?: string[]
 }
 
 export interface ToolDefinition {
@@ -60,6 +61,49 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
       negative_prompt: { type: 'string', description: 'Negative prompt specifying elements to avoid.', required: false },
       steps: { type: 'number', description: 'Inference step count (default 20, or 4 for LCM).', required: false },
       seed: { type: 'number', description: 'Optional integer seed for reproducible generation.', required: false },
+    },
+  },
+  {
+    name: 'liquid_decision',
+    description:
+      'Runs zero-token structured decision, classification, scoring, extraction, or grounding via Liquid d1 (cloud or on-device). Supports all 9 question types: noul, choice, score, text, number, date, spans, box, boxes.',
+    requiresServer: false,
+    availableInLocal: true,
+    availableInCloud: true,
+    standaloneReady: true,
+    parameters: {
+      questions: {
+        type: 'object',
+        description:
+          'Map of question IDs to schemas ({type: noul|choice|score|text|number|date|spans|box|boxes, instructions, criteria, ...}).',
+        required: true,
+      },
+      state: {
+        type: 'string',
+        description: 'Input text, JSON string, or multimodal content array to evaluate.',
+        required: false,
+      },
+      model: {
+        type: 'string',
+        description: 'Optional decision model override (e.g. d1.2, d1.2-ultra, Liquid d1-omni 600M (GGUF)).',
+        required: false,
+      },
+      images: {
+        type: 'array',
+        description: 'Optional array of base64 data URIs or {content_type, base64} images (max 8).',
+        required: false,
+      },
+      audio: {
+        type: 'array',
+        description: 'Optional array of base64 data URIs or {content_type, base64} audio clips (max 8, <=300s).',
+        required: false,
+      },
+      execution_mode: {
+        type: 'string',
+        description: 'Where to evaluate: auto, cloud, or local.',
+        enum: ['auto', 'cloud', 'local'],
+        required: false,
+      },
     },
   },
   {

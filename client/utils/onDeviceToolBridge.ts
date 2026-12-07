@@ -11,7 +11,7 @@
  */
 
 export interface ToolParameterSchema {
-  type: 'string' | 'number' | 'boolean' | 'array';
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array';
   description: string;
   required?: boolean;
 }
@@ -111,6 +111,36 @@ export const ON_DEVICE_TOOL_SCHEMAS: OnDeviceToolSchema[] = [
       negative_prompt: { type: 'string', description: 'Negative prompt elements to avoid.', required: false },
       steps: { type: 'number', description: 'Inference step count (1-50, default 20).', required: false },
       seed: { type: 'number', description: 'Optional integer seed for reproducible generation.', required: false },
+    },
+  },
+
+  // Liquid Decisions
+  {
+    name: 'liquid_decision',
+    description:
+      'Runs zero-token structured decision, classification, scoring, extraction, or grounding via Liquid d1.',
+    isMutating: false,
+    parameters: {
+      questions: {
+        type: 'object',
+        description: 'Map of question IDs to d1 question schemas.',
+        required: true,
+      },
+      state: {
+        type: 'string',
+        description: 'Text or multimodal payload to evaluate.',
+        required: false,
+      },
+      model: {
+        type: 'string',
+        description: 'Optional decision model ID override.',
+        required: false,
+      },
+      execution_mode: {
+        type: 'string',
+        description: 'Execution mode: auto, cloud, or local.',
+        required: false,
+      },
     },
   },
 ];

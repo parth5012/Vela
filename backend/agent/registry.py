@@ -28,6 +28,7 @@ class AgentConfig:
         "send_status_message",
         "webview_browser",
         "save_briefing_watch_item",
+        "liquid_decision",
     ])
 
 
@@ -324,6 +325,7 @@ _registry.register(AgentConfig(
         "save_user_memory",
         "delete_user_memory",
         "send_status_message",
+        "liquid_decision",
     ],
 ))
 

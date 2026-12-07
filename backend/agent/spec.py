@@ -37,6 +37,7 @@ from tools.device_agent import (
     device_type,
 )
 from tools.gmail import gmail_read_emails, gmail_send_email
+from tools.liquid_decision import liquid_decision
 from tools.memory import delete_user_memory, save_user_memory
 from tools.notify import save_briefing_watch_item
 from tools.status_update import send_status_message
@@ -231,6 +232,7 @@ _REGISTERED_TOOLS: list[BaseTool] = [
     device_app_clear_data,
     device_app_install,
     device_app_uninstall,
+    liquid_decision,
 ]
 
 

@@ -82,6 +82,7 @@ export interface LocalAgentLoopOptions {
   searchFn?: (query: string) => Promise<string>;
   saveMemoryFn?: (conversationId: string, fact: string) => Promise<string>;
   deleteMemoryFn?: (conversationId: string, fact: string) => Promise<string>;
+  liquidDecisionFn?: (args: Record<string, unknown>) => Promise<{ success: boolean; output: string }>;
 }
 
 export interface LocalAgentLoopResult {
@@ -145,8 +146,64 @@ const TOOL_CALL_REFUSAL_FALLBACK = 'The model declined to call a tool (function_
 export function parseToolCall(text: string): ParsedToolCall | null {
   if (!text) return null;
 
-  // 1. Check Needle JSON syntax: find '{' and balance matching '}'
+  const parseXmlCall = (
+    xmlMatch: RegExpMatchArray
+  ): ParsedToolCall => {
+    const toolName = xmlMatch[1] || xmlMatch[5];
+    let target = xmlMatch[2] || xmlMatch[6];
+    let value = xmlMatch[3] || xmlMatch[7];
+    let parsedArguments: Record<string, any> | undefined;
+    const body = xmlMatch[4];
+    if (body) {
+      const targetArg = body.match(/<arg\s+name=["']target["']>([\s\S]*?)<\/arg>/i);
+      if (targetArg) target = targetArg[1].trim();
+      const valueArg = body.match(/<arg\s+name=["']value["']>([\s\S]*?)<\/arg>/i);
+      if (valueArg) value = valueArg[1].trim();
+
+      const trimmedBody = body.trim();
+      if (trimmedBody.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmedBody);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsedArguments = parsed;
+            if (target === undefined && parsed.target !== undefined) {
+              target = String(parsed.target);
+            } else if (target === undefined && parsed.app !== undefined) {
+              target = String(parsed.app);
+            }
+            if (value === undefined && parsed.value !== undefined) {
+              value = String(parsed.value);
+            } else if (value === undefined && parsed.text !== undefined) {
+              value = String(parsed.text);
+            }
+          }
+        } catch {
+          // Ignore non-JSON XML bodies (fall back to <arg> tags)
+        }
+      }
+    }
+    return {
+      toolName,
+      target,
+      value,
+      ...(parsedArguments ? { arguments: parsedArguments } : {}),
+      raw: xmlMatch[0],
+      format: 'xml',
+    };
+  };
+
+  const xmlMatch = text.match(
+    /<call\s+name=["']([^"']+)["'](?:\s+target=["']([^"']*)["'])?(?:\s+value=["']([^"']*)["'])?>([\s\S]*?)<\/call>|<call\s+name=["']([^"']+)["'](?:\s+target=["']([^"']*)["'])?(?:\s+value=["']([^"']*)["'])?\s*\/>/i
+  );
+
+  // If XML `<call ...>` appears before any `{` (e.g. `<call name="liquid_decision">{"questions":...}</call>`),
+  // match XML first so nested `{...}` inside the body isn't misread as Needle JSON.
   const startIdx = text.indexOf('{');
+  if (xmlMatch && xmlMatch.index !== undefined && (startIdx === -1 || xmlMatch.index < startIdx)) {
+    return parseXmlCall(xmlMatch);
+  }
+
+  // 1. Check Needle JSON syntax: find '{' and balance matching '}'
   if (startIdx !== -1) {
     let depth = 0;
     let inString = false;
@@ -260,27 +317,8 @@ export function parseToolCall(text: string): ParsedToolCall | null {
   }
 
   // 2. Check GGUF / LiteRT XML syntax: <call name="...">...</call>
-  const xmlMatch = text.match(
-    /<call\s+name=["']([^"']+)["'](?:\s+target=["']([^"']*)["'])?(?:\s+value=["']([^"']*)["'])?>([\s\S]*?)<\/call>|<call\s+name=["']([^"']+)["'](?:\s+target=["']([^"']*)["'])?(?:\s+value=["']([^"']*)["'])?\s*\/>/i
-  );
   if (xmlMatch) {
-    const toolName = xmlMatch[1] || xmlMatch[5];
-    let target = xmlMatch[2] || xmlMatch[6];
-    let value = xmlMatch[3] || xmlMatch[7];
-    const body = xmlMatch[4];
-    if (body) {
-      const targetArg = body.match(/<arg\s+name=["']target["']>([\s\S]*?)<\/arg>/i);
-      if (targetArg) target = targetArg[1].trim();
-      const valueArg = body.match(/<arg\s+name=["']value["']>([\s\S]*?)<\/arg>/i);
-      if (valueArg) value = valueArg[1].trim();
-    }
-    return {
-      toolName,
-      target,
-      value,
-      raw: xmlMatch[0],
-      format: 'xml',
-    };
+    return parseXmlCall(xmlMatch);
   }
 
   return null;
@@ -1242,6 +1280,69 @@ export async function runLocalAgentLoop(
       options.onEvent?.({
         type: 'tool_observation',
         toolName: 'generate_image',
+        observation,
+        step,
+      });
+      options.onEvent?.({
+        type: 'step_complete',
+        step,
+      });
+      currentPrompt += `\n${stepResponse}\nObservation: ${observation}\n`;
+      if (maxStepsEnabled && step >= maxSteps) {
+        finalResponse = stepResponse;
+        completed = false;
+        break;
+      }
+      step++;
+      continue;
+    }
+
+    if (toolCall.toolName === 'liquid_decision') {
+      const decisionArgs: Record<string, unknown> = { ...(toolCall.arguments || {}) };
+      if (!decisionArgs.state && toolCall.target) {
+        decisionArgs.state = toolCall.target;
+      }
+      if (!decisionArgs.questions && toolCall.value) {
+        decisionArgs.questions = toolCall.value;
+      }
+
+      options.onEvent?.({
+        type: 'tool_executing',
+        toolName: 'liquid_decision',
+        target: typeof decisionArgs.model === 'string' ? decisionArgs.model : 'd1',
+        step,
+      });
+
+      let observation: string;
+      let safetyStatus: 'success' | 'error' = 'success';
+      try {
+        const res = options.liquidDecisionFn
+          ? await options.liquidDecisionFn(decisionArgs)
+          : await (await import('./liquidDecisionTool')).executeLiquidDecisionTool(decisionArgs);
+        observation = res.output;
+        if (!res.success) {
+          safetyStatus = 'error';
+        }
+      } catch (err: any) {
+        safetyStatus = 'error';
+        observation = JSON.stringify({
+          ok: false,
+          error: `Liquid decision failed: ${err?.message || String(err)}`,
+        });
+      }
+
+      steps.push({
+        step,
+        prompt: currentPrompt,
+        response: stepResponse,
+        toolCall,
+        safetyStatus,
+        observation,
+      });
+
+      options.onEvent?.({
+        type: 'tool_observation',
+        toolName: 'liquid_decision',
         observation,
         step,
       });
