@@ -8,6 +8,7 @@ import {
   resolveLiquidDecisionsBaseUrl,
   runCloudLiquidDecision,
   testLiquidDecisionConnection,
+  validateAndPrepareDecisionRequest,
 } from '../utils/providers/liquidDecisions';
 import { getLiquidDecisionModels, testProviderConnection } from '../utils/providers/models';
 import { CloudProviderError } from '../utils/providers/errors';
@@ -231,5 +232,98 @@ describe('Liquid Cloud Decision Provider (LQ-06)', () => {
 
     const missingKey = await testLiquidDecisionConnection('', 'd1.2');
     expect(missingKey.ok).toBe(false);
+  });
+
+  it('rejects malformed custom base URLs without falling back or calling fetch', async () => {
+    const mockFetch = jest.spyOn(global, 'fetch');
+
+    expect(() => resolveLiquidDecisionsBaseUrl('https://example.com:abc')).toThrow(CloudProviderError);
+    expect(() => resolveLiquidDecisionsBaseUrl('ftp://example.com')).toThrow(CloudProviderError);
+    expect(() => resolveLiquidDecisionsBaseUrl('foo bar')).toThrow(CloudProviderError);
+    expect(() => resolveLiquidDecisionsBaseUrl('https://user:pass@example.com')).toThrow(CloudProviderError);
+
+    await expect(
+      runCloudLiquidDecision({
+        apiKey: 'liquid_secret',
+        baseUrl: 'https://example.com:abc',
+        request: { model: 'd1.2', state: 'hello', questions: { q: { type: 'noul' } } },
+      })
+    ).rejects.toThrow(CloudProviderError);
+
+    const testRes = await testLiquidDecisionConnection('liquid_secret', 'd1.2', 'https://[');
+    expect(testRes.ok).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('fails fast on pre-aborted signals and validates provider answer payloads', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const mockFetch = jest.spyOn(global, 'fetch');
+
+    await expect(
+      runCloudLiquidDecision({
+        apiKey: 'liquid_secret',
+        signal: controller.signal,
+        request: { model: 'd1.2', state: 'hello', questions: { q: { type: 'noul' } } },
+      })
+    ).rejects.toThrow('Decision request cancelled');
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ model: 'd1.2', answers: { q: null } }),
+    } as any);
+    await expect(
+      runCloudLiquidDecision({
+        apiKey: 'liquid_secret',
+        request: { model: 'd1.2', state: 'hello', questions: { q: { type: 'noul' } } },
+      })
+    ).rejects.toThrow('invalid answer for "q"');
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        model: 'd1.2',
+        answers: { c: { type: 'choice', probabilities: { a: 1 }, choices: 'bad' } },
+      }),
+    } as any);
+    await expect(
+      runCloudLiquidDecision({
+        apiKey: 'liquid_secret',
+        request: {
+          model: 'd1.2',
+          state: 'hello',
+          questions: { c: { type: 'choice', criteria: { a: '1', b: '2' } } },
+        },
+      })
+    ).rejects.toThrow('Malformed choice selections');
+  });
+
+  it('enforces backend preflight parity for missing instructions, step without range, and box state images', () => {
+    expect(() =>
+      validateAndPrepareDecisionRequest({
+        request: { model: 'd1.2', state: 'x', questions: { t: { type: 'text', instructions: '   ' } } },
+      })
+    ).toThrow(LiquidDecisionLimitError);
+
+    expect(() =>
+      validateAndPrepareDecisionRequest({
+        request: {
+          model: 'd1.2',
+          state: 'x',
+          questions: { n: { type: 'number', instructions: 'pick', step: 1 } },
+        },
+      })
+    ).toThrow(LiquidDecisionLimitError);
+
+    expect(() =>
+      validateAndPrepareDecisionRequest({
+        request: {
+          model: 'd1.2',
+          state: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }],
+          questions: { b: { type: 'box', instructions: 'find box' } },
+        },
+      })
+    ).toThrow(LiquidDecisionLimitError);
   });
 });
