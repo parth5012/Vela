@@ -39,6 +39,7 @@ Confirmed functionality (client surface):
 - Settings: server connection, 6 dark themes, 8 accent colors, font size presets, model name/temperature/system prompt, local LLM model selection with download progress, suggestion starter manager, connection reset.
 - Local on-device LLM with honest mock fallback (mock output is labeled as mock, never mistaken for a running model). For `.cact`/Needle models the Settings → Local AI engine pill reads `Accelerated (native)` or `Mock Fallback`, and a mock build refuses to load a `.cact` model instead of faking output.
 - On-device JSON extraction (Settings → Local AI → JSON Extraction): the Owner's JSON schema is passed as the only tool, so the constrained decode produces schema-conformant JSON locally; an empty `function_calls[]` (model refusal) is reported distinctly from `parse_failure`.
+- Liquid Decision Models (`d1`): zero-token structured decisions across all 9 typed question schemas (`noul`, `choice`, `score`, `text`, `number`, `date`, `spans`, `box`, `boxes`) over text, images, and audio via Cloud API (`d1.2`, `d1.2-ultra`) or on-device GGUF (`d1-omni 600M`, `d1 2B`, `d1-Omni 2B`), wired through the `liquid_decision` agent tool with first-use & large-input consent gating (`DecisionConsentDialog`), hard API limit checks (`<=8` images, `<=300s` audio, `<=250,000` bytes per question/string state, `<=4.5 MB` body), inline `LiquidDecisionCard` chat rendering, and the ephemeral `/decisions` results workbench.
 
 Confirmed constraints:
 - Android-only client (Expo SDK 57 / React Native 0.86, expo-router). Portrait orientation.
@@ -57,6 +58,7 @@ Not yet verified (recorded, not claimed):
 - The `needle_embed` paraphrase quality gate for hybrid message search is UNRUN (needs a device); its UI half is parked — there is no search affordance and `searchMessages()` has no production caller. Hybrid merge weights (0.5/0.5) are PLACEHOLDER.
 - Ladder slice sizes for 4/8/12-layer Needle-3 variants — unverified and out of scope; the "8–29 MB" claim is not used anywhere in the product.
 - Kotlin/JNI changes from the extraction screen and `embed()` — not compile-verified without the NDK.
+- On-device `LlamaContext.decide()` execution for Liquid `d1-omni 600M`, `d1 2B`, and `d1-Omni 2B` GGUFs (requires `llama.rn >= 0.13.0-rc.13` and physical Android/iOS hardware; host Jest suites mock `LlamaContext` and `runLocalDecision()` fails explicitly when `ctx.decide` is absent).
 
 ## On-Device Verification Plan
 
@@ -72,6 +74,12 @@ Steps 1–3, plus the toolchain prerequisites (NDK 27.1.12297006, CMake 3.22.1+,
 6. Settings → Local AI → JSON Extraction (`/settings/extract`): run a small schema end to end; confirm schema-conformant JSON and that an empty `function_calls[]` (refusal) is reported distinctly from `parse_failure`.
 7. Exercise a `.cact` tool-call turn so the envelope path (`function_calls`, `reasoning`, `confidence`) is observed on-device, not just in jest.
 8. Wayfinder #299 gate (currently UNRUN): run the paraphrase quality gate for `needle_embed` / hybrid message search on-device. The search UI half stays parked until this passes.
+
+### Liquid Decision (`d1`) On-Device Verification
+1. **Cloud smoke (`/decisions` + Settings → Cloud Providers):** Enter a valid `LIQUID_API_KEY`, tap **Test Decisions API** (`GET /decisions/v1/models`), then open `/decisions`, run a single-question `choice` decision and a separate `spans` decision (multi-question batches run via chat `liquid_decision`), verify `DecisionConsentDialog` first-use prompt + cost estimate, and confirm probability bars and highlighted spans render.
+2. **On-device download & RAM tiering (Settings → Local AI → On-Device Decision Models):** Download `Liquid d1-omni 600M (GGUF)` (and `mmproj` on multimodal devices), confirm SHA-256 verification succeeds and the picker updates `localDecisionModelName`.
+3. **On-device execution & chat model restoration:** With `llama.rn >= 0.13.0-rc.13`, trigger `liquid_decision` (`execution_mode: "local"`) from a multi-turn local chat session, verify `runLocalDecision()` evaluates zero-token output without breaking the subsequent chat turn (`initializeLocalModel` restores the previous chat model in `finally`).
+4. **Device safety policy:** Do **not** install `androidTest` / instrumentation APKs or delete device files without explicit Owner approval (`client/AGENTS.md`). Read-only `adb logcat` inspection needs no approval.
 
 Policy and hardware limits (do not work around them):
 - **No `androidTest` / instrumentation APK without explicit approval.** `connectedAndroidTest` installs a companion package (`com.parth5012.client.dev.test`); per `client/AGENTS.md` physical-device policy this requires an explicit human yes first. This plan deliberately installs nothing but the app.

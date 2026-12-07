@@ -86,3 +86,7 @@ _Avoid_: issue tracker, bug list
 **Corpus Floor**:
 The minimum pass rate a recorded transcript feature must hold in `backend/corpus/floors.py`. Floors only rise; a regression is a failure, never a lowered floor.
 _Avoid_: threshold, baseline
+
+**Liquid Decision Model (`d1`)**:
+Zero-token structured decision, classification, scoring, extraction, and grounding model family (`d1.2` and `d1.2-ultra` via Liquid Decisions API; `d1-omni 600M`, `d1 2B`, and `d1-Omni 2B` on-device GGUFs). Returns calibrated probabilities and typed answers (`noul`, `choice`, `score`, `text`, `number`, `date`, `spans`, `box`, `boxes`) via the `liquid_decision` tool and ephemeral session UI (`/decisions`) with zero generated tokens.
+_Avoid_: LFM3 chat model, persistent decision history table
