@@ -736,4 +736,90 @@ describe('LocalAiScreen RAM Auto-Config Integration (#612, #615)', () => {
       Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
     }
   });
+
+  it('downloads, verifies, persists, and deletes companion mmproj alongside decision models', async () => {
+    const FileSystem = require('expo-file-system/legacy');
+    const { Platform, Alert } = require('react-native');
+    const { LOCAL_MODELS } = require('../utils/localLlm');
+    const { useModelDownload } = require('../hooks/useModelDownload');
+    const originalPlatform = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    useConfigStore.getState().setWifiOnlyDownload(false);
+    const d2bSpec = LOCAL_MODELS.find((m: any) => m.name === 'Liquid d1 2B (GGUF)');
+    (FileSystem.getFreeDiskStorageAsync as jest.Mock).mockResolvedValue(12 * 1024 * 1024 * 1024);
+
+    const downloadedUrls: string[] = [];
+    (FileSystem.createDownloadResumable as jest.Mock).mockImplementation(
+      (url: string, uri: string) => ({
+        downloadAsync: jest.fn(async () => {
+          downloadedUrls.push(url);
+          return { uri, status: 200 };
+        }),
+        pauseAsync: jest.fn(async () => {}),
+      })
+    );
+    (FileSystem.getInfoAsync as jest.Mock).mockImplementation(async (uri: string) => {
+      if (String(uri).includes('mmproj-d1-2B-Q8_0.gguf')) {
+        return { exists: true, size: d2bSpec.mmprojSizeBytes };
+      }
+      if (String(uri).includes('d1-2B-Q4_K_M.gguf')) {
+        return { exists: true, size: d2bSpec.sizeBytes };
+      }
+      return { exists: true, size: 0 };
+    });
+
+    const hashProvider = jest.fn(async (uri: string) =>
+      String(uri).includes('mmproj') ? d2bSpec.mmprojSha256 : d2bSpec.sha256
+    );
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_t: any, _m: any, buttons: any) => {
+      const del = Array.isArray(buttons) ? buttons.find((b: any) => b.style === 'destructive') : null;
+      if (del?.onPress) {
+        void del.onPress();
+      }
+    });
+
+    let hookApi!: ReturnType<typeof useModelDownload>;
+    function Harness() {
+      const isMounted = React.useRef(true);
+      hookApi = useModelDownload({ customModels: [], needleHasNative: false, isMounted });
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        mounted = renderer.create(<Harness />);
+      });
+
+      await act(async () => {
+        await hookApi.handleDownloadModel({
+          modelName: 'Liquid d1 2B (GGUF)',
+          skipCellularPrompt: true,
+          suppressAlerts: true,
+          hashProvider,
+        });
+      });
+
+      expect(downloadedUrls).toHaveLength(2);
+      expect(downloadedUrls[0]).toContain('d1-2B-Q4_K_M.gguf');
+      expect(downloadedUrls[1]).toContain('mmproj-d1-2B-Q8_0.gguf');
+      expect(
+        await AsyncStorage.getItem('local_model_downloaded_Liquid d1 2B (GGUF)_mmproj_path')
+      ).toContain('mmproj-d1-2B-Q8_0.gguf');
+
+      await act(async () => {
+        hookApi.handleDeleteModel('Liquid d1 2B (GGUF)');
+      });
+      expect(
+        await AsyncStorage.getItem('local_model_downloaded_Liquid d1 2B (GGUF)_mmproj_path')
+      ).toBeNull();
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        'file:///mock-doc-dir/models/mmproj-d1-2B-Q8_0.gguf'
+      );
+    } finally {
+      alertSpy.mockRestore();
+      (FileSystem.createDownloadResumable as jest.Mock).mockReset();
+      (FileSystem.getInfoAsync as jest.Mock).mockReset();
+      Object.defineProperty(Platform, 'OS', { value: originalPlatform, configurable: true });
+    }
+  });
 });

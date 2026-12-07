@@ -80,6 +80,9 @@ import {
   LOCAL_MODELS,
   isDecisionLocalModel,
   getDecisionLocalModels,
+  getLoadedModelName,
+  isLocalDecisionRuntimeSupported,
+  getLocalModelMmprojFilename,
   runLocalDecision,
 } from '../utils/localLlm';
 import { useConfigStore } from '../store/useConfigStore';
@@ -571,6 +574,102 @@ describe('localLlm wrapper', () => {
         }
       }).rejects.toThrow(/zero-token Liquid decision model/);
       useConfigStore.getState().setLocalModelName('DeepSeek-R1 1.5B (GGUF)');
+    });
+
+    it('restores previously loaded chat model when swap initLlama fails, wires mmproj initMultimodal, and respects AbortSignal', async () => {
+      await unloadLocalModel();
+      useConfigStore.getState().setLocalModelName('DeepSeek-R1 1.5B (GGUF)');
+      await AsyncStorage.setItem('local_model_downloaded_DeepSeek-R1 1.5B (GGUF)', 'true');
+      await AsyncStorage.setItem(
+        'local_model_downloaded_DeepSeek-R1 1.5B (GGUF)_path',
+        'file:///models/deepseek-r1.gguf'
+      );
+      await AsyncStorage.setItem('local_model_downloaded_Liquid d1-omni 600M (GGUF)', 'true');
+      await AsyncStorage.setItem(
+        'local_model_downloaded_Liquid d1-omni 600M (GGUF)_path',
+        'file:///models/d1-omni-600M-Q8_0.gguf'
+      );
+
+      expect(getLocalModelMmprojFilename(LOCAL_MODELS.find((m) => m.name === 'Liquid d1-omni 600M (GGUF)'))).toBe(
+        'mmproj-d1-omni-600M-Q8_0.gguf'
+      );
+      expect(isLocalDecisionRuntimeSupported()).toBe(false);
+
+      await initializeLocalModel(true, 'DeepSeek-R1 1.5B (GGUF)');
+      expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+      // Pre-aborted signal rejects before touching loaded chat model
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        runLocalDecision(
+          { model: 'd1-omni-600M', state: 'hello', questions: { q: { type: 'noul' } } },
+          'Liquid d1-omni 600M (GGUF)',
+          { signal: preAborted.signal }
+        )
+      ).rejects.toThrow('Decision request cancelled');
+      expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+      // Failure during target initLlama restores prior chat model inside finally
+      (initLlama as jest.Mock)
+        .mockRejectedValueOnce(new Error('OOM loading d1'))
+        .mockResolvedValueOnce(mockLlamaContext);
+
+      await expect(
+        runLocalDecision(
+          { model: 'd1-omni-600M', state: 'hello', questions: { q: { type: 'noul' } } },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/OOM loading d1/);
+      expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+      // Multimodal input fails explicitly if mmproj is missing, and succeeds when initMultimodal ran
+      const decideMock = jest.fn(async () => ({
+        model: 'd1-omni-600M',
+        answers: { q: { type: 'noul', noul: 0.9 } },
+        usage: { input_tokens: 10, output_tokens: 0 },
+      }));
+      const initMultimodalMock = jest.fn(async () => {});
+      (initLlama as jest.Mock).mockResolvedValue({
+        ...mockLlamaContext,
+        decide: decideMock,
+        initMultimodal: initMultimodalMock,
+      });
+
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: 'check image',
+            images: ['data:image/png;base64,AAAA'],
+            questions: { q: { type: 'noul' } },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/mmproj/);
+
+      await AsyncStorage.setItem(
+        'local_model_downloaded_Liquid d1-omni 600M (GGUF)_mmproj_path',
+        'file:///models/mmproj-d1-omni-600M-Q8_0.gguf'
+      );
+      const okRes = await runLocalDecision(
+        {
+          model: 'd1-omni-600M',
+          state: 'check image',
+          images: ['data:image/png;base64,AAAA'],
+          questions: { q: { type: 'noul' } },
+        },
+        'Liquid d1-omni 600M (GGUF)'
+      );
+      expect(initMultimodalMock).toHaveBeenCalledWith({
+        path: '/models/mmproj-d1-omni-600M-Q8_0.gguf',
+        use_gpu: true,
+      });
+      expect(okRes.answers.q).toEqual({ type: 'noul', noul: 0.9 });
+      expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
+
+      // Cleanup mock override
+      (initLlama as jest.Mock).mockResolvedValue(mockLlamaContext);
     });
   });
 });

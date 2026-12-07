@@ -8,6 +8,7 @@ import {
   localModelStorageKey,
   getChatLocalModels,
   getDecisionLocalModels,
+  isLocalDecisionRuntimeSupported,
 } from '../../utils/localLlm';
 import {
   detectRamBytes,
@@ -1203,8 +1204,24 @@ export default function LocalAiScreen() {
       <Card>
         <Label>On-Device Decision Models (d1)</Label>
         <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginBottom: 8 }}>
-          Zero-token classification &amp; extraction models (separate from chat completion).
+          Zero-token classification &amp; extraction models (separate from chat completion). Downloads include the companion multimodal projector (mmproj).
         </Text>
+        {!isLocalDecisionRuntimeSupported() ? (
+          <View
+            style={{
+              padding: 8,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: 'rgba(251,146,60,0.4)',
+              backgroundColor: 'rgba(251,146,60,0.1)',
+              marginBottom: 8,
+            }}
+          >
+            <Text style={{ color: '#fb923c', fontSize: sizes.sub - 1, fontWeight: '600' }}>
+              On-device LlamaContext.decide() requires a native rebuild with llama.rn &gt;= 0.13.0-rc.13; Cloud d1.2 remains available.
+            </Text>
+          </View>
+        ) : null}
         {getDecisionLocalModels().map((model) => {
           const isSelected = localDecisionModelName === model.name;
           const isDownloaded = downloadedModels[model.name];
