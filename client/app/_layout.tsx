@@ -29,6 +29,7 @@ if (isE2E) {
 }
 import * as Notifications from 'expo-notifications';
 import { SafetyDialog } from '../components/ui/SafetyDialog';
+import { DecisionConsentDialog } from '../components/chat/DecisionConsentDialog';
 import { SyncConflictModal } from '../components/ui/SyncConflictModal';
 import { useSyncConflictStore } from '../store/useSyncConflictStore';
 import FloatingOverlayRoot from '../components/overlay/FloatingOverlayRoot';
@@ -502,6 +503,7 @@ export default function RootLayout() {
         />
       </View>
       <SafetyDialog />
+      <DecisionConsentDialog />
       <SyncConflictModal />
       <FloatingOverlayRoot />
       <FloatingKillSwitch />

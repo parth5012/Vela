@@ -39,6 +39,10 @@ export interface CloudExecutorDeps {
     instruction: string,
     options?: NeedleAutomationOptions
   ) => Promise<NeedleAutomationResult>
+  executeLiquidDecision?: (
+    rawArgs: Record<string, unknown>
+  ) => Promise<{ success: boolean; output: string }>
+  signal?: AbortSignal
 }
 
 export function listCloudToolNames(caps: StandaloneCapabilities = {}): string[] {
@@ -93,6 +97,12 @@ export function buildVercelCloudTools(
           base = z.number()
         } else if (param.type === 'boolean') {
           base = z.boolean()
+        } else if (param.type === 'object') {
+          base = z.union([z.record(z.string(), z.any()), z.string()])
+        } else if (param.type === 'array') {
+          base = z.union([z.array(z.any()), z.string()])
+        } else if (param.enum && param.enum.length > 0) {
+          base = z.enum(param.enum as [string, ...string[]])
         } else {
           base = z.string()
         }
@@ -108,9 +118,12 @@ export function buildVercelCloudTools(
     vercelTools[t.name] = tool({
       description: t.description,
       inputSchema: schema,
-      execute: async (args: any) => {
+      execute: async (args: any, execOptions?: { abortSignal?: AbortSignal }) => {
         callbacks?.onToolCall?.({ toolName: t.name, args })
-        const res = await executeCloudTool(t.name, args || {}, deps)
+        const res = await executeCloudTool(t.name, args || {}, {
+          ...deps,
+          signal: execOptions?.abortSignal ?? deps.signal,
+        })
         callbacks?.onToolResult?.({ toolName: t.name, result: res })
         return res.output
       },
@@ -122,7 +135,7 @@ export function buildVercelCloudTools(
 
 export async function executeCloudTool(
   toolName: string,
-  args: Record<string, string>,
+  args: Record<string, any>,
   deps: CloudExecutorDeps = {}
 ): Promise<CloudToolResult> {
   if (!toolName) return { success: false, output: 'Unknown tool.' }
@@ -263,6 +276,28 @@ export async function executeCloudTool(
       }
     } catch (err: any) {
       return { success: false, output: `Image generation error: ${err?.message || String(err)}` }
+    }
+  }
+
+  if (toolName === 'liquid_decision') {
+    try {
+      if (deps.executeLiquidDecision) {
+        return await deps.executeLiquidDecision(args || {})
+      }
+      const { executeLiquidDecisionTool } = await import('./liquidDecisionTool')
+      const res = await executeLiquidDecisionTool(args || {}, { signal: deps.signal })
+      return {
+        success: res.success,
+        output: res.output,
+      }
+    } catch (err: any) {
+      return {
+        success: false,
+        output: JSON.stringify({
+          ok: false,
+          error: `Liquid decision error: ${err?.message || String(err)}`,
+        }),
+      }
     }
   }
 
