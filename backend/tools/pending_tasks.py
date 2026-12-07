@@ -1,5 +1,7 @@
 import asyncio
+from contextvars import ContextVar
 from typing import Optional
+
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("PendingTasksHelper")
@@ -9,6 +11,9 @@ logger = StructuredLogger("PendingTasksHelper")
 # Value: dict with "event": asyncio.Event, "response": dict
 PENDING_TASKS = {}
 LAST_TOOL_START_TOKENS = {}
+ACTIVE_SSE_CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
+    "ACTIVE_SSE_CONVERSATION_ID", default=None
+)
 
 # Cross-worker fallback (wayfinder T8): PENDING_TASKS above is process-local,
 # so a response POST landing on a different worker would 404. The wait side

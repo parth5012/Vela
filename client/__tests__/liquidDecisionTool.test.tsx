@@ -570,4 +570,75 @@ describe('liquid_decision tool, consent & wiring (#691)', () => {
     useDecisionConsentStore.getState().resolveConsent(false, 'Cancelled');
     await expect(p2).resolves.toEqual({ approved: false, reason: 'Cancelled' });
   });
+
+  it('forwards AbortSignal to runLocal, sets unique executionId, and formats local/Needle liquid_decision calls cleanly in toolProxy', async () => {
+    const controller = new AbortController();
+    const receivedSignals: Array<AbortSignal | undefined> = [];
+    const runLocal = jest.fn(async (_req, _model, opts) => {
+      receivedSignals.push(opts?.signal);
+      return {
+        model: 'd1-omni-600M',
+        answers: { q: { type: 'noul' as const, noul: 0.88 } },
+        usage: { input_tokens: 12, output_tokens: 0 },
+      };
+    });
+
+    const args = {
+      questions: { q: { type: 'noul', instructions: 'Proceed?' } },
+      state: 'Draft contract',
+      execution_mode: 'local',
+    };
+    const deps = {
+      runLocal,
+      signal: controller.signal,
+      consentHandler: async () => ({ approved: true }),
+      getConfig: () => ({
+        connectionMode: 'local' as const,
+        liquidApiKey: '',
+        liquidDecisionModel: 'd1.2',
+        liquidDecisionsBaseUrl: '',
+        localDecisionModelName: 'Liquid d1-omni 600M (GGUF)',
+      }),
+    };
+
+    const r1 = await executeLiquidDecisionTool(args, deps);
+    const r2 = await executeLiquidDecisionTool(args, deps);
+    expect(receivedSignals).toEqual([controller.signal, controller.signal]);
+    expect(r1.envelope && r1.envelope.ok && r1.envelope.executionId).toBeTruthy();
+    expect(r2.envelope && r2.envelope.ok && r2.envelope.executionId).toBeTruthy();
+    expect(
+      (r1.envelope as any).executionId !== (r2.envelope as any).executionId
+    ).toBe(true);
+
+    // parseAndExecuteTools wraps local <call name="liquid_decision"> and Needle JSON in <call:liquid_decision>
+    const { parseAndExecuteTools } = require('../utils/toolProxy');
+    await AsyncStorage.setItem('liquid_decision_consent_dont_ask_again', 'true');
+    const spyCloudTool = jest
+      .spyOn(require('../utils/cloudTools'), 'executeCloudTool')
+      .mockResolvedValue({ success: true, output: r1.output });
+
+    const localXmlOut = await parseAndExecuteTools(
+      'Check: <call name="liquid_decision">{"questions":{"q":{"type":"noul","instructions":"Proceed?"}},"state":"hi"}</call>',
+      'thread-1',
+      undefined,
+      undefined,
+      'local'
+    );
+    expect(localXmlOut.hasInvocations).toBe(true);
+    expect(localXmlOut.updatedContent).toContain('<call:liquid_decision input="');
+    expect(localXmlOut.updatedContent).toContain('</call:liquid_decision>');
+    expect(localXmlOut.updatedContent).not.toContain('<response name="liquid_decision">');
+
+    const needleJsonOut = await parseAndExecuteTools(
+      '{"function_calls":[{"name":"liquid_decision","arguments":{"questions":{"q":{"type":"noul","instructions":"Proceed?"}},"state":"hi"}}]}',
+      'thread-1',
+      undefined,
+      undefined,
+      'local'
+    );
+    expect(needleJsonOut.hasInvocations).toBe(true);
+    expect(needleJsonOut.updatedContent).toContain('<call:liquid_decision input="');
+    expect(needleJsonOut.updatedContent).not.toContain('<response name="liquid_decision">');
+    spyCloudTool.mockRestore();
+  });
 });

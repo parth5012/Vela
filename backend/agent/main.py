@@ -1001,6 +1001,8 @@ async def chat_message(payload: MessagePayload):
             queue = asyncio.Queue()
 
             async def producer():
+                from tools.pending_tasks import ACTIVE_SSE_CONVERSATION_ID
+                conv_ctx_token = ACTIVE_SSE_CONVERSATION_ID.set(normalized_id)
                 try:
                     async for event in graph.astream_events(initial_state, version="v2"):
                         await queue.put(event)
@@ -1011,6 +1013,7 @@ async def chat_message(payload: MessagePayload):
                 except Exception as e:
                     await queue.put(e)
                 finally:
+                    ACTIVE_SSE_CONVERSATION_ID.reset(conv_ctx_token)
                     await queue.put(None)
                     # Check and evaluate any active running webview session for this thread
                     try:
@@ -1104,10 +1107,12 @@ async def chat_message(payload: MessagePayload):
                                 yield f"data: {json.dumps({'type': 'content', 'delta': content_str})}\n\n"
                     elif kind == "on_tool_start":
                         tool_name = event.get("name")
-                        tool_input = event.get("data", {}).get("input", {})
-                        if tool_name == "webview_browser" or tool_name.startswith("device_"):
+                        tool_input = dict(event.get("data", {}).get("input", {}) or {})
+                        if tool_name == "webview_browser" or tool_name.startswith("device_") or tool_name == "liquid_decision":
                             import tools.pending_tasks
-                            conv_id = tool_input.get("conversation_id")
+                            conv_id = tool_input.get("conversation_id") or (
+                                normalized_id if tool_name == "liquid_decision" else None
+                            )
                             if conv_id:
                                 task_token = str(uuid.uuid4())
                                 tools.pending_tasks.LAST_TOOL_START_TOKENS[conv_id] = task_token
@@ -1116,7 +1121,12 @@ async def chat_message(payload: MessagePayload):
                             input_str = json.dumps(tool_input)
                         except Exception:
                             input_str = str(tool_input)
-                        escaped_input = input_str.replace('\\', '\\\\').replace('"', '\\"')
+                        escaped_input = (
+                            input_str.replace('\\', '\\\\')
+                            .replace('"', '\\"')
+                            .replace('<', '\\u003c')
+                            .replace('>', '\\u003e')
+                        )
                         tool_start_tag = f'<call:{tool_name} input="{escaped_input}">'
                         full_response += tool_start_tag
                         yield f"data: {json.dumps({'type': 'content', 'delta': tool_start_tag})}\n\n"

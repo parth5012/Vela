@@ -124,7 +124,7 @@ export function DecisionConsentDialog() {
               style={styles.checkboxRow}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: dontAskAgain }}
-              accessibilityLabel="Don't ask again for standard decisions"
+              accessibilityLabel="Don't ask again for standard inputs"
             >
               <View
                 style={[

@@ -2,6 +2,11 @@ import { executeCloudTool } from './cloudTools';
 import { isAvailable } from './toolRegistry';
 import { buildUnavailableHint } from './standalonePrompt';
 import { parseToolCall } from './localAgentLoop';
+import { ensureDecisionConsent } from './liquidDecisionConsent';
+import { estimateDecisionInput, validateAndPrepareDecisionRequest } from './providers/liquidDecisions';
+import { formatLiquidDecisionCallTag } from './liquidDecisionTool';
+import { useConfigStore } from '../store/useConfigStore';
+import type { LiquidSystemOneRequest } from '../types/liquidDecisions';
 
 function generateLocalRequestId(): string {
   return 'req_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
@@ -36,6 +41,53 @@ async function dispatchTool(
     return responseText;
   }
 
+  let effectiveArgs = parsedArgs;
+  if (toolName === 'liquid_decision' && parsedArgs.decision_consent !== true) {
+    try {
+      const cfg = useConfigStore.getState();
+      const rawQuestions =
+        typeof parsedArgs.questions === 'string'
+          ? JSON.parse(parsedArgs.questions)
+          : parsedArgs.questions;
+      const model =
+        typeof parsedArgs.model === 'string' && parsedArgs.model.trim()
+          ? parsedArgs.model.trim()
+          : cfg.liquidDecisionModel || 'd1.2';
+      const req: LiquidSystemOneRequest = {
+        model,
+        questions: rawQuestions,
+        ...(parsedArgs.state !== undefined ? { state: parsedArgs.state } : {}),
+        ...(Array.isArray(parsedArgs.images) ? { images: parsedArgs.images } : {}),
+        ...(Array.isArray(parsedArgs.audio) ? { audio: parsedArgs.audio } : {}),
+      };
+      const { payload } = validateAndPrepareDecisionRequest({ request: req });
+      const estimate = estimateDecisionInput({ request: payload });
+      const questionEntries = Object.values(payload.questions);
+      const consent = await ensureDecisionConsent({
+        executionMode: 'cloud',
+        model: payload.model,
+        estimate,
+        questionCount: questionEntries.length,
+        questionTypes: Array.from(new Set(questionEntries.map((q) => q.type))),
+      });
+      if (!consent.approved) {
+        return JSON.stringify({
+          ok: false,
+          blockedByConsent: true,
+          error: consent.reason || 'Decision execution cancelled by user.',
+          errorType: 'consent_denied',
+        });
+      }
+      effectiveArgs = { ...parsedArgs, decision_consent: true };
+    } catch (err: any) {
+      return JSON.stringify({
+        ok: false,
+        error: err?.message || String(err),
+        errorType: err?.name || 'LiquidDecisionError',
+      });
+    }
+  }
+
   const requestId = generateLocalRequestId();
   try {
     const response = await fetch(`${apiUrl}/api/tools/invoke`, {
@@ -48,7 +100,7 @@ async function dispatchTool(
       body: JSON.stringify({
         conversation_id: threadId,
         tool_name: toolName,
-        arguments: parsedArgs,
+        arguments: effectiveArgs,
         request_id: requestId,
       }),
     });
@@ -159,10 +211,15 @@ export async function parseAndExecuteTools(
       connectionMode
     );
 
-    const responseBlock = `<response name="${block.toolName}">\n${responseText}\n</response>`;
-    // A function replacer keeps `$&`/`$1` in tool output literal — a string
-    // replacement would expand them into the matched call text.
-    updatedContent = updatedContent.replace(block.fullMatch, () => `${block.fullMatch}\n${responseBlock}`);
+    if (block.toolName === 'liquid_decision') {
+      const cardBlock = formatLiquidDecisionCallTag(parsedArgs, responseText);
+      updatedContent = updatedContent.replace(block.fullMatch, () => cardBlock);
+    } else {
+      const responseBlock = `<response name="${block.toolName}">\n${responseText}\n</response>`;
+      // A function replacer keeps `$&`/`$1` in tool output literal — a string
+      // replacement would expand them into the matched call text.
+      updatedContent = updatedContent.replace(block.fullMatch, () => `${block.fullMatch}\n${responseBlock}`);
+    }
   }
 
   // No XML call: a Needle engine may have answered with its JSON envelope.
@@ -179,10 +236,15 @@ export async function parseAndExecuteTools(
         apiKey,
         connectionMode
       );
-      updatedContent = updatedContent.replace(
-        needleCall.raw,
-        () => `${needleCall.raw}\n<response name="${needleCall.toolName}">\n${responseText}\n</response>`
-      );
+      if (needleCall.toolName === 'liquid_decision') {
+        const cardBlock = formatLiquidDecisionCallTag(needleCall.args, responseText);
+        updatedContent = updatedContent.replace(needleCall.raw, () => cardBlock);
+      } else {
+        updatedContent = updatedContent.replace(
+          needleCall.raw,
+          () => `${needleCall.raw}\n<response name="${needleCall.toolName}">\n${responseText}\n</response>`
+        );
+      }
       hasInvocations = true;
     }
   }
