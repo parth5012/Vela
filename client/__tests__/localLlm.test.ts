@@ -668,6 +668,96 @@ describe('localLlm wrapper', () => {
       expect(okRes.answers.q).toEqual({ type: 'noul', noul: 0.9 });
       expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
 
+      // Normalizes omitted state to null, {content_type, base64} audio into files[], and omits raw audio key
+      decideMock.mockClear();
+      await runLocalDecision(
+        {
+          model: 'd1-omni-600M',
+          audio: [{ content_type: 'audio/wav', base64: 'UklGRg==' }],
+          questions: { q: { type: 'noul', instructions: 'Speech?' } },
+        },
+        'Liquid d1-omni 600M (GGUF)'
+      );
+      expect(decideMock).toHaveBeenCalledWith({
+        model: 'd1-omni-600M',
+        state: null,
+        questions: { q: { type: 'noul', instructions: 'Speech?' } },
+        files: ['data:audio/wav;base64,UklGRg=='],
+      });
+
+      // Unsupported question types and mixed image+audio fail BEFORE unloading loaded chat model
+      const callsBeforeReject = (initLlama as jest.Mock).mock.calls.length;
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: 'hello',
+            questions: { q: { type: 'box', instructions: 'Find box' } },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/choice, score, and noul/);
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: null,
+            images: ['data:image/png;base64,AAAA'],
+            audio: ['data:audio/wav;base64,UklGRg=='],
+            questions: { q: { type: 'noul' } },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/not both/);
+      // Multiple state input_audio clips, mixed state+top audio, choice.multiple, and audio on text-only 2B fail pre-swap
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: [
+              { type: 'input_audio', input_audio: { data: 'QUJD', format: 'wav' } },
+              { type: 'input_audio', input_audio: { data: 'REVG', format: 'wav' } },
+            ] as any,
+            questions: { q: { type: 'noul' } },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/at most 1 audio/);
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: [{ type: 'input_audio', input_audio: { data: 'QUJD', format: 'wav' } }] as any,
+            audio: ['data:audio/wav;base64,REVG'],
+            questions: { q: { type: 'noul' } },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/at most 1 audio/);
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-omni-600M',
+            state: 'Pick multiple',
+            questions: { q: { type: 'choice', criteria: { a: 'A', b: 'B' }, multiple: true } as any },
+          },
+          'Liquid d1-omni 600M (GGUF)'
+        )
+      ).rejects.toThrow(/multiple=true/);
+      await expect(
+        runLocalDecision(
+          {
+            model: 'd1-2B',
+            state: null,
+            audio: ['data:audio/wav;base64,UklGRg=='],
+            questions: { q: { type: 'noul' } },
+          },
+          'Liquid d1 2B (GGUF)'
+        )
+      ).rejects.toThrow(/does not support audio/);
+      expect((initLlama as jest.Mock).mock.calls.length).toBe(callsBeforeReject);
+      expect(getLoadedModelName()).toBe('DeepSeek-R1 1.5B (GGUF)');
+
       // Cleanup mock override
       (initLlama as jest.Mock).mockResolvedValue(mockLlamaContext);
     });
