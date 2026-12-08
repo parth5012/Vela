@@ -8,8 +8,12 @@ import {
   LiquidSystemOneRequest,
 } from '../../types/liquidDecisions';
 import { classifyCloudError, CloudProviderError } from './errors';
+import {
+  LIQUID_DECISIONS_BASE_URL,
+  parseLiquidDecisionsBaseUrl,
+} from './liquidDecisionsUrl';
 
-export const LIQUID_DECISIONS_BASE_URL = 'https://api.liquid.ai/decisions';
+export { LIQUID_DECISIONS_BASE_URL };
 export const LIQUID_DECISION_DOCS_URL = 'https://docs.liquid.ai/api/guides/decisions';
 export const LIQUID_DECISION_MODELS = ['d1.2', 'd1.2-ultra'] as const;
 
@@ -65,54 +69,11 @@ function utf8ByteLength(text: string): number {
  * without colliding with the OpenAI-compatible chat `/v1` base URL.
  */
 export function resolveLiquidDecisionsBaseUrl(configuredBaseUrl?: string): string {
-  const raw = (configuredBaseUrl || '').trim().replace(/\/+$/, '');
-  if (!raw) return LIQUID_DECISIONS_BASE_URL;
-
-  if (/\s/.test(raw)) {
-    throw new CloudProviderError('validation', 'Decisions Base URL is not a valid URL.', 'liquid');
+  const parsed = parseLiquidDecisionsBaseUrl(configuredBaseUrl);
+  if (!parsed.ok) {
+    throw new CloudProviderError('validation', parsed.error, 'liquid');
   }
-
-  const schemeMatch = raw.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  const hasHttpScheme = /^https?:\/\//i.test(raw);
-  if (schemeMatch && !hasHttpScheme && !/^\d+(?:\/|$)/.test(raw.slice(schemeMatch[0].length))) {
-    throw new CloudProviderError(
-      'validation',
-      'Decisions Base URL must use http:// or https://.',
-      'liquid'
-    );
-  }
-
-  const withScheme = hasHttpScheme ? raw : `https://${raw}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(withScheme);
-  } catch {
-    throw new CloudProviderError('validation', 'Decisions Base URL is not a valid URL.', 'liquid');
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new CloudProviderError(
-      'validation',
-      'Decisions Base URL must use http:// or https://.',
-      'liquid'
-    );
-  }
-  if (!parsed.hostname || parsed.username || parsed.password) {
-    throw new CloudProviderError(
-      'validation',
-      'Decisions Base URL must include a valid host without embedded credentials.',
-      'liquid'
-    );
-  }
-
-  const path = parsed.pathname.replace(/\/+$/, '');
-  if (path.endsWith('/decisions')) {
-    return `${parsed.origin}${path}`;
-  }
-  if (path === '' || path === '/v1' || path === '/openai/v1' || path === '/openai') {
-    return `${parsed.origin}/decisions`;
-  }
-  return `${parsed.origin}${path}`;
+  return parsed.url;
 }
 
 export function isLiquidDecisionModel(modelId: string): boolean {
@@ -527,6 +488,21 @@ function isValidBoundingBoxShape(value: unknown): boolean {
   );
 }
 
+function isValidSpanTuple(value: unknown): value is [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    typeof value[0] === 'number' &&
+    Number.isFinite(value[0]) &&
+    typeof value[1] === 'number' &&
+    Number.isFinite(value[1])
+  );
+}
+
+function isFiniteNumberArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
 function validateDecisionAnswers(rawAnswers: unknown): LiquidDecisionResponse['answers'] {
   if (!isPlainObject(rawAnswers)) {
     throw new CloudProviderError(
@@ -557,6 +533,9 @@ function validateDecisionAnswers(rawAnswers: unknown): LiquidDecisionResponse['a
             'liquid'
           );
         }
+        if (entry.choice !== undefined && typeof entry.choice !== 'string') {
+          throw new CloudProviderError('unknown', `Malformed choice value for "${qId}".`, 'liquid');
+        }
         if (
           entry.choices !== undefined &&
           (!Array.isArray(entry.choices) || !entry.choices.every((c) => typeof c === 'string'))
@@ -567,37 +546,89 @@ function validateDecisionAnswers(rawAnswers: unknown): LiquidDecisionResponse['a
             'liquid'
           );
         }
+        if (entry.confidence !== undefined && (typeof entry.confidence !== 'number' || !Number.isFinite(entry.confidence))) {
+          throw new CloudProviderError('unknown', `Malformed choice confidence for "${qId}".`, 'liquid');
+        }
         break;
       case 'score':
         if (
           typeof entry.score !== 'number' ||
           !Number.isFinite(entry.score) ||
+          typeof entry.confidence !== 'number' ||
+          !Number.isFinite(entry.confidence) ||
           !isFiniteNumberRecord(entry.probabilities)
         ) {
           throw new CloudProviderError('unknown', `Malformed score answer for "${qId}".`, 'liquid');
         }
         break;
+      case 'text':
+        if (
+          !('text' in entry) ||
+          (entry.text !== null && typeof entry.text !== 'string') ||
+          !('span' in entry) ||
+          (entry.span !== null && !isValidSpanTuple(entry.span)) ||
+          typeof entry.found !== 'number' ||
+          !Number.isFinite(entry.found)
+        ) {
+          throw new CloudProviderError('unknown', `Malformed text answer for "${qId}".`, 'liquid');
+        }
+        break;
+      case 'number':
+        if (
+          !('number' in entry) ||
+          (entry.number !== null && (typeof entry.number !== 'number' || !Number.isFinite(entry.number))) ||
+          (entry.found !== undefined && (typeof entry.found !== 'number' || !Number.isFinite(entry.found))) ||
+          (entry.span !== undefined && entry.span !== null && !isValidSpanTuple(entry.span))
+        ) {
+          throw new CloudProviderError('unknown', `Malformed number answer for "${qId}".`, 'liquid');
+        }
+        break;
+      case 'date':
+        if (
+          !('date' in entry) ||
+          (entry.date !== null && typeof entry.date !== 'string') ||
+          !('text' in entry) ||
+          (entry.text !== null && typeof entry.text !== 'string') ||
+          !('span' in entry) ||
+          (entry.span !== null && !isValidSpanTuple(entry.span)) ||
+          typeof entry.found !== 'number' ||
+          !Number.isFinite(entry.found)
+        ) {
+          throw new CloudProviderError('unknown', `Malformed date answer for "${qId}".`, 'liquid');
+        }
+        break;
       case 'spans':
-        if (!Array.isArray(entry.spans)) {
-          throw new CloudProviderError('unknown', `Malformed spans list for "${qId}".`, 'liquid');
+        if (
+          !Array.isArray(entry.spans) ||
+          typeof entry.count !== 'number' ||
+          !Number.isFinite(entry.count) ||
+          typeof entry.at_least !== 'boolean' ||
+          !isFiniteNumberArray(entry.presence)
+        ) {
+          throw new CloudProviderError('unknown', `Malformed spans answer for "${qId}".`, 'liquid');
         }
         for (const sp of entry.spans) {
           if (
             !isPlainObject(sp) ||
             typeof sp.text !== 'string' ||
-            !Array.isArray(sp.span) ||
-            sp.span.length < 2 ||
-            typeof sp.span[0] !== 'number' ||
-            !Number.isFinite(sp.span[0]) ||
-            typeof sp.span[1] !== 'number' ||
-            !Number.isFinite(sp.span[1])
+            typeof sp.found !== 'number' ||
+            !Number.isFinite(sp.found) ||
+            !('span' in sp) ||
+            (sp.span !== null && !isValidSpanTuple(sp.span))
           ) {
             throw new CloudProviderError('unknown', `Malformed span item for "${qId}".`, 'liquid');
           }
         }
         break;
       case 'box':
-        if (entry.box !== null && entry.box !== undefined && !isValidBoundingBoxShape(entry.box)) {
+        if (
+          !('box' in entry) ||
+          (entry.box !== null && !isValidBoundingBoxShape(entry.box)) ||
+          typeof entry.found !== 'number' ||
+          !Number.isFinite(entry.found) ||
+          typeof entry.confidence !== 'number' ||
+          !Number.isFinite(entry.confidence)
+        ) {
           throw new CloudProviderError(
             'unknown',
             `Malformed bounding box for "${qId}".`,
@@ -606,17 +637,34 @@ function validateDecisionAnswers(rawAnswers: unknown): LiquidDecisionResponse['a
         }
         break;
       case 'boxes':
-        if (!Array.isArray(entry.boxes)) {
-          throw new CloudProviderError('unknown', `Malformed boxes list for "${qId}".`, 'liquid');
+        if (
+          !Array.isArray(entry.boxes) ||
+          typeof entry.count !== 'number' ||
+          !Number.isFinite(entry.count) ||
+          typeof entry.at_least !== 'boolean' ||
+          !isFiniteNumberArray(entry.presence)
+        ) {
+          throw new CloudProviderError('unknown', `Malformed boxes answer for "${qId}".`, 'liquid');
         }
         for (const item of entry.boxes) {
-          if (!isPlainObject(item) || !isValidBoundingBoxShape(item.box)) {
+          if (
+            !isPlainObject(item) ||
+            !isValidBoundingBoxShape(item.box) ||
+            typeof item.found !== 'number' ||
+            !Number.isFinite(item.found) ||
+            typeof item.confidence !== 'number' ||
+            !Number.isFinite(item.confidence)
+          ) {
             throw new CloudProviderError('unknown', `Malformed box item for "${qId}".`, 'liquid');
           }
         }
         break;
       default:
-        break;
+        throw new CloudProviderError(
+          'unknown',
+          `Unsupported answer type "${entry.type}" for "${qId}".`,
+          'liquid'
+        );
     }
   }
   return rawAnswers as LiquidDecisionResponse['answers'];

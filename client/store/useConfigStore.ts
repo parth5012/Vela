@@ -5,6 +5,10 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { clearGpuCrashFlag } from '../utils/liteRtCrashFlag';
 import { getOptimalSettingsForRam } from '../utils/ramDetection';
+import {
+  LIQUID_DECISIONS_BASE_URL,
+  parseLiquidDecisionsBaseUrl,
+} from '../utils/providers/liquidDecisionsUrl';
 import type { ThemeName } from '../utils/theme';
 
 export interface SuggestionStarter {
@@ -42,7 +46,7 @@ export const DEFAULT_CLOUD_PROVIDERS: Record<ProviderSlug, CloudProviderConfig> 
 };
 
 export const DEFAULT_LIQUID_DECISION_MODEL = 'd1.2';
-export const DEFAULT_LIQUID_DECISIONS_BASE_URL = 'https://api.liquid.ai/decisions';
+export const DEFAULT_LIQUID_DECISIONS_BASE_URL = LIQUID_DECISIONS_BASE_URL;
 
 export const getCloudKeyStorageKey = (provider: ProviderSlug) => `vela-key-${provider}`;
 
@@ -723,11 +727,13 @@ export const useConfigStore = create<ConfigState>()(
       // Liquid Decision Models setters (#683, #689)
       setLiquidDecisionModel: (liquidDecisionModel) =>
         set({ liquidDecisionModel: liquidDecisionModel.trim() || DEFAULT_LIQUID_DECISION_MODEL }),
-      setLiquidDecisionsBaseUrl: (liquidDecisionsBaseUrl) =>
-        set({
-          liquidDecisionsBaseUrl:
-            liquidDecisionsBaseUrl.trim().replace(/\/+$/, '') || DEFAULT_LIQUID_DECISIONS_BASE_URL,
-        }),
+      setLiquidDecisionsBaseUrl: (liquidDecisionsBaseUrl) => {
+        const parsed = parseLiquidDecisionsBaseUrl(liquidDecisionsBaseUrl);
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        set({ liquidDecisionsBaseUrl: parsed.url });
+      },
 
       // Floating Overlay setters (#596, #599)
       setFloatingOverlay: (partial) =>

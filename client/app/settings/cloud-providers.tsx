@@ -541,11 +541,19 @@ export default function CloudProvidersScreen() {
                       value={decisionsBaseUrlInput}
                       onChangeText={setDecisionsBaseUrlInput}
                       onBlur={() => {
-                        const normalized =
-                          decisionsBaseUrlInput.trim().replace(/\/+$/, '') ||
-                          LIQUID_DECISIONS_BASE_URL;
-                        setLiquidDecisionsBaseUrl(normalized);
-                        setDecisionsBaseUrlInput(normalized);
+                        try {
+                          const normalized = resolveLiquidDecisionsBaseUrl(decisionsBaseUrlInput);
+                          setDecisionsBaseUrlInput(normalized);
+                        } catch (err: unknown) {
+                          setDecisionsBaseUrlInput(liquidDecisionsBaseUrl);
+                          setTestResult({
+                            ok: false,
+                            message:
+                              err instanceof Error
+                                ? err.message
+                                : 'Decisions Base URL is not a valid URL.',
+                          });
+                        }
                       }}
                       autoCapitalize="none"
                       autoCorrect={false}
