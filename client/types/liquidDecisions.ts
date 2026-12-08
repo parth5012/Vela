@@ -95,7 +95,7 @@ export interface BoundingBox {
 
 export interface SpanItem {
   text: string;
-  span: [number, number];
+  span: [number, number] | null;
   found: number;
 }
 

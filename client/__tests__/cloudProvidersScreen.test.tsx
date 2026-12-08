@@ -318,6 +318,11 @@ describe('Cloud Providers and Connection Settings Screens', () => {
     act(() => {
       keyInput.props.onChangeText('liquid_test_key');
       urlInput.props.onChangeText('https://example.com:abc');
+      urlInput.props.onBlur();
+    });
+    expect(useConfigStore.getState().liquidDecisionsBaseUrl).toBe('https://api.liquid.ai/decisions');
+    act(() => {
+      urlInput.props.onChangeText('https://example.com:abc');
     });
     await act(async () => {
       await savePressable.props.onPress();

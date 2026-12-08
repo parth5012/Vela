@@ -297,6 +297,32 @@ describe('Liquid Cloud Decision Provider (LQ-06)', () => {
         },
       })
     ).rejects.toThrow('Malformed choice selections');
+
+    // Reject unknown future answer type and malformed type-specific required fields
+    for (const badAnswers of [
+      { x: { type: 'future_type' } },
+      { x: { type: 'text' } },
+      { x: { type: 'score', score: 2, probabilities: { '2': 1 } } },
+      { x: { type: 'box', found: 1, confidence: 1 } },
+      { x: { type: 'spans', spans: [], count: 0, at_least: false } },
+    ]) {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ model: 'd1.2', answers: badAnswers }),
+      } as any);
+      await expect(
+        runCloudLiquidDecision({
+          apiKey: 'liquid_secret',
+          request: { model: 'd1.2', state: 'hello', questions: { q: { type: 'noul' } } },
+        })
+      ).rejects.toThrow(CloudProviderError);
+    }
+
+    // Store setter validates and preserves prior valid URL
+    useConfigStore.getState().setLiquidDecisionsBaseUrl('https://custom.liquid.local/v1');
+    expect(useConfigStore.getState().liquidDecisionsBaseUrl).toBe('https://custom.liquid.local/decisions');
+    expect(() => useConfigStore.getState().setLiquidDecisionsBaseUrl('ftp://bad.example.com')).toThrow();
+    expect(useConfigStore.getState().liquidDecisionsBaseUrl).toBe('https://custom.liquid.local/decisions');
   });
 
   it('enforces backend preflight parity for missing instructions, step without range, and box state images', () => {
