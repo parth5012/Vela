@@ -1254,6 +1254,92 @@ export async function* streamLocalLlmResponse(
   }
 }
 
+const LOCAL_SUPPORTED_QUESTION_TYPES = new Set(['choice', 'score', 'noul']);
+
+function normalizeLocalMediaItem(item: string | { content_type: string; base64: string }): string {
+  if (typeof item === 'string') {
+    return item;
+  }
+  return `data:${item.content_type};base64,${item.base64}`;
+}
+
+export function prepareLocalDecisionRequest(
+  request: LiquidSystemOneRequest,
+  modelSpec?: { name?: string; supportsVision?: boolean; supportsAudio?: boolean }
+): {
+  body: Record<string, unknown>;
+  hasImages: boolean;
+  hasAudio: boolean;
+} {
+  for (const [qid, q] of Object.entries(request.questions ?? {})) {
+    if (!LOCAL_SUPPORTED_QUESTION_TYPES.has(q.type)) {
+      throw new Error(
+        `Question "${qid}" uses type "${q.type}", which is not supported on-device (llama.rn supports choice, score, and noul; use Cloud d1.2).`
+      );
+    }
+    if (q.type === 'choice' && (q as { multiple?: boolean }).multiple === true) {
+      throw new Error(
+        `Question "${qid}" sets multiple=true, which is not supported on-device (llama.rn returns a single choice; use Cloud d1.2).`
+      );
+    }
+  }
+
+  const normalizedImages = Array.isArray(request.images)
+    ? request.images.map(normalizeLocalMediaItem)
+    : [];
+  const normalizedAudio = Array.isArray(request.audio)
+    ? request.audio.map(normalizeLocalMediaItem)
+    : [];
+
+  const stateParts = Array.isArray(request.state) ? request.state : [];
+  const stateHasImages = stateParts.some(
+    (p) => p && typeof p === 'object' && (p as { type?: string }).type === 'image_url'
+  );
+  const stateAudioCount = stateParts.filter(
+    (p) => p && typeof p === 'object' && (p as { type?: string }).type === 'input_audio'
+  ).length;
+
+  const hasImages = normalizedImages.length > 0 || stateHasImages;
+  const hasAudio = normalizedAudio.length > 0 || stateAudioCount > 0;
+  const totalAudioCount = normalizedAudio.length + stateAudioCount;
+
+  if (hasImages && hasAudio) {
+    throw new Error(
+      'On-device Liquid d1-omni accepts either images or one audio clip per request, not both.'
+    );
+  }
+  if (totalAudioCount > 1) {
+    throw new Error(
+      'On-device Liquid d1-omni accepts at most 1 audio clip per request.'
+    );
+  }
+  if (hasImages && modelSpec && modelSpec.supportsVision === false) {
+    throw new Error(
+      `Model "${modelSpec.name || request.model}" does not support image inputs; use Liquid d1-omni 600M or Cloud d1.2.`
+    );
+  }
+  if (hasAudio && modelSpec && modelSpec.supportsAudio === false) {
+    throw new Error(
+      `Model "${modelSpec.name || request.model}" does not support audio inputs; use Liquid d1-omni 600M or Cloud d1.2.`
+    );
+  }
+
+  const body: Record<string, unknown> = {
+    model: request.model,
+    state: request.state === undefined ? null : request.state,
+    questions: request.questions,
+  };
+  if (normalizedImages.length > 0) {
+    body.images = normalizedImages;
+  }
+  if (normalizedAudio.length > 0) {
+    // llama.rn parse_state() reads "files" and "images" (never "audio").
+    body.files = normalizedAudio;
+  }
+
+  return { body, hasImages, hasAudio };
+}
+
 /**
  * Evaluates a zero-token Liquid decision request on-device via `LlamaContext.decide()`.
  * Requires `llama.rn >= 0.13.0-rc.13`; throws an explicit runtime error on older bridges.
@@ -1272,6 +1358,8 @@ export async function runLocalDecision(
     throw new Error(`Model "${targetModel}" is not registered as an on-device decision model.`);
   }
 
+  const targetSpec = LOCAL_MODELS.find((m) => m.name === targetModel);
+
   const createAbortError = () => {
     const err = new Error('Decision request cancelled.');
     err.name = 'AbortError';
@@ -1281,6 +1369,8 @@ export async function runLocalDecision(
   if (options?.signal?.aborted) {
     throw createAbortError();
   }
+
+  const prepared = prepareLocalDecisionRequest(request, targetSpec);
 
   const runTask = async (): Promise<LiquidDecisionResponse> => {
     if (options?.signal?.aborted) {
@@ -1301,12 +1391,11 @@ export async function runLocalDecision(
       }
 
       const targetSpec = LOCAL_MODELS.find((m) => m.name === targetModel);
-      const hasImages =
-        (Array.isArray(request.images) && request.images.length > 0) ||
-        (Array.isArray(request.state) &&
-          request.state.some((p) => p?.type === 'image_url'));
-      const hasAudio = Array.isArray(request.audio) && request.audio.length > 0;
-      if ((hasImages || hasAudio) && targetSpec?.mmprojUrl && !isMultimodalInitializedForLoaded) {
+      if (
+        (prepared.hasImages || prepared.hasAudio) &&
+        targetSpec?.mmprojUrl &&
+        !isMultimodalInitializedForLoaded
+      ) {
         throw new Error(
           `Multimodal projector (mmproj) is not downloaded/initialized for "${targetModel}". Download it in Local AI Settings.`
         );
@@ -1333,7 +1422,7 @@ export async function runLocalDecision(
         options.signal.addEventListener('abort', onAbort, { once: true });
       }
       try {
-        const result = await ctx.decide(request as unknown as Record<string, unknown>);
+        const result = await ctx.decide(prepared.body);
         if (options?.signal?.aborted) {
           throw createAbortError();
         }
