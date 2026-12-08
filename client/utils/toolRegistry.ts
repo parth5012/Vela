@@ -1,7 +1,7 @@
 export type ConnectionMode = 'server' | 'local' | 'cloud'
 
 export interface ToolParameter {
-  type: 'string' | 'number' | 'boolean' | 'object' | 'array'
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any'
   description: string
   required?: boolean
   enum?: string[]
@@ -79,8 +79,8 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
         required: true,
       },
       state: {
-        type: 'string',
-        description: 'Input text, JSON string, or multimodal content array to evaluate.',
+        type: 'any',
+        description: 'Input text, JSON object/string, or multimodal content array to evaluate.',
         required: false,
       },
       model: {
@@ -96,6 +96,16 @@ export const TOOL_REGISTRY: ToolDefinition[] = [
       audio: {
         type: 'array',
         description: 'Optional array of base64 data URIs or {content_type, base64} audio clips (max 8, <=300s).',
+        required: false,
+      },
+      image_specs: {
+        type: 'array',
+        description: 'Optional image metadata specs ({width, height}).',
+        required: false,
+      },
+      audio_specs: {
+        type: 'array',
+        description: 'Optional audio metadata specs ({duration_seconds}).',
         required: false,
       },
       execution_mode: {

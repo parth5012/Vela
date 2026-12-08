@@ -3,10 +3,10 @@ import { isAvailable } from './toolRegistry';
 import { buildUnavailableHint } from './standalonePrompt';
 import { parseToolCall } from './localAgentLoop';
 import { ensureDecisionConsent } from './liquidDecisionConsent';
-import { estimateDecisionInput, validateAndPrepareDecisionRequest } from './providers/liquidDecisions';
-import { formatLiquidDecisionCallTag } from './liquidDecisionTool';
-import { useConfigStore } from '../store/useConfigStore';
-import type { LiquidSystemOneRequest } from '../types/liquidDecisions';
+import {
+  formatLiquidDecisionCallTag,
+  prepareAndEstimateDecisionArgs,
+} from './liquidDecisionTool';
 
 function generateLocalRequestId(): string {
   return 'req_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
@@ -42,33 +42,17 @@ async function dispatchTool(
   }
 
   let effectiveArgs = parsedArgs;
-  if (toolName === 'liquid_decision' && parsedArgs.decision_consent !== true) {
+  let decisionConsentApproved = false;
+  if (toolName === 'liquid_decision') {
     try {
-      const cfg = useConfigStore.getState();
-      const rawQuestions =
-        typeof parsedArgs.questions === 'string'
-          ? JSON.parse(parsedArgs.questions)
-          : parsedArgs.questions;
-      const model =
-        typeof parsedArgs.model === 'string' && parsedArgs.model.trim()
-          ? parsedArgs.model.trim()
-          : cfg.liquidDecisionModel || 'd1.2';
-      const req: LiquidSystemOneRequest = {
-        model,
-        questions: rawQuestions,
-        ...(parsedArgs.state !== undefined ? { state: parsedArgs.state } : {}),
-        ...(Array.isArray(parsedArgs.images) ? { images: parsedArgs.images } : {}),
-        ...(Array.isArray(parsedArgs.audio) ? { audio: parsedArgs.audio } : {}),
-      };
-      const { payload } = validateAndPrepareDecisionRequest({ request: req });
-      const estimate = estimateDecisionInput({ request: payload });
-      const questionEntries = Object.values(payload.questions);
+      const { payload, estimate, questionCount, questionTypes } =
+        prepareAndEstimateDecisionArgs(parsedArgs, {}, 'cloud');
       const consent = await ensureDecisionConsent({
         executionMode: 'cloud',
         model: payload.model,
         estimate,
-        questionCount: questionEntries.length,
-        questionTypes: Array.from(new Set(questionEntries.map((q) => q.type))),
+        questionCount,
+        questionTypes,
       });
       if (!consent.approved) {
         return JSON.stringify({
@@ -78,7 +62,10 @@ async function dispatchTool(
           errorType: 'consent_denied',
         });
       }
-      effectiveArgs = { ...parsedArgs, decision_consent: true };
+      decisionConsentApproved = true;
+      const { decision_consent: _ignoredConsent, conversation_id: _ignoredConv, ...cleanArgs } =
+        parsedArgs;
+      effectiveArgs = cleanArgs;
     } catch (err: any) {
       return JSON.stringify({
         ok: false,
@@ -102,6 +89,7 @@ async function dispatchTool(
         tool_name: toolName,
         arguments: effectiveArgs,
         request_id: requestId,
+        ...(decisionConsentApproved ? { decision_consent: true } : {}),
       }),
     });
 

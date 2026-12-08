@@ -14,6 +14,9 @@ LAST_TOOL_START_TOKENS = {}
 ACTIVE_SSE_CONVERSATION_ID: ContextVar[Optional[str]] = ContextVar(
     "ACTIVE_SSE_CONVERSATION_ID", default=None
 )
+EXPLICIT_DECISION_CONSENT: ContextVar[bool] = ContextVar(
+    "EXPLICIT_DECISION_CONSENT", default=False
+)
 
 # Cross-worker fallback (wayfinder T8): PENDING_TASKS above is process-local,
 # so a response POST landing on a different worker would 404. The wait side
@@ -122,19 +125,23 @@ def submit_cross_worker_response(
     Returns the registry/mailbox key that accepted the response, or None
     when no waiter exists anywhere (caller should 404).
     """
-    # 1. Local fast path: exact, token-suffixed, then prefix match.
+    is_decision_token = bool(task_token and task_token.startswith("ld_"))
+    ld_prefix = f"{conversation_id}_ld_"
+
+    # 1. Local fast path: exact match always; tokenless/prefix fallback never touches ld_ slots.
     if task_token:
         possible_key = f"{conversation_id}_{task_token}"
         if possible_key in PENDING_TASKS:
             PENDING_TASKS[possible_key]["response"] = {"status": status, "result": result}
             return possible_key
-    if conversation_id in PENDING_TASKS:
-        PENDING_TASKS[conversation_id]["response"] = {"status": status, "result": result}
-        return conversation_id
-    for k in PENDING_TASKS.keys():
-        if k.startswith(f"{conversation_id}_"):
-            PENDING_TASKS[k]["response"] = {"status": status, "result": result}
-            return k
+    if not is_decision_token:
+        if conversation_id in PENDING_TASKS:
+            PENDING_TASKS[conversation_id]["response"] = {"status": status, "result": result}
+            return conversation_id
+        for k in PENDING_TASKS.keys():
+            if k.startswith(f"{conversation_id}_") and not k.startswith(ld_prefix):
+                PENDING_TASKS[k]["response"] = {"status": status, "result": result}
+                return k
 
     # 2. Cross-worker fallback: a waiter row on another worker's behalf.
     try:
@@ -146,16 +153,17 @@ def submit_cross_worker_response(
                 row = session.query(PendingClientMailbox).filter_by(
                     key=f"{conversation_id}_{task_token}", state="waiting"
                 ).first()
-            if row is None:
+            if row is None and not is_decision_token:
                 row = session.query(PendingClientMailbox).filter_by(
                     key=conversation_id, state="waiting"
                 ).first()
-            if row is None:
+            if row is None and not is_decision_token:
                 row = (
                     session.query(PendingClientMailbox)
                     .filter(
                         PendingClientMailbox.conversation_id == conversation_id,
                         PendingClientMailbox.state == "waiting",
+                        ~PendingClientMailbox.key.like(f"{ld_prefix}%"),
                     )
                     .order_by(PendingClientMailbox.created_at.asc())
                     .first()

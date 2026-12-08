@@ -197,9 +197,118 @@ function defaultGetConfig() {
 
 const MAX_TAG_STATE_CHARS = 512;
 
+export function unescapeCallTagAttribute(rawAttr: string): string {
+  if (!rawAttr) return '';
+  try {
+    return JSON.parse(`"${rawAttr.replace(/[\r\n]/g, '')}"`);
+  } catch {
+    return rawAttr
+      .replace(/\\u003c/gi, '<')
+      .replace(/\\u003e/gi, '>')
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
+  }
+}
+
+export interface PreparedDecisionArgs {
+  cfg: ReturnType<typeof defaultGetConfig>;
+  executionMode: 'cloud' | 'local';
+  payload: LiquidSystemOneRequest;
+  imageSpecs?: LiquidMediaSpec[];
+  audioSpecs?: LiquidMediaSpec[];
+  estimate: LiquidDecisionCostEstimate;
+  questionCount: number;
+  questionTypes: LiquidQuestion['type'][];
+}
+
+export function prepareAndEstimateDecisionArgs(
+  rawArgs: Record<string, unknown>,
+  deps: Pick<LiquidDecisionToolDeps, 'getConfig'> = {},
+  executionModeOverride?: 'cloud' | 'local'
+): PreparedDecisionArgs {
+  const parsedQuestions = parseJsonIfString(rawArgs.questions, 'questions');
+  if (
+    !parsedQuestions ||
+    typeof parsedQuestions !== 'object' ||
+    Array.isArray(parsedQuestions) ||
+    Object.keys(parsedQuestions).length === 0
+  ) {
+    throw new Error('questions must be a non-empty object mapping question IDs to schemas.');
+  }
+
+  const questions = parsedQuestions as Record<string, LiquidQuestion>;
+  let parsedState = rawArgs.state as LiquidSystemOneRequest['state'];
+  if (typeof rawArgs.state === 'string') {
+    const s = rawArgs.state.trim();
+    if (s.startsWith('[') || s.startsWith('{')) {
+      try {
+        parsedState = JSON.parse(s);
+      } catch {
+        parsedState = rawArgs.state;
+      }
+    }
+  }
+
+  const images = coerceMediaList(rawArgs.images, 'images');
+  const audio = coerceMediaList(rawArgs.audio, 'audio');
+  const imageSpecs = coerceMediaSpecs(
+    rawArgs.image_specs ?? rawArgs.imageSpecs,
+    'image_specs'
+  );
+  const audioSpecs = coerceMediaSpecs(
+    rawArgs.audio_specs ?? rawArgs.audioSpecs,
+    'audio_specs'
+  );
+
+  const cfg = (deps.getConfig ?? defaultGetConfig)();
+  const { executionMode, model } = resolveExecutionTarget(
+    executionModeOverride ??
+      (typeof rawArgs.execution_mode === 'string' ? rawArgs.execution_mode : undefined),
+    typeof rawArgs.model === 'string' ? rawArgs.model : undefined,
+    cfg
+  );
+
+  const request: LiquidSystemOneRequest = {
+    model,
+    questions,
+    ...(parsedState !== undefined ? { state: parsedState } : {}),
+    ...(images ? { images } : {}),
+    ...(audio ? { audio } : {}),
+  };
+
+  const { payload } = validateAndPrepareDecisionRequest({
+    request,
+    imageSpecs,
+    audioSpecs,
+  });
+
+  const estimate = estimateDecisionInput({
+    request: payload,
+    imageSpecs,
+    audioSpecs,
+  });
+
+  const questionEntries = Object.values(payload.questions);
+  const questionTypes = Array.from(new Set(questionEntries.map((q) => q.type)));
+
+  return {
+    cfg,
+    executionMode,
+    payload,
+    imageSpecs,
+    audioSpecs,
+    estimate,
+    questionCount: questionEntries.length,
+    questionTypes,
+  };
+}
+
 function sanitizeCallTagArgs(args: Record<string, unknown>): Record<string, unknown> {
   const sanitized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
+    if (key === 'decision_consent' || key === 'conversation_id' || key === '_consentEstimate') {
+      continue;
+    }
     if (key === 'images') {
       sanitized[key] = Array.isArray(value)
         ? `[${value.length} image(s) redacted]`
@@ -261,7 +370,11 @@ export function formatLiquidDecisionCallTag(
   } catch {
     inputJson = '{}';
   }
-  const escapedInput = inputJson.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const escapedInput = inputJson
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e');
   return `<call:liquid_decision input="${escapedInput}">${outputJson}</call:liquid_decision>`;
 }
 
@@ -298,80 +411,23 @@ export async function executeLiquidDecisionTool(
   deps: LiquidDecisionToolDeps = {}
 ): Promise<LiquidDecisionExecutionResult> {
   try {
-    const parsedQuestions = parseJsonIfString(rawArgs.questions, 'questions');
-    if (
-      !parsedQuestions ||
-      typeof parsedQuestions !== 'object' ||
-      Array.isArray(parsedQuestions)
-    ) {
-      const envelope: LiquidDecisionErrorEnvelope = {
-        ok: false,
-        error: 'questions must be a non-empty object mapping question IDs to schemas.',
-        errorType: 'validation',
-      };
-      return { success: false, output: JSON.stringify(envelope), envelope };
-    }
-
-    const questions = parsedQuestions as Record<string, LiquidQuestion>;
-    let parsedState = rawArgs.state as LiquidSystemOneRequest['state'];
-    if (typeof rawArgs.state === 'string') {
-      const s = rawArgs.state.trim();
-      if (s.startsWith('[') || s.startsWith('{')) {
-        try {
-          parsedState = JSON.parse(s);
-        } catch {
-          parsedState = rawArgs.state;
-        }
-      }
-    }
-
-    const images = coerceMediaList(rawArgs.images, 'images');
-    const audio = coerceMediaList(rawArgs.audio, 'audio');
-    const imageSpecs = coerceMediaSpecs(
-      rawArgs.image_specs ?? rawArgs.imageSpecs,
-      'image_specs'
-    );
-    const audioSpecs = coerceMediaSpecs(
-      rawArgs.audio_specs ?? rawArgs.audioSpecs,
-      'audio_specs'
-    );
-
-    const cfg = (deps.getConfig ?? defaultGetConfig)();
-    const { executionMode, model } = resolveExecutionTarget(
-      typeof rawArgs.execution_mode === 'string' ? rawArgs.execution_mode : undefined,
-      typeof rawArgs.model === 'string' ? rawArgs.model : undefined,
-      cfg
-    );
-
-    const request: LiquidSystemOneRequest = {
-      model,
-      questions,
-      ...(parsedState !== undefined ? { state: parsedState } : {}),
-      ...(images ? { images } : {}),
-      ...(audio ? { audio } : {}),
-    };
-
-    const { payload } = validateAndPrepareDecisionRequest({
-      request,
+    const {
+      cfg,
+      executionMode,
+      payload,
       imageSpecs,
       audioSpecs,
-    });
-
-    const estimate = estimateDecisionInput({
-      request: payload,
-      imageSpecs,
-      audioSpecs,
-    });
-
-    const questionEntries = Object.values(payload.questions);
-    const questionTypes = Array.from(new Set(questionEntries.map((q) => q.type)));
+      estimate,
+      questionCount,
+      questionTypes,
+    } = prepareAndEstimateDecisionArgs(rawArgs, deps);
 
     const consent = await ensureDecisionConsent(
       {
         executionMode,
         model: payload.model,
         estimate,
-        questionCount: questionEntries.length,
+        questionCount,
         questionTypes,
       },
       deps.consentHandler,

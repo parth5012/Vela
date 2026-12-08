@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Optional, Union
+from typing import Any, Iterator, Optional, Union
 
-from langchain_core.tools import StructuredTool
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForToolRun,
+    CallbackManagerForToolRun,
+)
+from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from tools.pending_tasks import (
     ACTIVE_SSE_CONVERSATION_ID,
-    LAST_TOOL_START_TOKENS,
+    EXPLICIT_DECISION_CONSENT,
     wait_for_client_event,
 )
 from utils.liquid_decisions import (
@@ -23,6 +29,16 @@ from utils.liquid_decisions import (
     build_systemone_request,
     estimate_decision_input,
 )
+
+
+@contextmanager
+def grant_decision_consent(granted: bool = True) -> Iterator[None]:
+    """Explicitly grant or revoke per-call decision consent outside SSE graph mode."""
+    token = EXPLICIT_DECISION_CONSENT.set(bool(granted))
+    try:
+        yield
+    finally:
+        EXPLICIT_DECISION_CONSENT.reset(token)
 
 
 class LiquidDecisionArgs(BaseModel):
@@ -58,17 +74,6 @@ class LiquidDecisionArgs(BaseModel):
     audio_specs: Optional[Union[list[dict[str, Any]], str]] = Field(
         default=None,
         description="Optional audio metadata specs ({duration_seconds}).",
-    )
-    decision_consent: bool = Field(
-        default=False,
-        description=(
-            "Explicit per-call consent flag. Must be True for non-interactive invocations "
-            "or obtained interactively from the client in server SSE mode."
-        ),
-    )
-    conversation_id: Optional[str] = Field(
-        default=None,
-        description="Active conversation UUID when running inside server SSE chat.",
     )
 
 
@@ -121,6 +126,131 @@ def _coerce_media_specs(raw: Any, kind: str) -> Optional[list[MediaSpec]]:
     return specs
 
 
+def sanitize_liquid_decision_call_input(
+    tool_input: dict[str, Any], max_state_chars: int = 512
+) -> dict[str, Any]:
+    """Strip large media payloads and forgeable fields before emitting `<call:liquid_decision>` SSE tags."""
+    sanitized: dict[str, Any] = {}
+    for key, value in (tool_input or {}).items():
+        if key in ("decision_consent", "conversation_id", "_consentEstimate"):
+            continue
+        if key == "images":
+            parsed_imgs = value
+            if isinstance(value, str):
+                try:
+                    parsed_imgs = json.loads(value)
+                except json.JSONDecodeError:
+                    parsed_imgs = None
+            sanitized[key] = (
+                f"[{len(parsed_imgs)} image(s) redacted]"
+                if isinstance(parsed_imgs, list)
+                else "[images redacted]"
+            )
+            continue
+        if key == "audio":
+            parsed_aud = value
+            if isinstance(value, str):
+                try:
+                    parsed_aud = json.loads(value)
+                except json.JSONDecodeError:
+                    parsed_aud = None
+            sanitized[key] = (
+                f"[{len(parsed_aud)} audio clip(s) redacted]"
+                if isinstance(parsed_aud, list)
+                else "[audio redacted]"
+            )
+            continue
+        if key == "state":
+            if isinstance(value, str):
+                sanitized[key] = (
+                    f"{value[:max_state_chars]}...[truncated]"
+                    if len(value) > max_state_chars
+                    else value
+                )
+            elif isinstance(value, list):
+                redacted_parts: list[Any] = []
+                for part in value:
+                    if isinstance(part, dict):
+                        p = dict(part)
+                        if p.get("type") == "image_url" and isinstance(p.get("image_url"), dict):
+                            url = str(p["image_url"].get("url") or "")
+                            p["image_url"] = {
+                                "url": (
+                                    "[image_url redacted]"
+                                    if url.startswith("data:") or len(url) > 256
+                                    else url
+                                )
+                            }
+                        elif p.get("type") == "input_audio":
+                            p["input_audio"] = "[audio redacted]"
+                        elif p.get("type") == "text" and isinstance(p.get("text"), str):
+                            if len(p["text"]) > max_state_chars:
+                                p["text"] = f"{p['text'][:max_state_chars]}...[truncated]"
+                        redacted_parts.append(p)
+                    else:
+                        redacted_parts.append(part)
+                sanitized[key] = redacted_parts
+            else:
+                sanitized[key] = value
+            continue
+        sanitized[key] = value
+
+    try:
+        parsed_questions = _parse_json_arg(tool_input.get("questions"), "questions")
+        if isinstance(parsed_questions, dict) and parsed_questions:
+            raw_state = tool_input.get("state")
+            parsed_state = raw_state
+            if isinstance(raw_state, str):
+                stripped = raw_state.strip()
+                if stripped.startswith("[") or stripped.startswith("{"):
+                    try:
+                        parsed_state = json.loads(stripped)
+                    except json.JSONDecodeError:
+                        parsed_state = raw_state
+            parsed_images = _parse_json_arg(tool_input.get("images"), "images")
+            parsed_audio = _parse_json_arg(tool_input.get("audio"), "audio")
+            parsed_image_specs = _coerce_media_specs(tool_input.get("image_specs"), "image")
+            parsed_audio_specs = _coerce_media_specs(tool_input.get("audio_specs"), "audio")
+            payload, payload_bytes = build_systemone_request(
+                questions=parsed_questions,
+                state=parsed_state,
+                model=str(tool_input.get("model") or "d1.2"),
+                images=parsed_images,
+                audio=parsed_audio,
+                image_specs=parsed_image_specs,
+                audio_specs=parsed_audio_specs,
+            )
+            estimate = estimate_decision_input(
+                payload=payload,
+                payload_bytes=payload_bytes,
+                image_specs=parsed_image_specs,
+                audio_specs=parsed_audio_specs,
+            )
+            sanitized["_consentEstimate"] = {
+                "model": payload["model"],
+                "mode": "cloud",
+                "estimate": {
+                    "model": estimate.model,
+                    "estimatedTextTokens": estimate.estimated_text_tokens,
+                    "estimatedImageTokens": estimate.estimated_image_tokens,
+                    "estimatedAudioTokens": estimate.estimated_audio_tokens,
+                    "estimatedTotalTokens": estimate.estimated_total_tokens,
+                    "estimatedCostUsd": estimate.estimated_cost_usd,
+                    "payloadBytes": estimate.payload_bytes,
+                    "isLargeInput": estimate.is_large_input,
+                    "warnings": estimate.warnings,
+                },
+                "questionCount": len(payload["questions"]),
+                "questionTypes": sorted(
+                    {q.get("type", "noul") for q in payload["questions"].values()}
+                ),
+            }
+    except (LiquidDecisionError, ValueError, TypeError):
+        pass
+
+    return sanitized
+
+
 async def _liquid_decision_async(
     questions: Union[dict[str, Any], str],
     state: Any = None,
@@ -129,8 +259,7 @@ async def _liquid_decision_async(
     audio: Optional[Union[list[Any], str]] = None,
     image_specs: Optional[Union[list[dict[str, Any]], str]] = None,
     audio_specs: Optional[Union[list[dict[str, Any]], str]] = None,
-    decision_consent: bool = False,
-    conversation_id: Optional[str] = None,
+    run_id: Optional[str] = None,
 ) -> str:
     """Evaluate structured decisions/extractions/grounding using Liquid d1 models."""
     try:
@@ -174,62 +303,62 @@ async def _liquid_decision_async(
             audio_specs=parsed_audio_specs,
         )
 
-        if not decision_consent:
-            sse_conv_id = ACTIVE_SSE_CONVERSATION_ID.get()
-            effective_conv_id = conversation_id or sse_conv_id
-            task_token: Optional[str] = None
-            if effective_conv_id:
-                task_token = LAST_TOOL_START_TOKENS.pop(effective_conv_id, None)
-                if task_token is None and sse_conv_id == effective_conv_id:
-                    for _ in range(5):
-                        await asyncio.sleep(0.01)
-                        task_token = LAST_TOOL_START_TOKENS.pop(effective_conv_id, None)
-                        if task_token is not None:
-                            break
-            if effective_conv_id and (task_token is not None or sse_conv_id == effective_conv_id):
-                consent_meta = _safe_tool_json(
-                    {
-                        "model": payload["model"],
-                        "mode": "cloud",
-                        "estimate": {
-                            "estimatedTotalTokens": estimate.estimated_total_tokens,
-                            "estimatedCostUsd": estimate.estimated_cost_usd,
-                            "isLargeInput": estimate.is_large_input,
-                            "warnings": estimate.warnings,
-                        },
-                        "questionCount": len(payload["questions"]),
-                        "questionTypes": sorted(
-                            {q.get("type", "noul") for q in payload["questions"].values()}
-                        ),
-                    }
-                )
-                status, result = await wait_for_client_event(
-                    conversation_id=effective_conv_id,
-                    action="liquid_decision_consent",
-                    target=payload["model"],
-                    value=consent_meta,
-                    task_token=task_token,
-                    timeout=60.0,
-                    timeout_message="Timed out waiting for decision consent from client.",
-                )
-                if status != "success":
-                    return _safe_tool_json(
-                        {
-                            "ok": False,
-                            "blockedByConsent": True,
-                            "error": result or "Per-call decision consent declined by user.",
-                            "error_type": "ConsentRequiredError",
-                        }
-                    )
-            else:
+        sse_conv_id = ACTIVE_SSE_CONVERSATION_ID.get()
+        if sse_conv_id:
+            # Server SSE mode always requires interactive per-call client consent bound to run_id.
+            if not run_id:
                 return _safe_tool_json(
                     {
                         "ok": False,
                         "blockedByConsent": True,
-                        "error": "Per-call decision consent is required before sending data to Liquid Decisions.",
+                        "error": "Missing run correlation ID for interactive decision consent.",
                         "error_type": "ConsentRequiredError",
                     }
                 )
+            task_token = f"ld_{run_id}"
+            consent_meta = _safe_tool_json(
+                {
+                    "model": payload["model"],
+                    "mode": "cloud",
+                    "estimate": {
+                        "estimatedTotalTokens": estimate.estimated_total_tokens,
+                        "estimatedCostUsd": estimate.estimated_cost_usd,
+                        "isLargeInput": estimate.is_large_input,
+                        "warnings": estimate.warnings,
+                    },
+                    "questionCount": len(payload["questions"]),
+                    "questionTypes": sorted(
+                        {q.get("type", "noul") for q in payload["questions"].values()}
+                    ),
+                }
+            )
+            status, result = await wait_for_client_event(
+                conversation_id=sse_conv_id,
+                action="liquid_decision_consent",
+                target=payload["model"],
+                value=consent_meta,
+                task_token=task_token,
+                timeout=60.0,
+                timeout_message="Timed out waiting for decision consent from client.",
+            )
+            if status != "success":
+                return _safe_tool_json(
+                    {
+                        "ok": False,
+                        "blockedByConsent": True,
+                        "error": result or "Per-call decision consent declined by user.",
+                        "error_type": "ConsentRequiredError",
+                    }
+                )
+        elif not EXPLICIT_DECISION_CONSENT.get():
+            return _safe_tool_json(
+                {
+                    "ok": False,
+                    "blockedByConsent": True,
+                    "error": "Per-call decision consent is required before sending data to Liquid Decisions.",
+                    "error_type": "ConsentRequiredError",
+                }
+            )
 
         async with LiquidDecisionsClient() as client:
             response = await client.decide(
@@ -283,8 +412,7 @@ def _liquid_decision_sync(
     audio: Optional[Union[list[Any], str]] = None,
     image_specs: Optional[Union[list[dict[str, Any]], str]] = None,
     audio_specs: Optional[Union[list[dict[str, Any]], str]] = None,
-    decision_consent: bool = False,
-    conversation_id: Optional[str] = None,
+    run_id: Optional[str] = None,
 ) -> str:
     """Synchronous wrapper for `/api/tools/invoke` threadpool execution."""
     coro = _liquid_decision_async(
@@ -295,26 +423,74 @@ def _liquid_decision_sync(
         audio=audio,
         image_specs=image_specs,
         audio_specs=audio_specs,
-        decision_consent=decision_consent,
-        conversation_id=conversation_id,
+        run_id=run_id,
     )
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coro)
+    ctx = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, coro).result()
+        return pool.submit(ctx.run, asyncio.run, coro).result()
 
 
-liquid_decision = StructuredTool.from_function(
-    func=_liquid_decision_sync,
-    coroutine=_liquid_decision_async,
-    name="liquid_decision",
-    description=(
+class LiquidDecisionTool(BaseTool):
+    """LangChain BaseTool for `liquid_decision` using callback `run_id` for SSE consent correlation."""
+
+    name: str = "liquid_decision"
+    description: str = (
         "Evaluate structured decisions, classification, scoring, extraction, or "
         "grounding using Liquid d1 models. Supports all 9 question types "
         "(noul, choice, score, text, number, date, spans, box, boxes) over text, "
         "images, or audio inputs."
-    ),
-    args_schema=LiquidDecisionArgs,
-)
+    )
+    args_schema: type[BaseModel] = LiquidDecisionArgs
+
+    def _run(
+        self,
+        questions: Union[dict[str, Any], str],
+        state: Any = None,
+        model: str = "d1.2",
+        images: Optional[Union[list[Any], str]] = None,
+        audio: Optional[Union[list[Any], str]] = None,
+        image_specs: Optional[Union[list[dict[str, Any]], str]] = None,
+        audio_specs: Optional[Union[list[dict[str, Any]], str]] = None,
+        run_manager: Optional[CallbackManagerForToolRun] = None,
+    ) -> str:
+        run_id = str(run_manager.run_id) if run_manager and getattr(run_manager, "run_id", None) else None
+        return _liquid_decision_sync(
+            questions=questions,
+            state=state,
+            model=model,
+            images=images,
+            audio=audio,
+            image_specs=image_specs,
+            audio_specs=audio_specs,
+            run_id=run_id,
+        )
+
+    async def _arun(
+        self,
+        questions: Union[dict[str, Any], str],
+        state: Any = None,
+        model: str = "d1.2",
+        images: Optional[Union[list[Any], str]] = None,
+        audio: Optional[Union[list[Any], str]] = None,
+        image_specs: Optional[Union[list[dict[str, Any]], str]] = None,
+        audio_specs: Optional[Union[list[dict[str, Any]], str]] = None,
+        run_manager: Optional[AsyncCallbackManagerForToolRun] = None,
+    ) -> str:
+        run_id = str(run_manager.run_id) if run_manager and getattr(run_manager, "run_id", None) else None
+        return await _liquid_decision_async(
+            questions=questions,
+            state=state,
+            model=model,
+            images=images,
+            audio=audio,
+            image_specs=image_specs,
+            audio_specs=audio_specs,
+            run_id=run_id,
+        )
+
+
+liquid_decision = LiquidDecisionTool()

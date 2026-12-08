@@ -1108,11 +1108,15 @@ async def chat_message(payload: MessagePayload):
                     elif kind == "on_tool_start":
                         tool_name = event.get("name")
                         tool_input = dict(event.get("data", {}).get("input", {}) or {})
-                        if tool_name == "webview_browser" or tool_name.startswith("device_") or tool_name == "liquid_decision":
+                        if tool_name == "liquid_decision":
+                            from tools.liquid_decision import sanitize_liquid_decision_call_input
+                            tool_input = sanitize_liquid_decision_call_input(tool_input)
+                            run_id = str(event.get("run_id") or "").strip()
+                            if normalized_id and run_id:
+                                tool_input["conversation_id"] = f"{normalized_id}_ld_{run_id}"
+                        elif tool_name == "webview_browser" or tool_name.startswith("device_"):
                             import tools.pending_tasks
-                            conv_id = tool_input.get("conversation_id") or (
-                                normalized_id if tool_name == "liquid_decision" else None
-                            )
+                            conv_id = tool_input.get("conversation_id")
                             if conv_id:
                                 task_token = str(uuid.uuid4())
                                 tools.pending_tasks.LAST_TOOL_START_TOKENS[conv_id] = task_token
@@ -2212,6 +2216,7 @@ class ToolInvokePayload(BaseModel):
     tool_name: str
     arguments: dict = Field(default_factory=dict)
     request_id: str
+    decision_consent: bool = False
 
 
 @app.post("/api/tools/invoke")
@@ -2264,17 +2269,29 @@ async def invoke_tool(
         )
         session.add(new_inv)
 
+    import contextvars
+
     from fastapi.concurrency import run_in_threadpool
+
+    from tools.liquid_decision import grant_decision_consent
 
     status_res = "success"
     error_data = None
     result_str = ""
+    invoke_args = dict(payload.arguments or {})
+    consent_granted = False
+    if payload.tool_name == "liquid_decision":
+        arg_consent = invoke_args.pop("decision_consent", False) is True
+        invoke_args.pop("conversation_id", None)
+        consent_granted = bool(payload.decision_consent or arg_consent)
 
     try:
-        ans = await asyncio.wait_for(
-            run_in_threadpool(t.invoke, payload.arguments),
-            timeout=60.0
-        )
+        with grant_decision_consent(consent_granted):
+            ctx = contextvars.copy_context()
+            ans = await asyncio.wait_for(
+                run_in_threadpool(ctx.run, t.invoke, invoke_args),
+                timeout=60.0
+            )
         if isinstance(ans, dict) and "error" in ans:
             status_res = "error"
             err_val = ans["error"]
