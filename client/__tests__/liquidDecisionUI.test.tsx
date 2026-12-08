@@ -574,4 +574,27 @@ describe('LiquidDecisionCard & DecisionResultsScreen (#692)', () => {
       weirdTree.unmount();
     });
   });
+
+  it('caps finished activeExecutions in useDecisionResultsStore while preserving evaluating entries', () => {
+    useDecisionResultsStore.getState().clearResults();
+    const pendingId = useDecisionResultsStore.getState().startExecution({
+      mode: 'cloud',
+      model: 'd1.2',
+      questionCount: 1,
+      questionTypes: ['noul'],
+    });
+    for (let i = 0; i < 25; i++) {
+      const execId = useDecisionResultsStore.getState().startExecution({
+        mode: 'cloud',
+        model: 'd1.2',
+        questionCount: 1,
+        questionTypes: ['noul'],
+      });
+      useDecisionResultsStore.getState().failExecution(execId, 'error', `err-${i}`);
+    }
+    const { activeExecutions } = useDecisionResultsStore.getState();
+    const finished = Object.values(activeExecutions).filter((e) => e.status !== 'evaluating');
+    expect(finished.length).toBe(20);
+    expect(activeExecutions[pendingId]?.status).toBe('evaluating');
+  });
 });
