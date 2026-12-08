@@ -471,7 +471,7 @@ export async function executeLiquidDecisionTool(
     execId = useDecisionResultsStore.getState().startExecution({
       mode: executionMode,
       model: payload.model,
-      questionCount: questionEntries.length,
+      questionCount,
       questionTypes,
       estimate,
       onCancel: () => {

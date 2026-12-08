@@ -70,15 +70,12 @@ import { buildVercelCloudTools } from '../utils/cloudTools';
 import {
   formatLiquidDecisionCallTag,
   parseLiquidDecisionEnvelope,
+  prepareAndEstimateDecisionArgs,
+  unescapeCallTagAttribute,
 } from '../utils/liquidDecisionTool';
 import { ensureDecisionConsent } from '../utils/liquidDecisionConsent';
-import {
-  estimateDecisionInput,
-  validateAndPrepareDecisionRequest,
-} from '../utils/providers/liquidDecisions';
 import { LiquidDecisionCard } from '../components/chat/LiquidDecisionCard';
 import { useDecisionResultsStore } from '../store/useDecisionResultsStore';
-import type { LiquidSystemOneRequest } from '../types/liquidDecisions';
 import { saveMemory, deleteMemory } from '../db/memoryRepository';
 import { filterAvailable } from '../utils/toolRegistry';
 import { isSkillCommand, SKILL_PROMPTS, SKILL_METADATA } from '../utils/skillPrompts';
@@ -1200,44 +1197,58 @@ export default function ChatScreen() {
         if (await isToolMarked(consentExecutionId)) {
           return;
         }
+        let conversationId = '';
+        let taskToken = '';
         try {
-          const unescapedVal = rawInput
-            .replace(/\\"/g, '"')
-            .replace(/\\\\/g, '\\')
-            .replace(/\\u003c/gi, '<')
-            .replace(/\\u003e/gi, '>');
+          const unescapedVal = unescapeCallTagAttribute(rawInput);
           const parsedInput = JSON.parse(unescapedVal);
           const fullConvId =
             typeof parsedInput.conversation_id === 'string' ? parsedInput.conversation_id : '';
-          const lastUnderscore = fullConvId.lastIndexOf('_');
-          if (lastUnderscore === -1) return;
-          const conversationId = fullConvId.slice(0, lastUnderscore);
-          const taskToken = fullConvId.slice(lastUnderscore + 1);
+          const ldMarkerIdx = fullConvId.lastIndexOf('_ld_');
+          if (ldMarkerIdx !== -1) {
+            conversationId = fullConvId.slice(0, ldMarkerIdx);
+            taskToken = fullConvId.slice(ldMarkerIdx + 1);
+          } else {
+            const lastUnderscore = fullConvId.lastIndexOf('_');
+            if (lastUnderscore === -1) return;
+            conversationId = fullConvId.slice(0, lastUnderscore);
+            taskToken = fullConvId.slice(lastUnderscore + 1);
+          }
           if (!conversationId || !taskToken) return;
 
-          const parsedQuestions =
-            typeof parsedInput.questions === 'string'
-              ? JSON.parse(parsedInput.questions)
-              : parsedInput.questions;
-          const model =
-            typeof parsedInput.model === 'string' && parsedInput.model.trim()
-              ? parsedInput.model.trim()
-              : useConfigStore.getState().liquidDecisionModel || 'd1.2';
-          const req: LiquidSystemOneRequest = {
-            model,
-            questions: parsedQuestions,
-            ...(parsedInput.state !== undefined ? { state: parsedInput.state } : {}),
-          };
-          const { payload } = validateAndPrepareDecisionRequest({ request: req });
-          const estimate = estimateDecisionInput({ request: payload });
-          const entries = Object.values(payload.questions);
-          const consent = await ensureDecisionConsent({
-            executionMode: 'cloud',
-            model: payload.model,
-            estimate,
-            questionCount: entries.length,
-            questionTypes: Array.from(new Set(entries.map((q) => q.type))),
-          });
+          const precomputed = parsedInput._consentEstimate;
+          const hasValidEstimate =
+            precomputed &&
+            typeof precomputed === 'object' &&
+            typeof precomputed.model === 'string' &&
+            precomputed.estimate &&
+            typeof precomputed.estimate.estimatedTotalTokens === 'number' &&
+            typeof precomputed.estimate.estimatedCostUsd === 'number' &&
+            typeof precomputed.estimate.isLargeInput === 'boolean';
+
+          const consentReq = hasValidEstimate
+            ? {
+                executionMode: 'cloud' as const,
+                model: precomputed.model,
+                estimate: precomputed.estimate,
+                questionCount:
+                  typeof precomputed.questionCount === 'number' ? precomputed.questionCount : 1,
+                questionTypes: Array.isArray(precomputed.questionTypes)
+                  ? precomputed.questionTypes
+                  : [],
+              }
+            : (() => {
+                const prepared = prepareAndEstimateDecisionArgs(parsedInput, {}, 'cloud');
+                return {
+                  executionMode: 'cloud' as const,
+                  model: prepared.payload.model,
+                  estimate: prepared.estimate,
+                  questionCount: prepared.questionCount,
+                  questionTypes: prepared.questionTypes,
+                };
+              })();
+
+          const consent = await ensureDecisionConsent(consentReq);
 
           await sendDeviceResponse(
             conversationId,
@@ -1248,6 +1259,14 @@ export default function ChatScreen() {
           await markToolExecuted(consentExecutionId);
         } catch (err) {
           console.warn('[ChatScreen] Failed to handle server liquid_decision consent:', err);
+          if (conversationId && taskToken) {
+            await sendDeviceResponse(
+              conversationId,
+              taskToken,
+              'error',
+              err instanceof Error ? err.message : String(err)
+            ).catch(() => {});
+          }
         }
       })();
     }
@@ -1886,12 +1905,7 @@ export default function ChatScreen() {
       let parsedInputObj: Record<string, any> | null = null;
       if (typeof segment.input === 'string' && segment.input.trim()) {
         try {
-          const unescaped = segment.input
-            .replace(/\\"/g, '"')
-            .replace(/\\\\/g, '\\')
-            .replace(/\\u003c/gi, '<')
-            .replace(/\\u003e/gi, '>');
-          const parsed = JSON.parse(unescaped);
+          const parsed = JSON.parse(unescapeCallTagAttribute(segment.input));
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
             parsedInputObj = parsed;
           }

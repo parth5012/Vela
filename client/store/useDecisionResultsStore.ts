@@ -58,6 +58,24 @@ interface DecisionResultsStore {
 const MAX_SESSION_RESULTS = 20;
 let nextExecCounter = 1;
 
+function pruneFinishedExecutions(
+  execs: Record<string, ActiveDecisionExecution>
+): Record<string, ActiveDecisionExecution> {
+  const entries = Object.values(execs);
+  const finished = entries.filter((e) => e.status !== 'evaluating');
+  if (finished.length <= MAX_SESSION_RESULTS) {
+    return execs;
+  }
+  const keepFinishedIds = new Set(finished.slice(-MAX_SESSION_RESULTS).map((e) => e.id));
+  const pruned: Record<string, ActiveDecisionExecution> = {};
+  for (const [id, entry] of Object.entries(execs)) {
+    if (entry.status === 'evaluating' || keepFinishedIds.has(id)) {
+      pruned[id] = entry;
+    }
+  }
+  return pruned;
+}
+
 export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
   activeExecution: null,
   activeExecutions: {},
@@ -108,7 +126,7 @@ export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
           : state.activeExecution;
       return {
         activeExecution: nextActive,
-        activeExecutions: nextExecs,
+        activeExecutions: pruneFinishedExecutions(nextExecs),
         results: [record, ...state.results.filter((r) => r.id !== id)].slice(
           0,
           MAX_SESSION_RESULTS
@@ -129,7 +147,7 @@ export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
           state.activeExecution?.id === id && nextExecs[id]
             ? nextExecs[id]
             : state.activeExecution,
-        activeExecutions: nextExecs,
+        activeExecutions: pruneFinishedExecutions(nextExecs),
       };
     });
   },
@@ -175,7 +193,7 @@ export const useDecisionResultsStore = create<DecisionResultsStore>((set) => ({
 
       return {
         activeExecution: updatedActive,
-        activeExecutions: nextExecs,
+        activeExecutions: pruneFinishedExecutions(nextExecs),
       };
     });
   },
