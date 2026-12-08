@@ -153,3 +153,30 @@ async def test_wait_for_client_event_push_failure_is_non_fatal():
         assert status == "timeout"
         assert result == "graceful timeout"
         mock_push.assert_awaited_once()
+
+
+def test_ld_decision_token_strictly_isolated_from_legacy_fallback():
+    """ld_ tokens never fall back to base or unrelated keys, and legacy calls ignore ld_ waiters."""
+    import asyncio
+
+    evt_ld = asyncio.Event()
+    evt_other = asyncio.Event()
+    pt.PENDING_TASKS["conv-iso_ld_run-1"] = {"event": evt_ld, "loop": None, "response": None}
+    pt.PENDING_TASKS["conv-iso"] = {"event": evt_other, "loop": None, "response": None}
+
+    # Wrong ld_ token must NOT resolve conv-iso or conv-iso_ld_run-1
+    assert pt.submit_cross_worker_response("conv-iso", "error", "wrong", task_token="ld_run-wrong") is None
+    assert pt.PENDING_TASKS["conv-iso"]["response"] is None
+    assert pt.PENDING_TASKS["conv-iso_ld_run-1"]["response"] is None
+
+    # Exact ld_ token resolves only its own slot
+    matched = pt.submit_cross_worker_response("conv-iso", "success", "ok", task_token="ld_run-1")
+    assert matched == "conv-iso_ld_run-1"
+    assert pt.PENDING_TASKS["conv-iso_ld_run-1"]["response"] == {"status": "success", "result": "ok"}
+    assert pt.PENDING_TASKS["conv-iso"]["response"] is None
+
+    # Tokenless legacy call must NEVER hijack a waiting ld_ slot
+    pt.PENDING_TASKS.pop("conv-iso")
+    pt.PENDING_TASKS["conv-iso_ld_run-2"] = {"event": evt_ld, "loop": None, "response": None}
+    assert pt.submit_cross_worker_response("conv-iso", "success", "legacy", task_token=None) is None
+    assert pt.PENDING_TASKS["conv-iso_ld_run-2"]["response"] is None

@@ -101,6 +101,8 @@ export function buildVercelCloudTools(
           base = z.union([z.record(z.string(), z.any()), z.string()])
         } else if (param.type === 'array') {
           base = z.union([z.array(z.any()), z.string()])
+        } else if (param.type === 'any') {
+          base = z.any()
         } else if (param.enum && param.enum.length > 0) {
           base = z.enum(param.enum as [string, ...string[]])
         } else {

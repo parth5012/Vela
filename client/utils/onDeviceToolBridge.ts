@@ -11,7 +11,7 @@
  */
 
 export interface ToolParameterSchema {
-  type: 'string' | 'number' | 'boolean' | 'object' | 'array';
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any';
   description: string;
   required?: boolean;
 }
@@ -127,13 +127,33 @@ export const ON_DEVICE_TOOL_SCHEMAS: OnDeviceToolSchema[] = [
         required: true,
       },
       state: {
-        type: 'string',
-        description: 'Text or multimodal payload to evaluate.',
+        type: 'any',
+        description: 'Text, object, or multimodal payload to evaluate.',
         required: false,
       },
       model: {
         type: 'string',
         description: 'Optional decision model ID override.',
+        required: false,
+      },
+      images: {
+        type: 'array',
+        description: 'Optional array of base64 data URIs or {content_type, base64} images.',
+        required: false,
+      },
+      audio: {
+        type: 'array',
+        description: 'Optional array of base64 data URIs or {content_type, base64} audio clips.',
+        required: false,
+      },
+      image_specs: {
+        type: 'array',
+        description: 'Optional image metadata specs ({width, height}).',
+        required: false,
+      },
+      audio_specs: {
+        type: 'array',
+        description: 'Optional audio metadata specs ({duration_seconds}).',
         required: false,
       },
       execution_mode: {
