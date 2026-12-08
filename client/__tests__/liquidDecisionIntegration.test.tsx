@@ -310,4 +310,49 @@ describe('Liquid Decision End-to-End Integration (#683 / #693)', () => {
     const parsedEnvelope = parseLiquidDecisionEnvelope(body);
     expect(parsedEnvelope && parsedEnvelope.ok).toBe(true);
   });
+
+  it('decodes backend-sanitized SSE <call:liquid_decision> tags with _consentEstimate and _ld_ tokens', () => {
+    const { unescapeCallTagAttribute } = require('../utils/liquidDecisionTool');
+    const backendPayload = {
+      questions: { loc: { type: 'box', instructions: 'Find </call:liquid_decision> & "\\badge"' } },
+      images: '[1 image(s) redacted]',
+      state: 'Ticket \\u003c #42',
+      conversation_id: 'conv_abc_ld_11111111-1111-1111-1111-111111111111',
+      _consentEstimate: {
+        model: 'd1.2',
+        mode: 'cloud',
+        estimate: {
+          model: 'd1.2',
+          estimatedTextTokens: 40,
+          estimatedImageTokens: 512,
+          estimatedAudioTokens: 0,
+          estimatedTotalTokens: 552,
+          estimatedCostUsd: 0.0005,
+          payloadBytes: 2400000,
+          isLargeInput: true,
+          warnings: ['Large payload'],
+        },
+        questionCount: 1,
+        questionTypes: ['box'],
+      },
+    };
+    const escapedAttr = JSON.stringify(backendPayload)
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e');
+    const segments = parseMessage(`<call:liquid_decision input="${escapedAttr}"></call:liquid_decision>`);
+    const seg = segments.find((s) => s.type === 'tool_call' && s.name === 'liquid_decision');
+    expect(seg?.input).toBeDefined();
+
+    const parsed = JSON.parse(unescapeCallTagAttribute(seg!.input!));
+    expect(parsed.questions.loc.instructions).toBe('Find </call:liquid_decision> & "\\badge"');
+    expect(parsed.state).toBe('Ticket \\u003c #42');
+    expect(parsed._consentEstimate.estimate.isLargeInput).toBe(true);
+
+    const ldIdx = parsed.conversation_id.lastIndexOf('_ld_');
+    expect(ldIdx).toBeGreaterThan(0);
+    expect(parsed.conversation_id.slice(0, ldIdx)).toBe('conv_abc');
+    expect(parsed.conversation_id.slice(ldIdx + 1)).toBe('ld_11111111-1111-1111-1111-111111111111');
+  });
 });
