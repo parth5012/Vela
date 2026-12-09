@@ -658,6 +658,18 @@ describe('liquid_decision tool, consent & wiring (#691)', () => {
       },
       JSON.stringify({ ok: true })
     );
+    const audioTag = formatLiquidDecisionCallTag(
+      {
+        questions: { q: { type: 'noul', instructions: 'Speech?' } },
+        state: [
+          { type: 'input_audio', input_audio: { data: 'QUJDREVGRw==', format: 'wav' } },
+          { type: 'text', text: 'short' },
+        ],
+      },
+      JSON.stringify({ ok: true })
+    );
+    expect(audioTag).not.toContain('QUJDREVGRw==');
+    expect(audioTag).toContain('[audio redacted]');
     const inputMatch = rawTag.match(/<call:liquid_decision input="((?:\\.|[^"\\])*)">/);
     expect(inputMatch).not.toBeNull();
     const decodedAttr = unescapeCallTagAttribute(inputMatch![1]);

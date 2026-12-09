@@ -344,6 +344,9 @@ function sanitizeCallTagArgs(args: Record<string, unknown>): Record<string, unkn
                 },
               };
             }
+            if (p.type === 'input_audio') {
+              return { ...p, input_audio: '[audio redacted]' };
+            }
             if (p.type === 'text' && typeof p.text === 'string' && p.text.length > MAX_TAG_STATE_CHARS) {
               return { ...p, text: `${p.text.slice(0, MAX_TAG_STATE_CHARS)}...[truncated]` };
             }
