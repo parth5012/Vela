@@ -8,6 +8,7 @@
  */
 const reactHooks = require('eslint-plugin-react-hooks');
 const tsParser = require('@typescript-eslint/parser');
+const tsPlugin = require('@typescript-eslint/eslint-plugin');
 
 // Architecture lint gates (rounds 1-11). These run at edit time, before tests.
 // Each rule has exactly one canonical owner file; see docs/adr/0006..0011.
@@ -39,6 +40,7 @@ module.exports = [
     },
     plugins: {
       'react-hooks': reactHooks,
+      '@typescript-eslint': tsPlugin,
     },
     linterOptions: {
       reportUnusedDisableDirectives: 'error',
@@ -54,6 +56,15 @@ module.exports = [
       'no-new-func': 'error',
       'no-implied-eval': 'error',
       'no-empty': ['error', { allowEmptyCatch: false }],
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        {
+          'ts-ignore': true,
+          'ts-nocheck': true,
+          'ts-expect-error': 'allow-with-description',
+          minimumDescriptionLength: 20,
+        },
+      ],
     },
   },
   {
@@ -93,6 +104,64 @@ module.exports = [
     rules: {
       complexity: ['warn', 15],
       'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  {
+    files: ['{app,components,hooks,store,utils,db,types,modules}/**/*.{ts,tsx}'],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: __dirname,
+      },
+    },
+    plugins: {
+      '@typescript-eslint': tsPlugin,
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': ['warn', { ignoreVoid: false }],
+      '@typescript-eslint/no-misused-promises': [
+        'warn',
+        { checksVoidReturn: { attributes: false } },
+      ],
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unsafe-assignment': 'warn',
+      '@typescript-eslint/no-unsafe-argument': 'warn',
+      '@typescript-eslint/no-unsafe-call': 'warn',
+      '@typescript-eslint/no-unsafe-member-access': 'warn',
+      '@typescript-eslint/no-unsafe-return': 'warn',
+      '@typescript-eslint/consistent-type-assertions': [
+        'warn',
+        { assertionStyle: 'as', objectLiteralTypeAssertions: 'never' },
+      ],
+    },
+  },
+  {
+    files: [
+      '**/__tests__/**',
+      '**/e2e/**',
+      '**/*.{test,spec}.{ts,tsx,js,jsx}',
+      '**/*.eval.ts',
+      '**/*.{js,jsx,mjs,cjs}',
+      '**/*.config.{js,ts}',
+      'jest.setup.js',
+      'scripts/**',
+    ],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/no-misused-promises': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/consistent-type-assertions': 'off',
     },
   },
   {
