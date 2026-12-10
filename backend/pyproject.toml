@@ -86,6 +86,35 @@ select = [
     "TID",    # flake8-tidy-imports (banned APIs)
 ]
 ignore = ["E501"]
+extend-select = [
+    "S110",  # try-except-pass (silent swallow)
+    "S112",  # try-except-continue
+    "S608",  # possible SQL injection via string formatting
+    "S105",  # hardcoded password assigned (name-based)
+    "S106",  # hardcoded password kwarg
+    "S107",  # hardcoded password default
+    "S301",  # unsafe pickle
+    "S324",  # insecure hash (md5/sha1)
+    "C901",  # function too complex (mccabe max-complexity below)
+    "TRY002",  # create your own exception class
+    "TRY004",  # prefer TypeError over ValueError for wrong types
+    "TRY201",  # raise with bare from
+    "TRY203",  # useless try-except (re-raise without handling)
+    "TRY401",  # redundant exception object logging
+    "EM101",  # exception literal string (prefer variable)
+    "EM102",  # exception f-string
+    "EM103",  # exception dot-format string
+    "LOG001",  # direct logger instantiation (use logging.getLogger)
+    "LOG002",  # invalid getLogger argument (non-string)
+    "LOG009",  # undocumented logger.warn (use .warning)
+    "LOG014",  # exc_info outside an except handler
+    "LOG015",  # root logger call (logging.info etc. at module level)
+    "PGH003",  # blanket type: ignore without specific code
+    "PGH004",  # blanket noqa without specific code
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 # Architecture guard (ADR-0011): every settings read goes through
 # utils.config.get. The registry test covers cross-file drift; this lint
