@@ -236,7 +236,9 @@ export class OnDeviceToolBridge {
             arguments: parsed.arguments || parsed.parameters || {},
           };
         }
-      } catch {}
+      } catch {
+        // Not an XML tool_call payload; fall through to the next extraction strategy.
+      }
     }
 
     // 2. Check Markdown code blocks: ```json ... ``` or ``` ... ```
@@ -250,7 +252,9 @@ export class OnDeviceToolBridge {
             arguments: parsed.arguments || parsed.parameters || {},
           };
         }
-      } catch {}
+      } catch {
+        // Not a fenced-code tool_call payload; fall through to the next extraction strategy.
+      }
     }
 
     // 3. Check raw JSON
@@ -263,7 +267,9 @@ export class OnDeviceToolBridge {
             arguments: parsed.arguments || parsed.parameters || {},
           };
         }
-      } catch {}
+      } catch {
+        // Not a raw-JSON tool_call payload; extraction gives up below.
+      }
     }
 
     return null;

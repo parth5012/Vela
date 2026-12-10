@@ -532,7 +532,9 @@ export async function resumeCustomModelDownload(
           resumeData.resumeData
         );
         activeDownloads.set(modelId, download!);
-      } catch {}
+      } catch {
+        // Resume construction failed; the missing-download error below reports it.
+      }
     }
   }
 

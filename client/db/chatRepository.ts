@@ -136,7 +136,9 @@ async function processWalQueue() {
     if (nextTask) {
       try {
         await nextTask();
-      } catch (err) {}
+      } catch (err) {
+        // Error ownership transfers to the WAL-queue caller, which owns retry/removal; swallowing here only keeps the drain loop moving.
+      }
     }
   }
   isProcessingWalQueue = false;
@@ -159,7 +161,9 @@ export async function saveMessage(conversationId: string, message: Message): Pro
           await saveThread(memoryThread);
         }
       }
-    } catch (err) {}
+    } catch (err) {
+      // Thread existence check/auto-create is best-effort; the message insert below proceeds regardless.
+    }
 
     const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
@@ -197,7 +201,9 @@ export async function queueMessageForSync(conversationId: string, message: Messa
         await saveThread(memoryThread);
       }
     }
-  } catch (err) {}
+  } catch (err) {
+    // Thread existence check/auto-create is best-effort; the sync insert below proceeds regardless.
+  }
 
   const row = toMessageRow(conversationId, message);
 

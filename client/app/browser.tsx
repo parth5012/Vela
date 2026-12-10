@@ -98,7 +98,7 @@ export default function BrowserScreen() {
       // don't clear immediately if error was for this url; clear when url changes after retry
       setWebError(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- webError is excluded by design: the error clears when the URL changes, not when webError changes
   }, [currentUrl]);
 
   const handleGo = useCallback(() => {

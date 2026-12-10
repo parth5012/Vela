@@ -40,6 +40,9 @@ module.exports = [
     plugins: {
       'react-hooks': reactHooks,
     },
+    linterOptions: {
+      reportUnusedDisableDirectives: 'error',
+    },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
@@ -47,6 +50,10 @@ module.exports = [
       'no-duplicate-case': 'error',
       'no-unreachable': 'error',
       'no-constant-condition': ['error', { checkLoops: false }],
+      'no-eval': 'error',
+      'no-new-func': 'error',
+      'no-implied-eval': 'error',
+      'no-empty': ['error', { allowEmptyCatch: false }],
     },
   },
   {
@@ -74,7 +81,18 @@ module.exports = [
             "MemberExpression[object.object.name='process'][object.property.name='env'][property.name='EXPO_PUBLIC_E2E']",
           message: 'Read the E2E flag from utils/e2eConfig instead.',
         },
+        {
+          selector: "CallExpression[callee.name='fetch']",
+          message: 'Use fetchWithTimeout from utils/fetchWithTimeout instead of raw fetch.',
+        },
       ],
+    },
+  },
+  {
+    files: ['{app,components,hooks,store,utils,db,types,modules}/**/*.{ts,tsx,js,jsx}'],
+    rules: {
+      complexity: ['warn', 15],
+      'max-lines-per-function': ['warn', { max: 80, skipBlankLines: true, skipComments: true }],
     },
   },
   {

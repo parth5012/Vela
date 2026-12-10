@@ -87,7 +87,7 @@ export default function CollapsibleBlock({
 
   useEffect(() => {
     syncCollapse(!isClosed);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- syncCollapse is recreated each render and reads animation state imperatively; isClosed is the intended trigger
   }, [isClosed, measuredHeight, isLarge]);
 
   const toggleCollapse = () => {

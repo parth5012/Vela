@@ -1,0 +1,122 @@
+{
+  "app/briefing.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "app/index.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "app/oauth-callback.tsx": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "app/settings/briefing.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "app/settings/connection.tsx": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "app/setup.tsx": {
+    "no-restricted-syntax": {
+      "count": 4
+    }
+  },
+  "components/ui/GoogleWorkspaceCard.tsx": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "db/checkinRepository.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "db/syncQueue.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "hooks/useCookieSync.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "store/useBrowserStore.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "store/useChatStore.ts": {
+    "no-restricted-syntax": {
+      "count": 8
+    }
+  },
+  "utils/chatAttachments.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "utils/customModelStorage.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/deviceActionExecutor.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/effect/sseEffect.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/healthProbe.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/journal.ts": {
+    "no-restricted-syntax": {
+      "count": 2
+    }
+  },
+  "utils/providers/liquidDecisions.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "utils/providers/models.ts": {
+    "no-restricted-syntax": {
+      "count": 6
+    }
+  },
+  "utils/pushRegistration.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/syncManager.ts": {
+    "no-restricted-syntax": {
+      "count": 3
+    }
+  },
+  "utils/taskRunner.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  },
+  "utils/toolProxy.ts": {
+    "no-restricted-syntax": {
+      "count": 1
+    }
+  }
+}

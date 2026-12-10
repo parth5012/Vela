@@ -999,7 +999,9 @@ export async function* streamLocalLlmResponse(
       if (signal?.aborted) {
         try {
           llamaContext.stopCompletion?.();
-        } catch {}
+        } catch {
+          // stopCompletion is best-effort teardown on an already-aborting stream.
+        }
         return;
       }
 
@@ -1020,7 +1022,9 @@ export async function* streamLocalLlmResponse(
       onAbort = () => {
         try {
           llamaContext?.stopCompletion?.();
-        } catch {}
+        } catch {
+          // stopCompletion is best-effort teardown on an already-aborting stream.
+        }
         notify();
       };
 
@@ -1031,7 +1035,9 @@ export async function* streamLocalLlmResponse(
       if (signal?.aborted) {
         try {
           llamaContext.stopCompletion?.();
-        } catch {}
+        } catch {
+          // stopCompletion is best-effort teardown on an already-aborting stream.
+        }
         return;
       }
 
@@ -1048,7 +1054,9 @@ export async function* streamLocalLlmResponse(
           if (signal?.aborted) {
             try {
               llamaContext?.stopCompletion?.();
-            } catch {}
+            } catch {
+              // stopCompletion is best-effort teardown on an already-aborting stream.
+            }
             notify();
             return;
           }

@@ -107,7 +107,9 @@ describe('Offline Resilience & Health Probe', () => {
         act(() => {
           t?.unmount();
         });
-      } catch {}
+      } catch {
+        // Unmounting an already-torn-down tree during test cleanup is harmless.
+      }
     }
     global.fetch = originalFetch;
     healthProbeManager.stop();
