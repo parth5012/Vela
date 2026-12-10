@@ -53,7 +53,9 @@ function resetTables(): void {
   sqlite.exec('DELETE FROM threads');
   try {
     sqlite.exec('DELETE FROM executed_tool_marks');
-  } catch {}
+  } catch {
+    // Table may not exist yet in fresh test databases.
+  }
 }
 
 function threadRow(id: string): any {

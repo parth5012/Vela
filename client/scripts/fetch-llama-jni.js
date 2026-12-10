@@ -71,7 +71,6 @@ function sha256File(file) {
 
 /** Downloads `url` to `dest`, following GitHub's redirect to the asset host. */
 function download(url, dest, redirects = 0) {
-  // eslint-disable-next-line global-require
   const https = require('node:https');
   return new Promise((resolve, reject) => {
     https
