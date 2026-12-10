@@ -169,7 +169,6 @@ export function parseChromeJson(text: string): CookieEntry[] {
 
 let CookieManager: any = null;
 try {
-  // @ts-ignore - dynamic require is build-safe when package not installed
   const mod = require('@react-native-cookies/cookies');
   CookieManager = (mod && mod.default) ? mod.default : mod?.CookieManager ? mod.CookieManager : mod;
 } catch {

@@ -68,6 +68,7 @@
     "@types/react": "~19.2.2",
     "@types/react-test-renderer": "^19.1.0",
     "@types/sql.js": "^1.16.0",
+    "@typescript-eslint/eslint-plugin": "8.68.0",
     "@typescript-eslint/parser": "^8.67.0",
     "babel-plugin-inline-import": "^3.0.0",
     "babel-preset-expo": "~57.0.6",
