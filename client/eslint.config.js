@@ -9,6 +9,7 @@
 const reactHooks = require('eslint-plugin-react-hooks');
 const tsParser = require('@typescript-eslint/parser');
 const tsPlugin = require('@typescript-eslint/eslint-plugin');
+const velaPlugin = require('./eslint-rules');
 
 // Architecture lint gates (rounds 1-11). These run at edit time, before tests.
 // Each rule has exactly one canonical owner file; see docs/adr/0006..0011.
@@ -165,9 +166,18 @@ module.exports = [
     },
   },
   {
+    files: ['{app,components,hooks,store,utils,db,types,modules}/**/*.{ts,tsx,js,jsx}'],
+    plugins: {
+      vela: velaPlugin,
+    },
+    rules: {
+      'vela/no-comments': 'error',
+    },
+  },
+  {
     // Tests and e2e fixtures legitimately set env flags and define local
     // helpers; the architecture guards above are for production code.
-    files: ['**/__tests__/**', '**/e2e/**'],
-    rules: { 'no-restricted-syntax': 'off' },
+    files: ['**/__tests__/**', '**/e2e/**', '**/*.{test,spec}.{ts,tsx,js,jsx}', '**/*.eval.ts'],
+    rules: { 'no-restricted-syntax': 'off', 'vela/no-comments': 'off' },
   },
 ];

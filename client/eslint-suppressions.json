@@ -69,19 +69,70 @@
       "count": 1
     }
   },
+  "app/_layout.tsx": {
+    "vela/no-comments": {
+      "count": 40
+    }
+  },
   "app/briefing.tsx": {
     "no-restricted-syntax": {
       "count": 1
     }
   },
+  "app/browser.tsx": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "app/decisions.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "app/gallery.tsx": {
+    "vela/no-comments": {
+      "count": 8
+    }
+  },
   "app/index.tsx": {
     "no-restricted-syntax": {
+      "count": 1
+    },
+    "vela/no-comments": {
+      "count": 125
+    }
+  },
+  "app/journal.tsx": {
+    "vela/no-comments": {
       "count": 1
     }
   },
   "app/oauth-callback.tsx": {
     "no-restricted-syntax": {
       "count": 2
+    },
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "app/omni.tsx": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "app/settings/_layout.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "app/settings/about.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "app/settings/appearance.tsx": {
+    "vela/no-comments": {
+      "count": 5
     }
   },
   "app/settings/briefing.tsx": {
@@ -94,89 +145,915 @@
       "count": 1
     }
   },
+  "app/settings/device-agent.tsx": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "app/settings/extract.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "app/settings/local-ai.tsx": {
+    "vela/no-comments": {
+      "count": 12
+    }
+  },
+  "app/settings/messaging.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "app/settings/permissions.tsx": {
+    "vela/no-comments": {
+      "count": 12
+    }
+  },
+  "app/settings/shizuku.tsx": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
   "app/setup.tsx": {
     "no-restricted-syntax": {
       "count": 4
+    },
+    "vela/no-comments": {
+      "count": 63
+    }
+  },
+  "app/task-progress.tsx": {
+    "vela/no-comments": {
+      "count": 25
+    }
+  },
+  "app/tasks.tsx": {
+    "vela/no-comments": {
+      "count": 13
+    }
+  },
+  "components/chat/BubbleFooter.tsx": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "components/chat/CollapsibleBlock.tsx": {
+    "vela/no-comments": {
+      "count": 20
+    }
+  },
+  "components/chat/DateDividerPill.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/chat/ImageAttachmentView.tsx": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "components/chat/ImageGenerationCard.tsx": {
+    "vela/no-comments": {
+      "count": 11
+    }
+  },
+  "components/chat/LatexRenderer.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "components/chat/LiquidDecisionCard.tsx": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "components/chat/MermaidRenderer.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/chat/MessageItem.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/chat/MessageList.tsx": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "components/chat/RichText.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/chat/SendStopButton.tsx": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "components/chat/SourceCard.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/chat/TypingIndicator.tsx": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "components/chat/VoiceConsentModal.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/chat/VoiceRecordingBar.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/device/AccessibilityPermissionModal.tsx": {
+    "vela/no-comments": {
+      "count": 8
+    }
+  },
+  "components/device/FloatingKillSwitch.tsx": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "components/device/ScreenMirrorModal.tsx": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "components/device/SessionHistorySheet.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/gallery/ImageViewerModal.tsx": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "components/media/ImagePreview.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/oauth/OAuthCallbackScreen.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/onboarding/FeatureTour.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/onboarding/LocalModelStep.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/onboarding/StepDots.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/overlay/FloatingBubble.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/overlay/MiniChatPanel.tsx": {
+    "vela/no-comments": {
+      "count": 8
+    }
+  },
+  "components/ui/CookieSyncCard.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/ui/DrawerContent.tsx": {
+    "vela/no-comments": {
+      "count": 3
     }
   },
   "components/ui/GoogleWorkspaceCard.tsx": {
     "no-restricted-syntax": {
       "count": 3
+    },
+    "vela/no-comments": {
+      "count": 19
+    }
+  },
+  "components/ui/Grain.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/ui/MarkdownViewerOverlay.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/ui/PressableScale.tsx": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "components/ui/QueueBadge.tsx": {
+    "vela/no-comments": {
+      "count": 8
+    }
+  },
+  "components/ui/SafetyDialog.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/ui/SyncConflictModal.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/ui/SyncStatusIndicator.tsx": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "components/ui/ThreadOptionsModal.tsx": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/ui/ThreadRow.tsx": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "components/ui/cookieSyncCardStyles.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/ui/drawerContentStyles.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "components/ui/m3Expression.tsx": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "components/ui/settingsKit.tsx": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "components/ui/settingsKitStyles.ts": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "components/ui/threadOptionsStyles.ts": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "db/agentRepository.ts": {
+    "vela/no-comments": {
+      "count": 11
+    }
+  },
+  "db/chatRepository.ts": {
+    "vela/no-comments": {
+      "count": 12
     }
   },
   "db/checkinRepository.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "db/client.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "db/e2eAdapter.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "db/memoryRepository.ts": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "db/messageEmbeddingGate.ts": {
+    "vela/no-comments": {
+      "count": 13
+    }
+  },
+  "db/messageSearch.ts": {
+    "vela/no-comments": {
+      "count": 21
+    }
+  },
+  "db/migrations/migrations.js": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "db/schema.ts": {
+    "vela/no-comments": {
+      "count": 4
     }
   },
   "db/syncQueue.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 13
+    }
+  },
+  "hooks/useAgents.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "hooks/useAurora.ts": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "hooks/useChatStream.ts": {
+    "vela/no-comments": {
+      "count": 6
     }
   },
   "hooks/useCookieSync.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "hooks/useMessageActions.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "hooks/useModelDownload.ts": {
+    "vela/no-comments": {
+      "count": 23
+    }
+  },
+  "hooks/useReducedMotion.ts": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "hooks/useVoiceInput.ts": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "modules/device-agent/index.d.ts": {
+    "vela/no-comments": {
+      "count": 12
+    }
+  },
+  "modules/device-agent/index.ts": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "modules/needle/index.d.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "modules/needle/index.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "modules/needle/scripts/fetch-engine.js": {
+    "vela/no-comments": {
+      "count": 10
+    }
+  },
+  "modules/stable-diffusion/index.ts": {
+    "vela/no-comments": {
+      "count": 2
     }
   },
   "store/useBrowserStore.ts": {
     "no-restricted-syntax": {
       "count": 2
+    },
+    "vela/no-comments": {
+      "count": 11
     }
   },
   "store/useChatStore.ts": {
     "no-restricted-syntax": {
       "count": 8
+    },
+    "vela/no-comments": {
+      "count": 26
+    }
+  },
+  "store/useConfigStore.ts": {
+    "vela/no-comments": {
+      "count": 59
+    }
+  },
+  "store/useDeviceSessionStore.ts": {
+    "vela/no-comments": {
+      "count": 10
+    }
+  },
+  "store/useGoogleAuthStore.ts": {
+    "vela/no-comments": {
+      "count": 12
+    }
+  },
+  "store/useImageGalleryStore.ts": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "store/useNotificationStore.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "store/useSyncConflictStore.ts": {
+    "vela/no-comments": {
+      "count": 14
+    }
+  },
+  "types/chat.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "types/liquidDecisions.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/agents.ts": {
+    "vela/no-comments": {
+      "count": 8
+    }
+  },
+  "utils/backgroundTasks.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "utils/benchmarkHarness.ts": {
+    "vela/no-comments": {
+      "count": 4
     }
   },
   "utils/chatAttachments.ts": {
     "no-restricted-syntax": {
       "count": 3
+    },
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "utils/chatFeed.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/checkIn.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "utils/checkinScheduler.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/cloudFallback.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/cloudTools.ts": {
+    "vela/no-comments": {
+      "count": 10
+    }
+  },
+  "utils/cookieSync.ts": {
+    "vela/no-comments": {
+      "count": 30
+    }
+  },
+  "utils/cron.ts": {
+    "vela/no-comments": {
+      "count": 11
     }
   },
   "utils/customModelStorage.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 26
+    }
+  },
+  "utils/date.ts": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "utils/deriveSafetyTier.ts": {
+    "vela/no-comments": {
+      "count": 7
     }
   },
   "utils/deviceActionExecutor.ts": {
     "no-restricted-syntax": {
+      "count": 1
+    },
+    "vela/no-comments": {
+      "count": 26
+    }
+  },
+  "utils/domSimplifier.ts": {
+    "vela/no-comments": {
+      "count": 11
+    }
+  },
+  "utils/e2eConfig.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/effect/errors.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/effect/retryEffect.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/effect/services.ts": {
+    "vela/no-comments": {
       "count": 1
     }
   },
   "utils/effect/sseEffect.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/elevation.ts": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "utils/fetchWithTimeout.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/frameMetrics.ts": {
+    "vela/no-comments": {
+      "count": 22
+    }
+  },
+  "utils/haptics.ts": {
+    "vela/no-comments": {
+      "count": 4
     }
   },
   "utils/healthProbe.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 16
+    }
+  },
+  "utils/history.ts": {
+    "vela/no-comments": {
+      "count": 10
+    }
+  },
+  "utils/imageCompression.ts": {
+    "vela/no-comments": {
+      "count": 13
+    }
+  },
+  "utils/imageGenerationConsent.ts": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "utils/imageGenerationManager.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/inferenceService.ts": {
+    "vela/no-comments": {
+      "count": 10
     }
   },
   "utils/journal.ts": {
     "no-restricted-syntax": {
       "count": 2
+    },
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "utils/jsonExtraction.ts": {
+    "vela/no-comments": {
+      "count": 25
+    }
+  },
+  "utils/latexExtractor.ts": {
+    "vela/no-comments": {
+      "count": 14
+    }
+  },
+  "utils/liquidDecisionConsent.ts": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "utils/liteRtCrashFlag.ts": {
+    "vela/no-comments": {
+      "count": 10
+    }
+  },
+  "utils/localAgentLoop.ts": {
+    "vela/no-comments": {
+      "count": 62
+    }
+  },
+  "utils/localLlm.ts": {
+    "vela/no-comments": {
+      "count": 66
+    }
+  },
+  "utils/messageParser.ts": {
+    "vela/no-comments": {
+      "count": 22
+    }
+  },
+  "utils/metrics.ts": {
+    "vela/no-comments": {
+      "count": 19
+    }
+  },
+  "utils/modelGate.ts": {
+    "vela/no-comments": {
+      "count": 58
+    }
+  },
+  "utils/monotonicClock.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/motion.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/needleAutomation.ts": {
+    "vela/no-comments": {
+      "count": 22
+    }
+  },
+  "utils/needleDeviceTools.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/networkMetrics.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/notificationGate.ts": {
+    "vela/no-comments": {
+      "count": 22
+    }
+  },
+  "utils/notificationRouting.ts": {
+    "vela/no-comments": {
+      "count": 28
+    }
+  },
+  "utils/oauthCallback.ts": {
+    "vela/no-comments": {
+      "count": 14
+    }
+  },
+  "utils/offlineSync.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/omniStream.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/onDeviceToolBridge.ts": {
+    "vela/no-comments": {
+      "count": 19
+    }
+  },
+  "utils/parseCache.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/perfTracker.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "utils/permissionManager.ts": {
+    "vela/no-comments": {
+      "count": 46
+    }
+  },
+  "utils/persistentWebviewStyle.ts": {
+    "vela/no-comments": {
+      "count": 9
+    }
+  },
+  "utils/promptCompiler.ts": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "utils/providers/context.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/providers/errors.ts": {
+    "vela/no-comments": {
+      "count": 1
     }
   },
   "utils/providers/liquidDecisions.ts": {
     "no-restricted-syntax": {
       "count": 3
+    },
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
+  "utils/providers/liquidDecisionsUrl.ts": {
+    "vela/no-comments": {
+      "count": 1
     }
   },
   "utils/providers/models.ts": {
     "no-restricted-syntax": {
       "count": 6
+    },
+    "vela/no-comments": {
+      "count": 3
     }
   },
   "utils/pushRegistration.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "utils/quickChatConstants.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/quickChatSync.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/ramDetection.ts": {
+    "vela/no-comments": {
+      "count": 23
+    }
+  },
+  "utils/reasoning.ts": {
+    "vela/no-comments": {
+      "count": 11
+    }
+  },
+  "utils/retry.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/safetyManager.ts": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "utils/serverStream.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/setupPermissions.ts": {
+    "vela/no-comments": {
+      "count": 16
+    }
+  },
+  "utils/sha256.ts": {
+    "vela/no-comments": {
+      "count": 2
+    }
+  },
+  "utils/shizuku.ts": {
+    "vela/no-comments": {
+      "count": 15
+    }
+  },
+  "utils/skillPrompts.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/sourceParser.ts": {
+    "vela/no-comments": {
+      "count": 14
+    }
+  },
+  "utils/sse.ts": {
+    "vela/no-comments": {
+      "count": 13
+    }
+  },
+  "utils/stableDiffusion.ts": {
+    "vela/no-comments": {
+      "count": 11
+    }
+  },
+  "utils/standalonePrompt.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/storageMetrics.ts": {
+    "vela/no-comments": {
+      "count": 23
+    }
+  },
+  "utils/streamController.ts": {
+    "vela/no-comments": {
+      "count": 19
+    }
+  },
+  "utils/syncIds.ts": {
+    "vela/no-comments": {
+      "count": 3
     }
   },
   "utils/syncManager.ts": {
     "no-restricted-syntax": {
       "count": 3
+    },
+    "vela/no-comments": {
+      "count": 33
     }
   },
   "utils/taskRunner.ts": {
@@ -184,9 +1061,82 @@
       "count": 1
     }
   },
+  "utils/theme.ts": {
+    "vela/no-comments": {
+      "count": 49
+    }
+  },
+  "utils/timeAgo.ts": {
+    "vela/no-comments": {
+      "count": 3
+    }
+  },
   "utils/toolProxy.ts": {
     "no-restricted-syntax": {
       "count": 1
+    },
+    "vela/no-comments": {
+      "count": 16
+    }
+  },
+  "utils/toolRegistry.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "utils/transcription/cloudProviders.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/transcription/cloudTranscriber.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/transcription/nativeTranscriber.ts": {
+    "vela/no-comments": {
+      "count": 5
+    }
+  },
+  "utils/transcription/types.ts": {
+    "vela/no-comments": {
+      "count": 7
+    }
+  },
+  "utils/transcription/voiceInputFlow.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/transcription/waveform.ts": {
+    "vela/no-comments": {
+      "count": 4
+    }
+  },
+  "utils/uiCouncil.ts": {
+    "vela/no-comments": {
+      "count": 6
+    }
+  },
+  "utils/url.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/uuid.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/webViewBridge.ts": {
+    "vela/no-comments": {
+      "count": 1
+    }
+  },
+  "utils/xmlHealer.ts": {
+    "vela/no-comments": {
+      "count": 11
     }
   }
 }
