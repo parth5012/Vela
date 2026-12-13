@@ -166,3 +166,60 @@ async def test_concurrency_semaphore_limits():
     # Clean up env var after tests
     del os.environ["MAX_CONCURRENT_STREAMS"]
     agent.concurrency._semaphore = None
+
+
+@pytest.mark.asyncio
+async def test_active_stream_turn_phase_transitions_and_guards():
+    from agent.main import ActiveStreamTurn, TurnPhase
+
+    async def noop():
+        await asyncio.sleep(0)
+
+    task = asyncio.create_task(noop())
+    await task
+
+    persist_count = 0
+    release_count = 0
+
+    async def do_persist(_reason: str):
+        nonlocal persist_count
+        persist_count += 1
+
+    def do_release(_reason: str):
+        nonlocal release_count
+        release_count += 1
+
+    turn = ActiveStreamTurn(
+        producer_task=task,
+        persist_once=do_persist,
+        release_once=do_release,
+        phase=TurnPhase.ACQUIRING,
+    )
+
+    # persist_once is a no-op in ACQUIRING
+    await turn.persist_once("early")
+    assert persist_count == 0
+    assert turn.phase == TurnPhase.ACQUIRING
+
+    # Illegal transition raises ValueError
+    with pytest.raises(ValueError, match="Illegal ActiveStreamTurn transition"):
+        turn.transition_to(TurnPhase.PERSISTED)
+
+    turn.transition_to(TurnPhase.PRODUCING)
+    turn.transition_to(TurnPhase.FINALIZING)
+    await turn.persist_once("done")
+    await turn.persist_once("duplicate")
+    assert persist_count == 1
+    assert turn.phase == TurnPhase.PERSISTED
+    assert turn.is_persisted() is True
+
+    # ERROR -> RELEASED works after error
+    turn.transition_to(TurnPhase.ERROR)
+    turn.release_once("error")
+    turn.release_once("duplicate")
+    assert release_count == 1
+    assert turn.phase == TurnPhase.RELEASED
+
+    # Further transitions from RELEASED fail closed
+    with pytest.raises(ValueError, match="Illegal ActiveStreamTurn transition"):
+        turn.transition_to(TurnPhase.PRODUCING)
