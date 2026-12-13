@@ -76,14 +76,11 @@ describe('foregroundTaskRunner (System B approval path standalone verification #
       localModelName: 'Needle-3 (20-layer)',
     });
 
-    useForegroundTaskStore.setState({
+    useForegroundTaskStore.getState().dispatch({ type: 'RESET' });
+    useForegroundTaskStore.getState().setTaskPlan({ task_id: 't-1', steps: [] });
+    useForegroundTaskStore.getState().dispatch({
+      type: 'START_RUNNING',
       execution_id: 'exec-test-1',
-      task_plan: { task_id: 't-1', steps: [] },
-      currentStep: 0,
-      isRunning: true,
-      isCancelled: false,
-      isPaused: false,
-      awaitingApproval: false,
       lastAction: 'Running step',
     });
   });
@@ -97,9 +94,10 @@ describe('foregroundTaskRunner (System B approval path standalone verification #
       awaiting_approval: true,
     });
 
-    // Asserts in-memory foreground task store reflects approval pause
+    // Asserts in-memory foreground task store reflects approval pause (mutually exclusive with isPaused)
     const state = useForegroundTaskStore.getState();
-    expect(state.isPaused).toBe(true);
+    expect(state.phase.status).toBe('awaiting_approval');
+    expect(state.isPaused).toBe(false);
     expect(state.isRunning).toBe(false);
     expect(state.awaitingApproval).toBe(true);
     expect(state.lastAction).toBe('Confirm send transaction');
@@ -117,12 +115,16 @@ describe('foregroundTaskRunner (System B approval path standalone verification #
   });
 
   it('resumes foreground task with apiUrl and apiKey unset', async () => {
-    // Start from paused state
-    useForegroundTaskStore.setState({
-      isPaused: true,
-      isRunning: false,
-      awaitingApproval: true,
+    // Start from awaiting_approval state
+    useForegroundTaskStore.getState().dispatch({
+      type: 'REQUEST_APPROVAL',
       execution_id: 'exec-test-1',
+      pendingAction: {
+        toolName: 'foreground_task',
+        target: 'Confirm send transaction',
+        conversationId: 'exec-test-1',
+        resolve: () => {},
+      },
     });
 
     await resumeForegroundTask('exec-test-1');

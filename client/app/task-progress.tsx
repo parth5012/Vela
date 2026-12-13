@@ -51,8 +51,16 @@ export default function TaskProgressScreen() {
   const taskIdParam = (params.taskId ?? (params as any).execution_id ?? (params as any).executionId) as string | undefined;
 
   const { colors, sizes, aurora } = useAurora();
-  const { execution_id: storeExecutionId, currentStep, isRunning, isCancelled, isPaused, lastAction, task_plan } =
-    useForegroundTaskStore();
+  const {
+    execution_id: storeExecutionId,
+    currentStep,
+    isRunning,
+    isCancelled,
+    isPaused,
+    awaitingApproval,
+    lastAction,
+    task_plan,
+  } = useForegroundTaskStore();
 
   const effectiveId = taskIdParam || storeExecutionId || null;
 
@@ -135,7 +143,7 @@ export default function TaskProgressScreen() {
           setExecution({
             id: storeExecutionId,
             task_id: task_plan.task_id,
-            status: isRunning ? 'running' : isPaused ? 'interrupted' : 'pending',
+            status: isRunning ? 'running' : isPaused || awaitingApproval ? 'interrupted' : 'pending',
             current_step_index: currentStep,
             last_action: lastAction,
           });
@@ -285,7 +293,7 @@ export default function TaskProgressScreen() {
             <View style={[styles.badge, { backgroundColor: 'rgba(239,68,68,0.15)' }]}>
               <Text style={[styles.badgeText, { color: '#f87171' }]}>Cancelled</Text>
             </View>
-          ) : isPaused || execution?.awaiting_approval ? (
+          ) : isPaused || awaitingApproval || execution?.awaiting_approval ? (
             <View style={[styles.badge, { backgroundColor: 'rgba(251,146,60,0.15)' }]}>
               <Text style={[styles.badgeText, { color: '#fb923c' }]}>Paused</Text>
             </View>
@@ -301,7 +309,7 @@ export default function TaskProgressScreen() {
             Step {displayStep}/{totalSteps}
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
-            {isRunning ? 'in progress' : isPaused ? 'paused' : execution?.status || 'pending'}
+            {isRunning ? 'in progress' : isPaused ? 'paused' : awaitingApproval ? 'awaiting approval' : execution?.status || 'pending'}
           </Text>
         </View>
 
@@ -353,7 +361,7 @@ export default function TaskProgressScreen() {
 
       {/* Controls */}
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {isPaused ? (
+        {isPaused || awaitingApproval ? (
           <Pressable
             onPress={handleResume}
             style={({ pressed }) => [styles.controlBtn, { backgroundColor: '#10b981' }, pressed && { opacity: 0.85 }]}
