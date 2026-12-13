@@ -77,7 +77,8 @@ export async function runServerStream(p: ServerStreamParams): Promise<void> {
       );
     } catch (err: any) {
       if (signal.aborted) return;
-      streamController.appendChunk(p.threadId, `\n\n⚠️ **Network Error:** ${err.message || 'Verification aborted.'}`);      queueMessageForSync(p.threadId, p.syncUserEntry).catch(() => {});
+      streamController.appendChunk(p.threadId, `\n\n⚠️ **Network Error:** ${err.message || 'Verification aborted.'}`);
+      queueMessageForSync(p.threadId, p.syncUserEntry).catch(() => {});
     }
   });
 }

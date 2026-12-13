@@ -24,6 +24,15 @@ import { useConfigStore } from '../store/useConfigStore';
 import { useActiveStreamStore } from '../store/useActiveStreamStore';
 import { healXmlTags } from './xmlHealer';
 import { stripReasoning } from './reasoning';
+import {
+  StreamPhase,
+  getSharedStreamPhase,
+  isActiveStreamPhase,
+  registerStreamControllerBridge,
+  setSharedStreamPhase,
+} from './streamPhase';
+
+export { StreamPhase };
 
 export interface StreamStopOptions {
   notifyBackend?: boolean;
@@ -36,9 +45,10 @@ export interface StreamController {
   startStream(threadId: string, runner: (signal: AbortSignal) => Promise<void>): Promise<void>;
   stopStream(threadId: string, opts?: StreamStopOptions): Promise<void>;
   isStreaming(threadId: string): boolean;
+  getPhase(threadId: string): StreamPhase;
   abortAll(opts?: StreamStopOptions): Promise<void>;
   appendChunk(threadId: string, chunk: string): void;
-  cleanup(threadId: string): void;
+  cleanup(threadId: string, terminalPhase?: StreamPhase): void;
   flush(threadId: string): void;
   /**
    * Monotonic turn generation per thread (exposed per lower layer's design for generation scoping).
@@ -77,21 +87,40 @@ export class StreamControllerImpl implements StreamController {
    * stream. Otherwise commit directly to useChatStore. This mirrors the legacy
    * ChatScreen appendToken wrapper so both write paths stay coherent.
    */
+  private transitionPhase(threadId: string, nextPhase: StreamPhase): void {
+    const current = getSharedStreamPhase(threadId);
+    if (current === nextPhase) return;
+    setSharedStreamPhase(threadId, nextPhase);
+    const wasActive = isActiveStreamPhase(current);
+    const isNowActive = isActiveStreamPhase(nextPhase);
+    if (wasActive !== isNowActive) {
+      useChatStore.getState().setStreamingThread(threadId, isNowActive);
+    }
+  }
+
   private deliverTokens(threadId: string, pending: string): void {
     const activeStream = useActiveStreamStore.getState();
     const threadMsgs = useChatStore.getState().messages[threadId] || [];
     const lastMsg = threadMsgs.length > 0 ? threadMsgs[threadMsgs.length - 1] : null;
-    if (activeStream.isStreaming && lastMsg && activeStream.streamingMessageId === lastMsg.id) {
+    if (activeStream.isActiveForMessage(lastMsg?.id)) {
       activeStream.appendChunk(pending);
+      const phase = this.getPhase(threadId);
+      if (phase === StreamPhase.Initializing || phase === StreamPhase.StreamingPersisted) {
+        this.transitionPhase(threadId, StreamPhase.StreamingBuffered);
+      }
     } else {
       useChatStore.getState().appendToken(threadId, pending);
+      const phase = this.getPhase(threadId);
+      if (phase === StreamPhase.Initializing || phase === StreamPhase.StreamingBuffered) {
+        this.transitionPhase(threadId, StreamPhase.StreamingPersisted);
+      }
     }
   }
 
   private ensureThrottleTimer(threadId: string): void {
     if (this.throttleTimers[threadId]) return;
     this.throttleTimers[threadId] = setInterval(() => {
-      if (!useChatStore.getState().isThreadStreaming(threadId)) {
+      if (!isActiveStreamPhase(this.getPhase(threadId))) {
         this.cleanup(threadId);
         return;
       }
@@ -103,7 +132,12 @@ export class StreamControllerImpl implements StreamController {
     }, THROTTLE_INTERVAL_MS);
   }
 
-  private finalizeThread(threadId: string, entry?: StreamEntry): void {
+  private finalizeThread(
+    threadId: string,
+    entry?: StreamEntry,
+    terminalPhase: StreamPhase = StreamPhase.Settled
+  ): void {
+    this.transitionPhase(threadId, StreamPhase.Finalizing);
     // 3. Flush pending tokens immediately (divert-aware; see deliverTokens)
     this.flush(threadId);
 
@@ -115,15 +149,11 @@ export class StreamControllerImpl implements StreamController {
     const activeStream = useActiveStreamStore.getState();
     const preFoldMsgs = useChatStore.getState().messages[threadId] || [];
     const preFoldLast = preFoldMsgs.length > 0 ? preFoldMsgs[preFoldMsgs.length - 1] : null;
-    if (
-      activeStream.isStreaming &&
-      preFoldLast &&
-      activeStream.streamingMessageId === preFoldLast.id
-    ) {
+    if (activeStream.isActiveForMessage(preFoldLast?.id)) {
       const finalContent = activeStream.resetStream();
       useChatStore.getState().updateLastMessageContent(
         threadId,
-        healXmlTags(finalContent || preFoldLast.content || '')
+        healXmlTags(finalContent || preFoldLast?.content || '')
       );
     }
 
@@ -182,7 +212,7 @@ export class StreamControllerImpl implements StreamController {
     }
 
     // 7. Call useChatStore.getState().setStreamingThread(threadId, false)
-    useChatStore.getState().setStreamingThread(threadId, false);
+    this.transitionPhase(threadId, terminalPhase);
   }
 
   async startStream(
@@ -208,18 +238,20 @@ export class StreamControllerImpl implements StreamController {
     };
     this.activeEntries.set(threadId, entry);
     this.abortControllers.set(threadId, controller);
-    useChatStore.getState().setStreamingThread(threadId, true);
+    this.transitionPhase(threadId, StreamPhase.Initializing);
 
+    let hadError = false;
     try {
       await runner(controller.signal);
     } catch (err: any) {
       if (controller.signal.aborted) {
         return;
       }
+      hadError = true;
       throw err;
     } finally {
       if (this.abortControllers.get(threadId) === controller) {
-        this.cleanup(threadId);
+        this.cleanup(threadId, hadError ? StreamPhase.Error : StreamPhase.Settled);
       }
     }
   }
@@ -266,25 +298,31 @@ export class StreamControllerImpl implements StreamController {
     this.finalizeThread(threadId, entry);
   }
 
+  getPhase(threadId: string): StreamPhase {
+    return getSharedStreamPhase(threadId);
+  }
+
   isStreaming(threadId: string): boolean {
-    const ctrl = this.abortControllers.get(threadId);
-    const hasActiveCtrl = Boolean(ctrl && !ctrl.signal.aborted);
-    return hasActiveCtrl || useChatStore.getState().isThreadStreaming(threadId);
+    return isActiveStreamPhase(this.getPhase(threadId));
   }
 
   appendChunk(threadId: string, chunk: string): void {
-    if (!useChatStore.getState().isThreadStreaming(threadId)) {
+    const phase = this.getPhase(threadId);
+    if (!isActiveStreamPhase(phase)) {
       return;
+    }
+    if (phase === StreamPhase.Initializing) {
+      this.transitionPhase(threadId, StreamPhase.StreamingBuffered);
     }
     this.pendingTokens[threadId] = (this.pendingTokens[threadId] || '') + chunk;
     this.ensureThrottleTimer(threadId);
   }
 
-  cleanup(threadId: string): void {
+  cleanup(threadId: string, terminalPhase: StreamPhase = StreamPhase.Settled): void {
     const entry = this.activeEntries.get(threadId);
     this.activeEntries.delete(threadId);
     this.abortControllers.delete(threadId);
-    this.finalizeThread(threadId, entry);
+    this.finalizeThread(threadId, entry, terminalPhase);
   }
 
   flush(threadId: string): void {
@@ -315,6 +353,12 @@ export function createStreamController(): StreamController {
 }
 
 export const streamController: StreamController = new StreamControllerImpl();
+
+registerStreamControllerBridge({
+  getPhase: (threadId) => streamController.getPhase(threadId),
+  stopStream: (threadId) => streamController.stopStream(threadId),
+  abortAll: () => streamController.abortAll(),
+});
 
 export const startStream = streamController.startStream.bind(streamController);
 export const stopStream = streamController.stopStream.bind(streamController);
