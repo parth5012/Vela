@@ -8,9 +8,12 @@ import time
 import urllib.parse
 import uuid
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import date as dt_date
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from typing import Optional
 from uuid import UUID
 
@@ -110,22 +113,76 @@ def create_background_task(coro):
     return task
 
 
+class TurnPhase(str, Enum):
+    ACQUIRING = "acquiring"
+    PRODUCING = "producing"
+    FINALIZING = "finalizing"
+    PERSISTED = "persisted"
+    RELEASED = "released"
+    ERROR = "error"
+
+
+VALID_TRANSITIONS: dict[TurnPhase, frozenset[TurnPhase]] = {
+    TurnPhase.ACQUIRING: frozenset(
+        {TurnPhase.PRODUCING, TurnPhase.FINALIZING, TurnPhase.ERROR, TurnPhase.RELEASED}
+    ),
+    TurnPhase.PRODUCING: frozenset(
+        {TurnPhase.FINALIZING, TurnPhase.PERSISTED, TurnPhase.ERROR, TurnPhase.RELEASED}
+    ),
+    TurnPhase.FINALIZING: frozenset(
+        {TurnPhase.PERSISTED, TurnPhase.ERROR, TurnPhase.RELEASED}
+    ),
+    TurnPhase.PERSISTED: frozenset({TurnPhase.ERROR, TurnPhase.RELEASED}),
+    TurnPhase.ERROR: frozenset({TurnPhase.RELEASED}),
+    TurnPhase.RELEASED: frozenset(),
+}
+
+
+@dataclass
 class ActiveStreamTurn:
-    def __init__(
-        self,
-        producer_task: asyncio.Task,
-        persist_once,
-        release_once,
-        persisted_getter=None,
-        stream_generation: int | None = None,
-    ):
-        self.producer_task = producer_task
-        self.persist_once = persist_once
-        self.release_once = release_once
-        self.persisted_getter = persisted_getter
-        self.stream_generation = stream_generation
+    producer_task: asyncio.Task
+    persist_once: Callable[[str], Awaitable[None]]
+    release_once: Callable[[str], None]
+    persisted_getter: Callable[[], bool] | None = None
+    stream_generation: int | None = None
+    phase: TurnPhase = TurnPhase.PRODUCING
+    _persist_impl: Callable[[str], Awaitable[None]] = field(init=False, repr=False)
+    _release_impl: Callable[[str], None] = field(init=False, repr=False)
+    _persist_task: asyncio.Future | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._persist_impl = self.persist_once
+        self._release_impl = self.release_once
+        self.persist_once = self._guarded_persist_once
+        self.release_once = self._guarded_release_once
+
+    def transition_to(self, next_phase: TurnPhase) -> TurnPhase:
+        if self.phase == next_phase:
+            return self.phase
+        allowed = VALID_TRANSITIONS.get(self.phase, frozenset())
+        if next_phase not in allowed:
+            msg = f"Illegal ActiveStreamTurn transition: {self.phase.value} -> {next_phase.value}"
+            raise ValueError(msg)
+        self.phase = next_phase
+        return self.phase
+
+    async def _guarded_persist_once(self, reason: str) -> None:
+        if self._persist_task is None:
+            if self.phase not in (TurnPhase.PRODUCING, TurnPhase.FINALIZING):
+                return
+            self.transition_to(TurnPhase.PERSISTED)
+            self._persist_task = asyncio.ensure_future(self._persist_impl(reason))
+        await asyncio.shield(self._persist_task)
+
+    def _guarded_release_once(self, reason: str) -> None:
+        if self.phase == TurnPhase.RELEASED:
+            return
+        self.transition_to(TurnPhase.RELEASED)
+        self._release_impl(reason)
 
     def is_persisted(self) -> bool:
+        if self.phase == TurnPhase.PERSISTED:
+            return True
         if self.persisted_getter is not None:
             try:
                 return bool(self.persisted_getter())
@@ -159,6 +216,8 @@ class ActiveStreamTurn:
             return self.is_persisted
         if key == "stream_generation":
             return self.stream_generation
+        if key == "phase":
+            return self.phase
         raise KeyError(key)
 
 
@@ -1037,6 +1096,7 @@ async def chat_message(payload: MessagePayload):
                 release_once=_release_once,
                 persisted_getter=_is_persisted,
                 stream_generation=payload.stream_generation,
+                phase=TurnPhase.PRODUCING,
             )
             lock = _get_active_tasks_lock()
             async with lock:
@@ -1152,7 +1212,7 @@ async def chat_message(payload: MessagePayload):
                 logger.info("SSE generator cancelled by client disconnect. Agent will continue running in the background.")
                 # T6: disconnect must not drop the turn — shielded persist
                 # before propagating the cancellation.
-                await _persist_once("client-disconnect")
+                await turn.persist_once("client-disconnect")
                 raise
             finally:
                 # We let the producer_task continue running to completion in the background
@@ -1161,13 +1221,16 @@ async def chat_message(payload: MessagePayload):
                 # Release semaphore as soon as streaming is complete so new streams
                 # can start while post-processing (DB writes, title generation) happens.
                 _release_once("streaming-complete")
+                if turn.phase == TurnPhase.PRODUCING:
+                    turn.transition_to(TurnPhase.FINALIZING)
                 if producer_task is not None and producer_task.done() and ACTIVE_STREAM_TASKS.get(normalized_id) is turn:
                     ACTIVE_STREAM_TASKS.pop(normalized_id, None)
 
             if not aborted:
                 # Success path: update the owned Experience row by ID (never the
                 # "latest" row). Shielded so a late disconnect cannot drop it.
-                await _persist_once("stream-complete")
+                await turn.persist_once("stream-complete")
+                turn.release_once("stream-complete")
 
                 # Retain turn in eval-only memory store if this is an eval thread
                 if is_eval and full_response:
@@ -1196,7 +1259,8 @@ async def chat_message(payload: MessagePayload):
                 # Send final completed event
                 yield f"data: {json.dumps({'type': 'done', 'thread_title': title_to_send, 'agent': thread_agent})}\n\n"
             else:
-                await _persist_once("owner-abort-consumer")
+                await turn.persist_once("owner-abort-consumer")
+                turn.release_once("owner-abort-consumer")
         except BaseException:
             # Release the semaphore exactly once if streaming failed before
             # the inner finally above (e.g. setup failure, GeneratorExit on
@@ -1208,6 +1272,10 @@ async def chat_message(payload: MessagePayload):
                 await _persist_once("error-path")
             except BaseException:
                 pass
+            if turn is not None and turn.phase != TurnPhase.RELEASED:
+                if turn.phase != TurnPhase.ERROR:
+                    turn.transition_to(TurnPhase.ERROR)
+                turn.release_once("error-handler")
             if producer_task is not None and producer_task.done() and ACTIVE_STREAM_TASKS.get(normalized_id) is turn:
                 ACTIVE_STREAM_TASKS.pop(normalized_id, None)
             raise
