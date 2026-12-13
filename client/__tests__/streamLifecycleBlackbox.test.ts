@@ -173,4 +173,24 @@ describe('SM-1 StreamController Blackbox Lifecycle', () => {
     const emptyMsgs = useChatStore.getState().messages[emptyThread] || [];
     expect(emptyMsgs.every((m) => m.role !== 'assistant')).toBe(true);
   });
+
+  it('distinguishes buffered vs persisted phases and strips legacy streamingThreadIds in persist v2', async () => {
+    const tPersisted = 'bb-stream-persisted';
+    seedThread(tPersisted);
+    await controller.startStream(tPersisted, async () => {
+      controller.appendChunk(tPersisted, 'chunk');
+      expect(controller.getPhase(tPersisted)).toBe('streaming_buffered');
+      jest.advanceTimersByTime(100);
+      expect(controller.getPhase(tPersisted)).toBe('streaming_persisted');
+    });
+    expect(controller.getPhase(tPersisted)).toBe('settled');
+
+    const persistOpts = useChatStore.persist.getOptions();
+    expect(persistOpts.version).toBe(2);
+    const migrated = await persistOpts.migrate?.(
+      { threads: [], activeThreadId: null, messages: {}, streamingThreadIds: ['stale-id'] },
+      1
+    );
+    expect(migrated).not.toHaveProperty('streamingThreadIds');
+  });
 });

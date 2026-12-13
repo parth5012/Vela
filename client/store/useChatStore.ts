@@ -19,13 +19,17 @@ import {
 import type { SkillId } from '../utils/skillPrompts';
 import { DEFAULT_AGENT_ID } from '../utils/agents';
 import { stripReasoning } from '../utils/reasoning';
-import type { StreamController } from '../utils/streamController';
+import {
+  StreamPhase,
+  clearSharedStreamPhases,
+  getAuthoritativeStreamPhase,
+  getSharedStreamPhase,
+  isActiveStreamPhase,
+  requestAbortAllStreams,
+  requestStreamStop,
+  setSharedStreamPhase,
+} from '../utils/streamPhase';
 import type { ChatAttachment, Message, Thread } from '../types/chat';
-
-// Lazy resolver to avoid circular dependency between useChatStore and streamController
-function getStreamController(): StreamController {
-  return require('../utils/streamController').streamController;
-}
 
 // Trailing debounce (ms) for persisting streaming assistant content: tokens
 // arrive frequently during a stream, so we only write the final content once
@@ -161,7 +165,7 @@ export const useChatStore = create<ChatState>()(
       },
       selectThread: (id) => set({ activeThreadId: id }),
       deleteThread: (id) => {
-        getStreamController().stopStream(id).catch(() => {});
+        requestStreamStop(id).catch(() => {});
         if (persistDebounceTimers[id]) {
           clearTimeout(persistDebounceTimers[id]);
           delete persistDebounceTimers[id];
@@ -169,7 +173,7 @@ export const useChatStore = create<ChatState>()(
 
         const config = useConfigStore.getState();
         const doLocalDelete = () => {
-          getStreamController().stopStream(id).catch(() => {});
+          requestStreamStop(id).catch(() => {});
           if (persistDebounceTimers[id]) {
             clearTimeout(persistDebounceTimers[id]);
             delete persistDebounceTimers[id];
@@ -414,6 +418,12 @@ export const useChatStore = create<ChatState>()(
         saveMessages(threadId, history).catch(() => {});
       },
       setStreamingThread: (threadId, isStreaming) => {
+        const currentPhase = getSharedStreamPhase(threadId);
+        if (isStreaming && !isActiveStreamPhase(currentPhase)) {
+          setSharedStreamPhase(threadId, StreamPhase.Initializing);
+        } else if (!isStreaming && isActiveStreamPhase(currentPhase)) {
+          setSharedStreamPhase(threadId, StreamPhase.Settled);
+        }
         set((state) => {
           const next = new Set(state.streamingThreadIds);
           if (isStreaming) {
@@ -427,9 +437,10 @@ export const useChatStore = create<ChatState>()(
           scheduleMessagePersist(threadId);
         }
       },
-      isThreadStreaming: (threadId) => get().streamingThreadIds.has(threadId),
+      isThreadStreaming: (threadId) => isActiveStreamPhase(getAuthoritativeStreamPhase(threadId)),
       clearStore: () => {
-        getStreamController().abortAll().catch(() => {});
+        requestAbortAllStreams().catch(() => {});
+        clearSharedStreamPhases();
         Object.keys(persistDebounceTimers).forEach((id) => {
           clearTimeout(persistDebounceTimers[id]);
           delete persistDebounceTimers[id];
@@ -536,8 +547,8 @@ export const useChatStore = create<ChatState>()(
     {
       name: 'vela-chat-storage',
       storage: createJSONStorage(() => guardedAsyncStorage),
-      version: 1,
-      migrate: (persistedState: any) => {
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
         if (persistedState && Array.isArray(persistedState.threads)) {
           persistedState.threads = persistedState.threads.map((thread: any) => {
             if (thread && thread.persona !== undefined && thread.agent === undefined) {
@@ -546,6 +557,9 @@ export const useChatStore = create<ChatState>()(
             }
             return thread;
           });
+        }
+        if (version < 2 && persistedState && 'streamingThreadIds' in persistedState) {
+          delete persistedState.streamingThreadIds;
         }
         return persistedState;
       },

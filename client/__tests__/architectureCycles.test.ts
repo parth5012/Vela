@@ -14,7 +14,6 @@ const SOURCE_DIRS = ['app', 'components', 'store', 'utils', 'db', 'hooks', 'modu
 const APPROVED_CYCLE = [
   'db/chatRepository.ts',
   'store/useChatStore.ts',
-  'utils/streamController.ts',
 ];
 
 const IMPORT_RE =
