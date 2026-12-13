@@ -111,6 +111,13 @@ TaskManager.defineTask(VELA_FOREGROUND_TASK, async (body: any) => {
   }
 });
 
+function ensureActiveExecution(executionId: string, lastAction: string) {
+  const { phase, dispatch } = useForegroundTaskStore.getState();
+  if (phase.status === 'idle') {
+    dispatch({ type: 'START_RUNNING', execution_id: executionId, lastAction });
+  }
+}
+
 export async function cancelForegroundTask(executionId: string) {
   if (!db) return;
   await db
@@ -122,10 +129,11 @@ export async function cancelForegroundTask(executionId: string) {
     })
     .where(eq(taskExecutions.id, executionId));
 
-  useForegroundTaskStore.setState({
-    execution_id: null,
-    isRunning: false,
-    isCancelled: true,
+  ensureActiveExecution(executionId, 'Cancelling...');
+  useForegroundTaskStore.getState().dispatch({
+    type: 'CANCEL',
+    execution_id: executionId,
+    reason: 'Cancelled by user',
   });
 
   await cancelNotification(FOREGROUND_NOTIFICATION_ID);
@@ -146,11 +154,16 @@ export async function pauseForApproval(
     })
     .where(eq(taskExecutions.id, executionId));
 
-  useForegroundTaskStore.setState({
-    isPaused: true,
-    isRunning: false,
-    awaitingApproval: true,
-    lastAction: action,
+  ensureActiveExecution(executionId, action);
+  useForegroundTaskStore.getState().dispatch({
+    type: 'REQUEST_APPROVAL',
+    execution_id: executionId,
+    pendingAction: {
+      toolName: 'foreground_task',
+      target: action,
+      conversationId: executionId,
+      resolve: () => {},
+    },
   });
 
   await showApprovalNotification(executionId, action);
@@ -167,12 +180,15 @@ export async function resumeForegroundTask(executionId: string) {
     })
     .where(eq(taskExecutions.id, executionId));
 
-  useForegroundTaskStore.setState({
-    isPaused: false,
-    isRunning: true,
-    awaitingApproval: false,
-    execution_id: executionId,
-  });
+  const store = useForegroundTaskStore.getState();
+  if (store.phase.status === 'idle') {
+    store.dispatch({ type: 'START_RUNNING', execution_id: executionId, lastAction: 'Resumed' });
+  } else {
+    store.dispatch({
+      type: 'RESUME',
+      execution_id: executionId,
+    });
+  }
 
   await cancelNotification(APPROVAL_NOTIFICATION_ID);
   console.log(`[ForegroundTask] Resumed execution: ${executionId}`);
