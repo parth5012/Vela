@@ -180,3 +180,51 @@ def test_ld_decision_token_strictly_isolated_from_legacy_fallback():
     pt.PENDING_TASKS["conv-iso_ld_run-2"] = {"event": evt_ld, "loop": None, "response": None}
     assert pt.submit_cross_worker_response("conv-iso", "success", "legacy", task_token=None) is None
     assert pt.PENDING_TASKS["conv-iso_ld_run-2"]["response"] is None
+
+
+@pytest.mark.asyncio
+async def test_mailbox_entry_condition_fast_path_and_state_transitions():
+    """ISM-05: asyncio.Condition resolves same-worker responses without 0.5s poll delay."""
+    import time
+
+    observed_states = []
+    orig_transition = pt.MailboxEntry.transition_to
+
+    def spy_transition(self, next_state):
+        result_state = orig_transition(self, next_state)
+        observed_states.append(result_state)
+        return result_state
+
+    async def responder():
+        for _ in range(200):
+            entry = pt.PENDING_TASKS.get("conv-cond-fast")
+            if isinstance(entry, pt.MailboxEntry) and entry.state == pt.MailboxState.REGISTERED_MAILBOX:
+                matched = pt.submit_cross_worker_response("conv-cond-fast", "success", "fast-ok")
+                assert matched == "conv-cond-fast"
+                return
+            await asyncio.sleep(0.005)
+        raise AssertionError("Timed out waiting for REGISTERED_MAILBOX")
+
+    with patch.object(pt.MailboxEntry, "transition_to", spy_transition):
+        start = time.monotonic()
+        task = asyncio.create_task(responder())
+        status, result = await pt.wait_for_client_event("conv-cond-fast", timeout=5.0)
+        elapsed = time.monotonic() - start
+        await task
+
+    assert status == "success"
+    assert result == "fast-ok"
+    assert elapsed < 0.25
+    assert observed_states == [
+        pt.MailboxState.REGISTERED_MAILBOX,
+        pt.MailboxState.RESPONDED,
+        pt.MailboxState.CLEANED_UP,
+    ]
+
+
+def test_mailbox_entry_illegal_transition_raises():
+    """ISM-05: Illegal MailboxState transitions fail closed with ValueError."""
+    entry = pt.MailboxEntry()
+    entry.transition_to(pt.MailboxState.CLEANED_UP)
+    with pytest.raises(ValueError, match="Illegal MailboxEntry transition"):
+        entry.transition_to(pt.MailboxState.RESPONDED)
