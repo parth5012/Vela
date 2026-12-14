@@ -46,3 +46,13 @@ This document specifies reviewer-enforced coding standards for pull requests and
 
 - **Physical Device Safety Policy**: Physical ADB-connected devices are personal hardware. Automated test harnesses must enforce explicit serial checks to reject physical devices and require emulator environments.
 - **C++ / JNI String Boundary Guards**: JNI native modules must guard against null pointers (`GetStringUTFChars`, `ReleaseStringUTFChars`) to avoid `SIGABRT` crashes under Android CheckJNI. Empty optional string parameters must collapse to `"[]"` or empty tokens rather than null pointers.
+
+---
+
+## 5. Discriminated Union Micro-Reducer Pattern & State Receipts
+
+- **Explicit Phase Unions over Boolean Flags**: Stateful client stores and lifecycle controllers must model mutually exclusive phases as TypeScript discriminated unions (`TaskPhase`, `SafetyTask`) or enums (`StreamPhase`) driven by pure micro-reducers with `never` exhaustiveness checks and fail-closed illegal-transition handling. Never represent mutually exclusive states with independent booleans (`isRunning`, `isPaused`, `awaitingApproval`) that can enter impossible combinations.
+- **Python State Guards (`str, Enum` + `VALID_TRANSITIONS`)**: Backend stateful coordinators (`ActiveStreamTurn` with `TurnPhase`, `MailboxEntry` with `MailboxState`) must enforce an explicit `VALID_TRANSITIONS` table and raise `ValueError` on illegal transitions, with idempotent `persist_once` / `release_once` guards that still await in-flight work.
+- **Zero-Dependency & Streaming Fast-Path Preservation**: Do not add third-party statechart libraries (XState, Robot3, Immer) to the client bundle, and never model per-token streaming chunks as state transitions—keep token chunks in the 100ms throttle buffer and `useActiveStreamStore`.
+- **Serializable Store State & Resolver Isolation**: Zustand stores must hold only JSON-serializable data. Promise `resolve` callbacks and `setTimeout` handles belong in module-scoped registries keyed by `taskId` with explicit timeout tokens (`useSafetyStore`).
+- **Telemetry-Only `state_receipt` Emission**: Machine-readable `state_receipt` events belong in structured logs (`backend/agent/main.py`) and bounded client telemetry (`useSafetyStore`), never in the public SSE wire protocol.
