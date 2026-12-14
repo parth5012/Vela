@@ -6,10 +6,12 @@ import useForegroundTaskStore, {
 import type { SafetyTask } from '../store/useSafetyStore';
 
 const sampleSafetyTask: SafetyTask = {
+  phase: 'awaiting_user',
+  taskId: 'task-sample-1',
   toolName: 'device_click',
   target: 'Submit button',
   conversationId: 'exec-1',
-  resolve: () => {},
+  expiresAt: Date.now() + 60_000,
 };
 
 describe('SM-4 taskReducer & useForegroundTaskStore', () => {

@@ -223,3 +223,50 @@ async def test_active_stream_turn_phase_transitions_and_guards():
     # Further transitions from RELEASED fail closed
     with pytest.raises(ValueError, match="Illegal ActiveStreamTurn transition"):
         turn.transition_to(TurnPhase.PRODUCING)
+
+
+@pytest.mark.asyncio
+async def test_active_stream_turn_emits_structured_state_receipts():
+    from unittest.mock import patch
+    from agent.main import ActiveStreamTurn, TurnPhase
+
+    async def noop():
+        await asyncio.sleep(0)
+
+    task = asyncio.create_task(noop())
+    await task
+
+    async def do_persist(_reason: str):
+        return None
+
+    def do_release(_reason: str):
+        return None
+
+    turn = ActiveStreamTurn(
+        producer_task=task,
+        persist_once=do_persist,
+        release_once=do_release,
+        phase=TurnPhase.ACQUIRING,
+        thread_id="thread-receipt-1",
+    )
+
+    with patch("agent.main.logger.info") as mock_info:
+        turn.transition_to(TurnPhase.PRODUCING, event="start")
+        # Same-phase no-op must not emit a receipt
+        turn.transition_to(TurnPhase.PRODUCING, event="noop")
+        await turn.persist_once("done")
+        turn.release_once("done")
+        with pytest.raises(ValueError, match="Illegal ActiveStreamTurn transition"):
+            turn.transition_to(TurnPhase.PRODUCING, event="illegal")
+
+    receipt_calls = [c for c in mock_info.call_args_list if c.args and c.args[0] == "state_receipt"]
+    assert len(receipt_calls) == 3
+    assert [(c.kwargs["from_phase"], c.kwargs["to_phase"], c.kwargs["event"]) for c in receipt_calls] == [
+        ("acquiring", "producing", "start"),
+        ("producing", "persisted", "persist:done"),
+        ("persisted", "released", "release:done"),
+    ]
+    for c in receipt_calls:
+        assert c.kwargs["machine"] == "ActiveStreamTurn"
+        assert c.kwargs["thread_id"] == "thread-receipt-1"
+        assert "ts" in c.kwargs

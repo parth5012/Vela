@@ -306,4 +306,155 @@ describe('Safety Manager Helper', () => {
       expect(classifyAction('device_open_app', 'Spotify')).toBe('open_app');
     });
   });
+
+  describe('SM-5 SafetyTask isolation, timeout tokens & state_receipt telemetry (ISM-06)', () => {
+    beforeEach(() => {
+      const { useSafetyStore, clearSafetyStateReceipts } = require('../store/useSafetyStore');
+      useSafetyStore.getState().cancelPending('test reset', 'test_reset');
+      clearSafetyStateReceipts();
+    });
+
+    it('stores only serializable data in Zustand and isolates resolvers in module map', async () => {
+      const {
+        useSafetyStore,
+        clearSafetyStateReceipts,
+        getSafetyStateReceipts,
+        hasPendingSafetyResolver,
+        getPendingSafetyResolverCount,
+      } = require('../store/useSafetyStore');
+
+      clearSafetyStateReceipts();
+      const promise = useSafetyStore.getState().requestApproval({
+        toolName: 'device_sms',
+        target: '+15550001',
+        value: 'hi',
+        conversationId: 'conv-sm5-1',
+        taskToken: 'tok-sm5-1',
+      });
+
+      const pending = useSafetyStore.getState().pendingTask;
+      expect(pending).not.toBeNull();
+      expect(pending.phase).toBe('awaiting_user');
+      expect(pending.taskId).toBe('tok-sm5-1');
+      expect('resolve' in pending).toBe(false);
+      // Must be cleanly JSON-serializable without losing fields
+      expect(JSON.parse(JSON.stringify(pending)).taskId).toBe('tok-sm5-1');
+      expect(hasPendingSafetyResolver('tok-sm5-1')).toBe(true);
+      expect(getPendingSafetyResolverCount()).toBe(1);
+
+      useSafetyStore.getState().resolvePending('success', 'User approved');
+      const res = await promise;
+      expect(res).toEqual({ status: 'success', result: 'User approved' });
+      expect(useSafetyStore.getState().pendingTask).toBeNull();
+      expect(hasPendingSafetyResolver('tok-sm5-1')).toBe(false);
+      expect(getPendingSafetyResolverCount()).toBe(0);
+
+      const receipts = getSafetyStateReceipts();
+      expect(receipts.map((r: { to_phase: string }) => r.to_phase)).toEqual([
+        'awaiting_user',
+        'approved',
+        'resolved',
+      ]);
+    });
+
+    it('auto-resolves with timeout error when user approval is not granted before deadline', async () => {
+      const {
+        useSafetyStore,
+        clearSafetyStateReceipts,
+        getSafetyStateReceipts,
+        hasPendingSafetyResolver,
+      } = require('../store/useSafetyStore');
+
+      clearSafetyStateReceipts();
+      const promise = useSafetyStore.getState().requestApproval({
+        toolName: 'device_call',
+        target: '+15550002',
+        conversationId: 'conv-sm5-timeout',
+        taskToken: 'tok-sm5-timeout',
+        timeoutMs: 25,
+      });
+
+      const res = await promise;
+      expect(res).toEqual({ status: 'error', result: 'Approval timed out' });
+      expect(useSafetyStore.getState().pendingTask).toBeNull();
+      expect(hasPendingSafetyResolver('tok-sm5-timeout')).toBe(false);
+
+      const receipts = getSafetyStateReceipts();
+      expect(receipts.some((r: { event: string }) => r.event === 'timeout')).toBe(true);
+    });
+
+    it('supersedes an active request cleanly and avoids stale resolveByTaskId clobbering', async () => {
+      const {
+        useSafetyStore,
+        hasPendingSafetyResolver,
+        getPendingSafetyResolverCount,
+      } = require('../store/useSafetyStore');
+
+      const firstPromise = useSafetyStore.getState().requestApproval({
+        toolName: 'device_click',
+        target: 'first',
+        conversationId: 'conv-sup-1',
+        taskToken: 'tok-sup-1',
+      });
+
+      expect(useSafetyStore.getState().resolveByTaskId('tok-wrong', 'success', 'nope')).toBe(false);
+      expect(useSafetyStore.getState().pendingTask?.taskId).toBe('tok-sup-1');
+
+      const secondPromise = useSafetyStore.getState().requestApproval({
+        toolName: 'device_click',
+        target: 'second',
+        conversationId: 'conv-sup-2',
+        taskToken: 'tok-sup-2',
+      });
+
+      const firstRes = await firstPromise;
+      expect(firstRes).toEqual({ status: 'error', result: 'Superseded by new safety request' });
+      expect(hasPendingSafetyResolver('tok-sup-1')).toBe(false);
+      expect(hasPendingSafetyResolver('tok-sup-2')).toBe(true);
+      expect(getPendingSafetyResolverCount()).toBe(1);
+
+      expect(useSafetyStore.getState().resolveByTaskId('tok-sup-2', 'success', 'Approved')).toBe(true);
+      expect(useSafetyStore.getState().resolveByTaskId('tok-sup-2', 'error', 'Ignored')).toBe(false);
+      expect(await secondPromise).toEqual({ status: 'success', result: 'Approved' });
+      expect(getPendingSafetyResolverCount()).toBe(0);
+    });
+
+    it('clamps non-finite timeoutMs and caps state_receipt ring buffer at 200', async () => {
+      const {
+        useSafetyStore,
+        emitSafetyStateReceipt,
+        getSafetyStateReceipts,
+      } = require('../store/useSafetyStore');
+
+      const p = useSafetyStore.getState().requestApproval({
+        toolName: 'device_click',
+        conversationId: 'conv-inf',
+        taskToken: 'tok-inf',
+        timeoutMs: Number.POSITIVE_INFINITY,
+      });
+      const pending = useSafetyStore.getState().pendingTask;
+      expect(Number.isFinite(pending.expiresAt)).toBe(true);
+      useSafetyStore.getState().cancelPending('done', 'test_cancel');
+      expect(await p).toEqual({ status: 'error', result: 'done' });
+
+      for (let i = 0; i < 250; i++) {
+        emitSafetyStateReceipt(`t-${i}`, 'conv-cap', 'evaluating', 'approved', 'cap_test');
+      }
+      const receipts = getSafetyStateReceipts();
+      expect(receipts.length).toBe(200);
+      expect(receipts[receipts.length - 1].task_id).toBe('t-249');
+    });
+
+    it('emits correlated task_id and terminal resolved receipts on token-less evaluateSafety', async () => {
+      const { getSafetyStateReceipts } = require('../store/useSafetyStore');
+
+      const res = await evaluateSafety('device_screenshot', undefined, undefined, undefined, 'conv-tokless');
+      expect(res.status).toBe('success');
+
+      const receipts = getSafetyStateReceipts();
+      expect(receipts.length).toBe(2);
+      expect(receipts[0].task_id).toBe(receipts[1].task_id);
+      expect(receipts.map((r: { to_phase: string }) => r.to_phase)).toEqual(['approved', 'resolved']);
+    });
+  });
 });
