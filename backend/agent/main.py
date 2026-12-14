@@ -146,6 +146,7 @@ class ActiveStreamTurn:
     persisted_getter: Callable[[], bool] | None = None
     stream_generation: int | None = None
     phase: TurnPhase = TurnPhase.PRODUCING
+    thread_id: str | None = None
     _persist_impl: Callable[[str], Awaitable[None]] = field(init=False, repr=False)
     _release_impl: Callable[[str], None] = field(init=False, repr=False)
     _persist_task: asyncio.Future | None = field(default=None, init=False, repr=False)
@@ -156,28 +157,38 @@ class ActiveStreamTurn:
         self.persist_once = self._guarded_persist_once
         self.release_once = self._guarded_release_once
 
-    def transition_to(self, next_phase: TurnPhase) -> TurnPhase:
+    def transition_to(self, next_phase: TurnPhase, event: str = "transition") -> TurnPhase:
         if self.phase == next_phase:
             return self.phase
         allowed = VALID_TRANSITIONS.get(self.phase, frozenset())
         if next_phase not in allowed:
             msg = f"Illegal ActiveStreamTurn transition: {self.phase.value} -> {next_phase.value}"
             raise ValueError(msg)
+        prev_phase = self.phase
         self.phase = next_phase
+        logger.info(
+            "state_receipt",
+            machine="ActiveStreamTurn",
+            thread_id=self.thread_id,
+            from_phase=prev_phase.value,
+            to_phase=next_phase.value,
+            event=event,
+            ts=datetime.now(timezone.utc).isoformat(),
+        )
         return self.phase
 
     async def _guarded_persist_once(self, reason: str) -> None:
         if self._persist_task is None:
             if self.phase not in (TurnPhase.PRODUCING, TurnPhase.FINALIZING):
                 return
-            self.transition_to(TurnPhase.PERSISTED)
+            self.transition_to(TurnPhase.PERSISTED, event=f"persist:{reason}")
             self._persist_task = asyncio.ensure_future(self._persist_impl(reason))
         await asyncio.shield(self._persist_task)
 
     def _guarded_release_once(self, reason: str) -> None:
         if self.phase == TurnPhase.RELEASED:
             return
-        self.transition_to(TurnPhase.RELEASED)
+        self.transition_to(TurnPhase.RELEASED, event=f"release:{reason}")
         self._release_impl(reason)
 
     def is_persisted(self) -> bool:
@@ -1097,6 +1108,7 @@ async def chat_message(payload: MessagePayload):
                 persisted_getter=_is_persisted,
                 stream_generation=payload.stream_generation,
                 phase=TurnPhase.PRODUCING,
+                thread_id=normalized_id,
             )
             lock = _get_active_tasks_lock()
             async with lock:

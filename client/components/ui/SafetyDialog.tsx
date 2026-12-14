@@ -20,6 +20,15 @@ export function SafetyDialog() {
     setDontAskThisSession(false);
   }, [pendingTask]);
 
+  useEffect(() => {
+    return () => {
+      const current = useSafetyStore.getState().pendingTask;
+      if (current?.phase === 'awaiting_user') {
+        useSafetyStore.getState().resolveByTaskId(current.taskId, 'error', 'Approval dismissed', 'unmount');
+      }
+    };
+  }, []);
+
   if (!pendingTask) return null;
 
   const category = classifyAction(

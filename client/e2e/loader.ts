@@ -564,15 +564,18 @@ export function getOfflineState(): E2EOfflineState {
  * Seed Safety Approval dialog state.
  */
 export function seedSafety(options: E2ESafetyInput = {}): E2ESafetyState {
+  useSafetyStore.getState().cancelPending('Replaced by E2E seedSafety', 'e2e_seed');
   const toolName = options.toolName ?? 'device_click';
   useSafetyStore.setState({
     pendingTask: {
+      phase: 'awaiting_user',
+      taskId: 'e2e-safety-task',
       toolName,
       target: options.target ?? 'Send button',
       value: options.value,
       thoughts: options.thoughts ?? 'Requires user confirmation for safety tier',
       conversationId: E2E_THREAD_ID,
-      resolve: () => {},
+      expiresAt: Date.now() + 120_000,
     },
   });
   return getSafetyState();
@@ -674,7 +677,7 @@ export async function resetWorld(): Promise<void> {
     lastCookieSync: null,
     cookieSyncDomains: [],
   });
-  useSafetyStore.setState({ pendingTask: null });
+  useSafetyStore.getState().cancelPending('E2E state reset', 'e2e_reset');
   useOfflineStore.getState().reset();
   useConfigStore.getState().clearConfig();
 

@@ -1,5 +1,5 @@
 import { useConfigStore, PermissionTier, DeviceAgentPermissions } from '../store/useConfigStore';
-import { useSafetyStore } from '../store/useSafetyStore';
+import { emitSafetyStateReceipt, useSafetyStore } from '../store/useSafetyStore';
 import { useDeviceSessionStore } from '../store/useDeviceSessionStore';
 
 export const HIGH_RISK_CATEGORIES = new Set<keyof DeviceAgentPermissions>([
@@ -146,6 +146,8 @@ export function getCategoryLabel(category: keyof DeviceAgentPermissions): string
  * Evaluates safety approval for a device agent action based on active permission configuration
  * and sensitive word overrides.
  */
+let safetyEvalSeq = 0;
+
 export async function evaluateSafety(
   toolName: string,
   target?: string,
@@ -173,8 +175,12 @@ export async function evaluateSafety(
     }
   }
 
+  const receiptTaskId = taskToken || `safety_${conversationId}_${toolName}_${Date.now()}_${++safetyEvalSeq}`;
+
   // Deny path: Return immediately containing clear Owner policy block reason
   if (tier === 'deny') {
+    emitSafetyStateReceipt(receiptTaskId, conversationId, 'evaluating', 'denied', 'policy_deny');
+    emitSafetyStateReceipt(receiptTaskId, conversationId, 'denied', 'resolved', 'settled');
     return {
       status: 'error',
       result: `Blocked by Owner policy: Action category "${getCategoryLabel(category)}" is set to Blocked (Deny).`
@@ -185,6 +191,8 @@ export async function evaluateSafety(
   if (tier === 'confirm') {
     // Session-level bypass check: if user chose "Don't ask again this session", auto-approve
     if (useDeviceSessionStore.getState().isCategoryBypassed(category)) {
+      emitSafetyStateReceipt(receiptTaskId, conversationId, 'evaluating', 'approved', 'session_bypass');
+      emitSafetyStateReceipt(receiptTaskId, conversationId, 'approved', 'resolved', 'settled');
       return {
         status: 'success',
         result: 'Allowed by session bypass',
@@ -198,7 +206,7 @@ export async function evaluateSafety(
         value,
         thoughts,
         conversationId,
-        taskToken,
+        taskToken: receiptTaskId,
       });
       return response;
     } catch (e: any) {
@@ -210,6 +218,8 @@ export async function evaluateSafety(
   }
 
   // Auto path: return success directly allowing native invocation
+  emitSafetyStateReceipt(receiptTaskId, conversationId, 'evaluating', 'approved', 'policy_auto');
+  emitSafetyStateReceipt(receiptTaskId, conversationId, 'approved', 'resolved', 'settled');
   return {
     status: 'success',
     result: 'Allowed automatically'

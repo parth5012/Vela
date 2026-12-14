@@ -159,10 +159,12 @@ export async function pauseForApproval(
     type: 'REQUEST_APPROVAL',
     execution_id: executionId,
     pendingAction: {
+      phase: 'awaiting_user',
+      taskId: `fg_${executionId}`,
       toolName: 'foreground_task',
       target: action,
       conversationId: executionId,
-      resolve: () => {},
+      expiresAt: Date.now() + 120_000,
     },
   });
 

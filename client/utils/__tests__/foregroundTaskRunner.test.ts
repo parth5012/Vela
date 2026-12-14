@@ -120,10 +120,12 @@ describe('foregroundTaskRunner (System B approval path standalone verification #
       type: 'REQUEST_APPROVAL',
       execution_id: 'exec-test-1',
       pendingAction: {
+        phase: 'awaiting_user',
+        taskId: 'exec-test-1-approval',
         toolName: 'foreground_task',
         target: 'Confirm send transaction',
         conversationId: 'exec-test-1',
-        resolve: () => {},
+        expiresAt: Date.now() + 60_000,
       },
     });
 
