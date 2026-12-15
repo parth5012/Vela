@@ -217,7 +217,7 @@ class _RenderRequestHandler(BaseHTTPRequestHandler):
                 "status": 201,
             }
         )
-        self._send_json(201, {"id": deploy_id, "status": deploy["status"]})
+        self._send_json(201, dict(deploy))
 
     def _handle_get_deploy(self, path: str, deploy_id: str) -> None:
         if self._maybe_fail("GET_DEPLOY", path):
