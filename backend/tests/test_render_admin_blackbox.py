@@ -286,6 +286,33 @@ def test_put_settings_reencrypts_render_key_on_vela_api_key_rotation(
     assert apply_resp.status_code == 200
 
 
+def test_apply_succeeds_before_restart_after_vela_api_key_rotation(
+    admin_client, auth_headers, fake_render_api, isolated_db, monkeypatch
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+
+    rotated_vela_key = "rotated-vela-admin-key-predeploy"
+    save_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "VELA_API_KEY", "value": rotated_vela_key}]},
+        headers=auth_headers,
+    )
+    assert save_resp.status_code == 200
+
+    apply_resp = admin_client.post("/admin/api/apply", headers=auth_headers)
+    assert apply_resp.status_code == 200
+    assert apply_resp.json().get("deploy_id")
+
+    monkeypatch.setenv("VELA_API_KEY", rotated_vela_key)
+    post_restart_resp = admin_client.get(
+        "/admin/api/settings",
+        headers={"Authorization": f"Bearer {rotated_vela_key}"},
+    )
+    assert post_restart_resp.status_code == 200
+    with isolated_db.session() as session:
+        assert DBClient(session).get_system_setting("render_api_key_pending_rotation") is None
+
+
 def test_apply_triggers_single_deploy_and_deploy_status_reports_state(
     admin_client, auth_headers, fake_render_api
 ) -> None:
