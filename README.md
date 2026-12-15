@@ -126,9 +126,19 @@ Designed under Material Design 3 guidelines, the Vela Android client turns AI in
 Getting your personal AI operating system running is simple:
 
 ### 1. Deploy Your Private Cloud
-Deploy the Vela backend to your preferred cloud provider in minutes. We provide a 1-click **Render Blueprint** for effortless setup:
+Deploy the Vela backend to your own Render account in minutes using the 1-click **Render Blueprint**:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/parth5012/Vela)
+
+1. **Two-field Render Blueprint setup:** When Render prompts for environment variables, provide only two values (bring your own database—Vela does not provision one for you; Render automatically generates `VELA_API_KEY` via `generateValue: true`):
+   * `DATABASE_URL`: Connection string for your own PostgreSQL database (for example, Supabase, Neon, or self-hosted Postgres).
+   * `RENDER_API_KEY`: A Render API key scoped to **environment-variable read/write/delete** and **deploy** permissions on this service only. On first boot, Vela encrypts this key into your PostgreSQL database (`system_settings`) using `VELA_API_KEY` and removes the plaintext `RENDER_API_KEY` env var from Render.
+   > **Note on scoped keys:** If your Render plan does not support service-scoped API keys and you supply an account-wide key instead, understand that it grants broader access across your Render account than this single service needs—keep it rotated and protected accordingly.
+2. **Finish setup in `/admin`:** Once the initial Render deploy is live, copy your generated `VELA_API_KEY` from the Render service's **Environment** tab and open `https://<your-service>.onrender.com/admin`:
+   * Log in with your `VELA_API_KEY`.
+   * Configure your API keys and service settings, then click **Save settings** (writes values to Render and marks them pending).
+   * Click **Apply changes** to trigger a single zero-downtime Render deploy.
+   * Copy the **Backend URL** and **`VELA_API_KEY`** from the **Connect your app** panel for Step 3 below.
 
 *Or self-host on your own VPS or home server using our [Self-Hosting Guide](CONTRIBUTING.md#quick-start-self-hosting-on-render).*
 

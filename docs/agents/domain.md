@@ -49,3 +49,12 @@ If the concept you need isn't in the glossary yet, that's a signal — either yo
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
 
 > _Contradicts ADR-0007 (event-sourced orders) — but worth reopening because…_
+
+## Self-Service Deployment Ownership Model
+
+Vela uses a strict single-tenant, self-service deployment model with **zero Vela-operated control plane or credential custody**:
+
+- **Owner's Render account**: The Owner deploys the backend directly into their own Render account via `render.yaml`.
+- **Owner's PostgreSQL database (bring-your-own URL)**: `render.yaml` does not provision a database service; the Owner supplies `DATABASE_URL` pointing to their own PostgreSQL database.
+- **Encrypted custody of `RENDER_API_KEY`**: During first-boot bootstrap (`backend/admin/bootstrap.py`), the backend encrypts the Owner's scoped `RENDER_API_KEY` (derived from `VELA_API_KEY` via `backend/admin/crypto.py`) and stores the ciphertext in `system_settings` inside the Owner's own PostgreSQL database (`render_api_key_encrypted`), then deletes the plaintext `RENDER_API_KEY` env var from Render.
+- **No central control plane**: All `/admin` configuration and deploy triggers (`backend/admin/router.py`) execute directly from the Owner's deployed backend against the Render API using the Owner's stored credentials—no Vela-hosted server ever holds Owner keys or proxies deployments.
