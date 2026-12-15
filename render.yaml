@@ -16,5 +16,3 @@ services:
         sync: false
       - key: VELA_API_KEY
         generateValue: true
-      - key: GOOGLE_REDIRECT_URI
-        value: https://vela-ivnn.onrender.com/oauth/callback

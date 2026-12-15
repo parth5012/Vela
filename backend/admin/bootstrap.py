@@ -8,11 +8,13 @@ from sqlalchemy.orm import Session
 from admin.crypto import decrypt, encrypt
 from admin.render_api import RenderAPIClient, RenderAPIError
 from db.client import DBClient
+from db.models import SystemSetting
 from db.session import get_db_session
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
 RENDER_API_KEY_SETTING = "render_api_key_encrypted"
+RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING = "render_bootstrap_pending_deploy"
 
 logger = StructuredLogger("admin.bootstrap")
 
@@ -31,6 +33,65 @@ def store_render_key(db_session: Session, render_api_key: str, vela_api_key: str
     DBClient(db_session).set_system_setting(RENDER_API_KEY_SETTING, ciphertext)
 
 
+def _delete_plaintext_render_key(client: RenderAPIClient, *, ignore_not_found: bool) -> None:
+    try:
+        client.delete_env_var(env_keys.RENDER_API_KEY)
+    except RenderAPIError as exc:
+        if ignore_not_found and exc.status_code == 404:
+            return
+        raise
+
+
+def _clear_pending_bootstrap_deploy() -> None:
+    with get_db_session() as session:
+        session.query(SystemSetting).filter_by(key=RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING).delete()
+
+
+def _prepare_bootstrap_state(
+    render_api_key: str,
+    vela_api_key: str,
+    client: RenderAPIClient,
+) -> bool:
+    with get_db_session() as session:
+        db_client = DBClient(session)
+        existing_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
+        pending_deploy = db_client.get_system_setting(RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING)
+        if existing_cipher:
+            if pending_deploy != "1":
+                return False
+            try:
+                _delete_plaintext_render_key(client, ignore_not_found=True)
+            except (RenderAPIError, httpx.HTTPError) as exc:
+                logger.warning(
+                    "Failed to clean up plaintext RENDER_API_KEY during pending bootstrap retry",
+                    error_type=type(exc).__name__,
+                    status_code=getattr(exc, "status_code", None),
+                )
+                return False
+            return True
+
+        store_render_key(session, render_api_key, vela_api_key)
+        session.flush()
+        if get_stored_render_key(session, vela_api_key) != render_api_key:
+            session.rollback()
+            logger.warning("Failed to verify encrypted Render API key round-trip; aborting bootstrap.")
+            return False
+
+        try:
+            _delete_plaintext_render_key(client, ignore_not_found=False)
+        except (RenderAPIError, httpx.HTTPError) as exc:
+            session.rollback()
+            logger.warning(
+                "Failed to remove plaintext RENDER_API_KEY from Render; keeping env var for retry",
+                error_type=type(exc).__name__,
+                status_code=getattr(exc, "status_code", None),
+            )
+            return False
+
+        db_client.set_system_setting(RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING, "1")
+        return True
+
+
 def bootstrap_render_key() -> bool:
     """On first Render boot, delete plaintext RENDER_API_KEY, store encrypted, and redeploy once."""
     if config.get(env_keys.RENDER) != "true":
@@ -46,28 +107,8 @@ def bootstrap_render_key() -> bool:
         return False
 
     client = RenderAPIClient(api_key=render_api_key)
-
-    with get_db_session() as session:
-        if DBClient(session).get_system_setting(RENDER_API_KEY_SETTING):
-            return False
-
-        store_render_key(session, render_api_key, vela_api_key)
-        session.flush()
-        if get_stored_render_key(session, vela_api_key) != render_api_key:
-            session.rollback()
-            logger.warning("Failed to verify encrypted Render API key round-trip; aborting bootstrap.")
-            return False
-
-        try:
-            client.delete_env_var(env_keys.RENDER_API_KEY)
-        except (RenderAPIError, httpx.HTTPError) as exc:
-            session.rollback()
-            logger.warning(
-                "Failed to remove plaintext RENDER_API_KEY from Render; keeping env var for retry",
-                error_type=type(exc).__name__,
-                status_code=getattr(exc, "status_code", None),
-            )
-            return False
+    if not _prepare_bootstrap_state(render_api_key, vela_api_key, client):
+        return False
 
     try:
         client.trigger_deploy()
@@ -77,5 +118,7 @@ def bootstrap_render_key() -> bool:
             error_type=type(exc).__name__,
             status_code=getattr(exc, "status_code", None),
         )
+        return True
 
+    _clear_pending_bootstrap_deploy()
     return True

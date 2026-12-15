@@ -446,3 +446,174 @@ def test_bootstrap_render_key_keeps_plaintext_env_var_on_render_failure(
 
     assert "RENDER_API_KEY" in fake_render_api.env_vars
     assert fake_render_api.deploy_calls == []
+
+
+def test_bootstrap_render_key_retries_failed_redeploy_on_next_boot(
+    isolated_db, monkeypatch, fake_render_api
+) -> None:
+    from admin.bootstrap import bootstrap_render_key, get_stored_render_key
+
+    bootstrap_key = "rnd-bootstrap-retry-deploy"
+    fake_render_api.expected_api_key = bootstrap_key
+    fake_render_api.env_vars["RENDER_API_KEY"] = bootstrap_key
+    fake_render_api.fail_endpoints["CREATE_DEPLOY"] = 500
+
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("RENDER_SERVICE_ID", SERVICE_ID)
+    monkeypatch.setenv("RENDER_API_BASE_URL", fake_render_api.base_url)
+    monkeypatch.setenv("RENDER_API_KEY", bootstrap_key)
+    monkeypatch.setenv("VELA_API_KEY", VELA_KEY)
+
+    assert bootstrap_render_key() is True
+    assert "RENDER_API_KEY" not in fake_render_api.env_vars
+    with isolated_db.session() as session:
+        assert get_stored_render_key(session, VELA_KEY) == bootstrap_key
+
+    fake_render_api.fail_endpoints.pop("CREATE_DEPLOY")
+    assert bootstrap_render_key() is True
+    assert [c["status"] for c in fake_render_api.deploy_calls] == [500, 201]
+    assert bootstrap_render_key() is False
+    assert len(fake_render_api.deploy_calls) == 2
+
+
+def test_render_key_replace_returns_409_while_vela_rotation_pending(
+    admin_client, auth_headers, fake_render_api
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+
+    rotate_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "VELA_API_KEY", "value": "rotated-key-conflict-test"}]},
+        headers=auth_headers,
+    )
+    assert rotate_resp.status_code == 200
+
+    replace_resp = admin_client.put(
+        "/admin/api/render-key",
+        json={"render_api_key": "rnd-replacement-key"},
+        headers=auth_headers,
+    )
+    assert replace_resp.status_code == 409
+
+    apply_resp = admin_client.post("/admin/api/apply", headers=auth_headers)
+    assert apply_resp.status_code == 200
+
+
+def test_put_settings_blocks_missing_required_env_var_and_strips_whitespace(
+    admin_client, auth_headers, fake_render_api
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+    fake_render_api.env_vars.pop("GOOGLE_API_KEY", None)
+    fake_render_api.reset_calls()
+
+    blocked_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "TAVILY_API_KEY", "value": "tvly-no-gemini"}]},
+        headers=auth_headers,
+    )
+    assert blocked_resp.status_code == 422
+    assert fake_render_api.put_calls == []
+
+    padded_resp = admin_client.put(
+        "/admin/api/settings",
+        json={
+            "values": [
+                {"key": "GOOGLE_API_KEY", "value": "  gemini-trimmed-123  "},
+                {"key": "TAVILY_API_KEY", "value": "  tvly-trimmed-456  "},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert padded_resp.status_code == 200
+    assert [(c["key"], c["value"]) for c in fake_render_api.put_calls] == [
+        ("GOOGLE_API_KEY", "gemini-trimmed-123"),
+        ("TAVILY_API_KEY", "tvly-trimmed-456"),
+    ]
+
+
+def test_put_settings_records_partial_pending_keys_on_mid_batch_failure(
+    admin_client, auth_headers, fake_render_api
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+    fake_render_api.fail_endpoints["PUT_ENV_VAR:GROQ_API_KEY"] = 500
+    fake_render_api.reset_calls()
+
+    resp = admin_client.put(
+        "/admin/api/settings",
+        json={
+            "values": [
+                {"key": "TAVILY_API_KEY", "value": "tvly-partial-1"},
+                {"key": "GROQ_API_KEY", "value": "gsk-partial-fail"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 502
+
+    fake_render_api.fail_endpoints.pop("PUT_ENV_VAR:GROQ_API_KEY")
+    settings_resp = admin_client.get("/admin/api/settings", headers=auth_headers)
+    assert settings_resp.status_code == 200
+    assert "TAVILY_API_KEY" in settings_resp.json()["pending_keys"]
+    assert "GROQ_API_KEY" not in settings_resp.json()["pending_keys"]
+
+
+def test_missing_render_service_id_maps_to_502_not_500(
+    admin_client, auth_headers, monkeypatch
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
+
+    put_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "TAVILY_API_KEY", "value": "tvly-no-srv"}]},
+        headers=auth_headers,
+    )
+    assert put_resp.status_code == 502
+
+    apply_resp = admin_client.post("/admin/api/apply", headers=auth_headers)
+    assert apply_resp.status_code == 502
+
+    status_resp = admin_client.get(
+        "/admin/api/deploy-status?deploy_id=dep-0001",
+        headers=auth_headers,
+    )
+    assert status_resp.status_code == 502
+
+
+def test_list_env_vars_paginates_past_100_items(
+    admin_client, auth_headers, fake_render_api
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+    for idx in range(110):
+        fake_render_api.env_vars[f"EXTRA_VAR_{idx:03d}"] = f"val-{idx}"
+    fake_render_api.env_vars["Z_TAIL_KEY"] = "tail-value"
+
+    from admin.render_api import RenderAPIClient
+
+    listed = RenderAPIClient(api_key=RENDER_KEY).list_env_vars()
+    assert len(listed) >= 115
+    assert listed["Z_TAIL_KEY"] == "tail-value"
+
+    resp = admin_client.get("/admin/api/settings", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["values"]["GOOGLE_API_KEY"]["is_set"] is True
+
+
+def test_admin_page_sets_csp_and_render_yaml_has_no_hardcoded_host(admin_client) -> None:
+    from pathlib import Path
+
+    import yaml
+
+    resp = admin_client.get("/admin")
+    assert resp.status_code == 200
+    assert "Content-Security-Policy" in resp.headers
+    assert "frame-ancestors 'none'" in resp.headers["Content-Security-Policy"]
+
+    render_yaml_path = Path(__file__).resolve().parents[2] / "render.yaml"
+    data = yaml.safe_load(render_yaml_path.read_text(encoding="utf-8"))
+    env_vars = data["services"][0]["envVars"]
+    sync_false = [entry["key"] for entry in env_vars if entry.get("sync") is False]
+    assert sync_false == ["DATABASE_URL", "RENDER_API_KEY"]
+    for entry in env_vars:
+        if "value" in entry:
+            assert "onrender.com" not in str(entry["value"])

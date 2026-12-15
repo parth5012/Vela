@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
-from admin.bootstrap import get_stored_render_key
-from admin.crypto import decrypt, encrypt, reencrypt
 from cryptography.fernet import InvalidToken
 
+from admin.bootstrap import get_stored_render_key
+from admin.crypto import decrypt, encrypt, reencrypt
 from db.client import DBClient
 
 
@@ -27,8 +29,9 @@ def test_decrypt_rejects_tampered_ciphertext() -> None:
     wrapping_key = "vela-admin-wrapping-key"
     ciphertext = encrypt(plaintext, wrapping_key)
 
-    flipped_char = "A" if ciphertext[-2] != "A" else "B"
-    tampered = f"{ciphertext[:-2]}{flipped_char}{ciphertext[-1]}"
+    raw = bytearray(base64.urlsafe_b64decode(ciphertext))
+    raw[-1] ^= 0x01
+    tampered = base64.urlsafe_b64encode(bytes(raw)).decode("ascii")
 
     with pytest.raises((InvalidToken, ValueError)):
         decrypt(tampered, wrapping_key)

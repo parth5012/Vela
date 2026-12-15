@@ -6,7 +6,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 
 class _FakeRenderHTTPServer(ThreadingHTTPServer):
@@ -93,12 +93,14 @@ class _RenderRequestHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
         parts = self._check_auth_and_service(path)
         if parts is None:
             return
         if len(parts) == 4 and parts[3] == "env-vars":
-            self._handle_list_env_vars(path)
+            self._handle_list_env_vars(path, query)
             return
         if len(parts) == 5 and parts[3] == "deploys":
             self._handle_get_deploy(path, unquote(parts[4]))
@@ -135,13 +137,23 @@ class _RenderRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"message": "Not found"})
 
-    def _handle_list_env_vars(self, path: str) -> None:
+    def _handle_list_env_vars(self, path: str, query: dict[str, list[str]]) -> None:
         if self._maybe_fail("LIST_ENV_VARS", path):
             return
+        limit = int((query.get("limit") or ["20"])[0])
+        cursor = (query.get("cursor") or [None])[0]
         with self.api._lock:
+            items = sorted(self.api.env_vars.items())
+            start_idx = 0
+            if cursor is not None:
+                for idx, (k, _) in enumerate(items):
+                    if k == cursor:
+                        start_idx = idx + 1
+                        break
+            page = items[start_idx : start_idx + limit]
             payload = [
                 {"cursor": k, "envVar": {"key": k, "value": v}}
-                for k, v in sorted(self.api.env_vars.items())
+                for k, v in page
             ]
         self.api._record_call(
             {
@@ -155,7 +167,7 @@ class _RenderRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, payload)
 
     def _handle_put_env_var(self, path: str, key: str) -> None:
-        if self._maybe_fail("PUT_ENV_VAR", path):
+        if self._maybe_fail("PUT_ENV_VAR", path) or self._maybe_fail(f"PUT_ENV_VAR:{key}", path):
             return
         body = self._read_json_body()
         if body is None or "value" not in body or not isinstance(body["value"], str):
@@ -181,7 +193,21 @@ class _RenderRequestHandler(BaseHTTPRequestHandler):
         if self._maybe_fail("DELETE_ENV_VAR", path):
             return
         with self.api._lock:
+            existed = key in self.api.env_vars
             self.api.env_vars.pop(key, None)
+        if not existed:
+            self.api._record_call(
+                {
+                    "method": "DELETE",
+                    "operation": "DELETE_ENV_VAR",
+                    "service_id": self.api.service_id,
+                    "key": key,
+                    "path": path,
+                    "status": 404,
+                }
+            )
+            self._send_json(404, {"message": "Env var not found"})
+            return
         self.api._record_call(
             {
                 "method": "DELETE",

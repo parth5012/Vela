@@ -122,6 +122,7 @@ The Python backend is an async FastAPI service organized around a LangGraph Supe
    - Evidence: `rg "^(from|import) (agent|gateway|cron)" backend/skills/` yields **0 matches**.
 5. **Gateways (`backend/gateway/`)**: External channels (Telegram, Discord, CarbonVoice). Only imports `backend/db/` and `backend/utils/`. **Never imports `tools` or `skills`**.
    - Evidence: `rg "^(from|import) (tools|skills)" backend/gateway/` yields **0 matches**.
+6. **Self-Service Admin Control Plane (`backend/admin/`)**: Render deployment manifest, Fernet key custody, Render API client, and `/admin` FastAPI router (`admin/router.py`, mounted in `agent/main.py`). Only imports `backend/db/` and `backend/utils/`. **Never imports `agent`, `tools`, `skills`, `gateway`, or `cron`**.
 
 ---
 
