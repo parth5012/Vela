@@ -187,3 +187,19 @@ Each entry:
 - Typed ESLint (warn, prod TS scope, projectService): plugin 8.68.0 = parser 8.68.0. Warn backlog 3579 total incl. unsafe-* 2821; wall 59.1s vs 12.2s pre-typed. ban-ts-comment error with 14 @ts-nocheck baselined; cookieSync dead @ts-ignore deleted (tsc clean).
 - vela/no-comments at error (prod scope) with RuleTester tests (11 cases); 2024 existing comments/198 files baselined. Backend tokenize pytest guard mirrors it: 586 comments/52 files baselined in backend/no_comments_baseline.json.
 - Verification: client eslint 0 errors/3579 warnings; tsc clean; targeted jest green (fetchWithTimeout 4, cookieSync 12, no-comments rule 11, retry/effectRetry/architectureDuplication/chatRepository/offlineResilience); backend ruff statistics + new guard test green (bites on probe comment, verified both sides).
+
+## 2026-12-15 — wayfinder-ship map #713 (Self-Service Render Deploy & /admin Control Plane)
+- Stacked build (`#714`–`#720`, PRs `#1285`–`#1290` + closeout):
+  - `RDP-01` (`#714` → PR `#1285`): Blackbox characterization & Playwright E2E suite (`backend/tests/test_admin_page_blackbox.py`, `test_render_admin_blackbox.py`, `test_render_crypto.py`, `test_env_manifest.py`, `backend/tests/fakes/fake_render_api.py`, `run_admin_playwright.mjs`); self-review fix applied to Playwright/fake harness (`354c410`).
+  - `RDP-02` (`#715` → PR `#1286`): Single-source-of-truth 21-key catalog (`backend/admin/env_manifest.json`) and loader/validator (`backend/admin/manifest.py`).
+  - `RDP-03` (`#716` → PR `#1287`): Fernet key custody (`backend/admin/crypto.py` with canonical base64 check), first-boot encryption & plaintext cleanup (`backend/admin/bootstrap.py`), paginated Render API v1 client (`backend/admin/render_api.py` with `limit=100` + cursor loop), and `backend/utils/env_keys.py` Render constants.
+  - `RDP-04` (`#717` → PR `#1288`): `/admin` page & `/admin/api/*` FastAPI router (`backend/admin/router.py`, wired in `backend/agent/main.py` with `verify_api_key` and non-Render 503 gate); self-review fix (`072fda4`) added `render_api_key_pending_rotation` pre-deploy backup and revert handling.
+  - `RDP-05` (`#718` → PR `#1289`): Zero-build standalone HTML/JS dashboard (`backend/admin/static/admin.html`) with `sessionStorage` auth, masked secrets, pending-changes tray, Save-then-Apply deploy polling, Render key replacement, and Connect-your-app box.
+  - `RDP-06` (`#719` → PR `#1290`): Trimmed `render.yaml` to 2 `sync: false` prompts (`DATABASE_URL`, `RENDER_API_KEY`) + `VELA_API_KEY generateValue: true`, and updated `README.md` and `docs/agents/domain.md`.
+  - `RDP-07` (`#720` → closeout): Updated `DECISIONS.md`, `LEARNINGS.md`, `FACTORY_LEDGER.md`, `LOG.md`, and `client/e2e/ui/COVERAGE.md` (Extended Features); ran secret/whitespace audit and full verification suite.
+- Verification (post-doc edits):
+  - Targeted backend pytest (8 files incl. Playwright `/admin` E2E, `test_no_comments.py`, `test_architecture_boundaries.py`, `test_env_key_registry.py`, `test_security_backend.py`): 246 passed.
+  - Ruff: `backend/admin/` 0 errors; `backend/utils/env_keys.py` 0 errors on changed lines (4 pre-existing S105 findings on untouched lines 22, 24, 44, 45).
+  - `python3 vela_ci.py bugs` green; `python3 vela_ci.py corpus` green (14/14); `python3 vela_ci.py e2e` green (59/59 specs); `cd client && npm run e2e:coverage` green (20/20 specs).
+  - `python3 vela_ci.py ci --stack backend`: `scripts-tests` ok (11/11), `ruff` ok (clean on changed lines), `pytest` 777 passed / 81.17% coverage (only the 2 pre-existing `origin/main` `tests/test_vela_ci.py` failures).
+  - `python3 vela_ci.py ci --stack client`: `arch` ok, `eslint` ok, `tsc` ok, `jest` ok (182/182 suites, 2030 passed, 1 skipped); `jest-coverage` 178/179 suites passed (2014 passed, 1 skipped) with 1 pre-existing 5000 ms timeout flake in `__tests__/localAiScreen.test.tsx` under coverage load (passes 13/13 standalone with `--coverage`).

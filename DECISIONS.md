@@ -13,6 +13,7 @@ This file tracks architectural and product tradeoff decisions with context, deci
 7. [2026-10-22: On-Device AI — Voice Lane Architecture & Latency SLA (WF-03)](#2026-10-22-on-device-ai--voice-lane-architecture--latency-sla-wf-03)
 8. [2026-11-19: Device-Free Playwright E2E Harness Architecture & Coverage Contract (Map #669)](#2026-11-19-device-free-playwright-e2e-harness-architecture--coverage-contract-map-669)
 9. [2026-12-04: Self-Hosted HuggingFace Model Repository Architecture & Policy (Map #646, HF-01 #647)](#2026-12-04-self-hosted-huggingface-model-repository-architecture--policy-map-646-hf-01-647)
+10. [2026-12-15: Self-Service Render Deploy & `/admin` Control Plane (Map #713)](#2026-12-15-self-service-render-deploy--admin-control-plane-map-713)
 
 ---
 
@@ -124,4 +125,18 @@ This file tracks architectural and product tradeoff decisions with context, deci
   6. **Versioning & Retention**: Use semver Git tags (`vX.Y.Z`) on `main` and immutable revision-pinned download URLs (`/resolve/<tag-or-sha>/...`) in `manifest.json` (never moving `resolve/main` URLs in production manifests). Keep prior tagged releases reachable and mark retired models `deprecated: true` for at least 90 days (one release cycle) before pruning from `main`.
   7. **Checksum & Integrity Policy**: Mandatory fail-closed SHA-256 + byte-size verification in `manifest.json`, `SHA256SUMS`, and the client download path (auto-purge corrupt files and clear download markers on mismatch). Trust `manifest.json` via HTTPS + Vela backend caching + immutable HF Git tags without separate GPG/cosign manifest signing for v1.
 - **Consequences**: Eliminates third-party URL fragility and silent checksum drift while keeping client onboarding zero-auth and CI upload tooling lightweight. Requires an HF write token (`HF_TOKEN`) when publishing artifacts in HF-04 and wiring fail-closed SHA-256 verification into `useModelDownload` / `modelGate` in HF-07.
+
+### 2026-12-15: Self-Service Render Deploy & `/admin` Control Plane (Map #713)
+
+- **Status**: Accepted
+- **Context**: Requiring users to copy 20+ environment variables into the Render Blueprint setup screen creates high onboarding friction, while operating a Vela-hosted control plane would force Vela to hold user infrastructure credentials. Users need one-click Render deployment with full post-deploy environment management directly from their own backend.
+- **Decision**:
+  1. **BYO Render Account & Database**: Users deploy into their own Render account via `render.yaml` and supply their own PostgreSQL `DATABASE_URL` (no database provisioning by Vela, no central Vela-operated control plane, no Vercel deployment).
+  2. **Minimal `render.yaml` Blueprint**: Reduce `sync: false` prompts to `DATABASE_URL` and `RENDER_API_KEY`, and set `VELA_API_KEY` to `generateValue: true` so first-boot encryption works immediately without asking the user to generate a key.
+  3. **Fernet Custody & Pre-Deploy Rotation Backup**: On first boot (`backend/admin/bootstrap.py`), encrypt `RENDER_API_KEY` using a Fernet key derived from `VELA_API_KEY` (`sha256` -> urlsafe base64 in `backend/admin/crypto.py`), store ciphertext in `system_settings` (`render_api_key_encrypted`), delete the plaintext `RENDER_API_KEY` from Render, and trigger one bootstrap redeploy. During `VELA_API_KEY` rotation via `PUT /admin/api/settings`, store the previous ciphertext under `render_api_key_pending_rotation` so pre-restart `apply` / `deploy-status` requests and rollbacks remain decryptable until Render swaps to the new key.
+  4. **`env_manifest.json` Single Source of Truth**: Maintain `backend/admin/env_manifest.json` (21 variables) as the canonical catalog (`key`, `label`, `help`, `category`, `required`, `secret`, `validation`, `default`), enforced against `backend/.env.example` by `backend/tests/test_env_manifest.py`.
+  5. **Standalone `/admin` HTML + `VELA_API_KEY` Reuse**: Serve a zero-build standalone HTML/vanilla-JS page (`backend/admin/static/admin.html`) at public `GET /admin` with no embedded secrets, and reuse `VELA_API_KEY` (`verify_api_key` bearer auth, kept in browser `sessionStorage`) for all `/admin/api/*` endpoints.
+  6. **Save-then-Apply Workflow**: `PUT /admin/api/settings` validates against the manifest, writes values via Render API, and records pending keys (`admin_pending_keys`), while explicit `POST /admin/api/apply` triggers a single zero-downtime Render deploy (`GET /admin/api/deploy-status` polls progress).
+  7. **Non-Render 503 Gate**: `require_render_env` rejects `/admin/api/*` requests with HTTP `503` whenever `RENDER != "true"`, preserving local `.env` development unchanged.
+- **Consequences**: Users keep full custody of their Render service and Postgres data with a two-field initial deploy and zero client changes. `VELA_API_KEY` reuse means a compromised Android client key also grants `/admin` access (accepted tradeoff for single-tenant simplicity); full operational telemetry (logs, metrics, rollback) remains parked for a future map.
 
