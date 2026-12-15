@@ -1,6 +1,6 @@
 import { db } from './client';
 import { agents, threads, AgentEntity } from './schema';
-import { eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
 import {
@@ -271,4 +271,37 @@ export async function refreshAgents(): Promise<Agent[]> {
   cachedAgents = rows.length > 0 ? rows : DEFAULT_AGENTS;
   notifyAgentsChanged();
   return cachedAgents;
+}
+
+export async function restoreAgentsAfterPluginUninstall(
+  pluginAgentIds: string[]
+): Promise<void> {
+  const defaultIds = new Set(DEFAULT_AGENTS.map((agent) => agent.id));
+  const removableIds = pluginAgentIds.filter((id) => !defaultIds.has(id));
+  if (!db) {
+    const base = cachedAgents && cachedAgents.length > 0 ? cachedAgents : DEFAULT_AGENTS;
+    const filtered = base.filter((agent) => !removableIds.includes(agent.id));
+    cachedAgents = mergeRemoteAgents(filtered, DEFAULT_AGENTS);
+    notifyAgentsChanged();
+    return;
+  }
+  if (removableIds.length > 0) {
+    await db
+      .delete(agents)
+      .where(and(inArray(agents.id, removableIds), eq(agents.is_preset, false)));
+  }
+  await Promise.all(
+    DEFAULT_AGENTS.map((preset) =>
+      db
+        .update(agents)
+        .set({
+          name: preset.name,
+          description: preset.description ?? null,
+          icon: preset.icon,
+          updated_at: new Date().toISOString(),
+        })
+        .where(and(eq(agents.id, preset.id), eq(agents.is_preset, true)))
+    )
+  );
+  await refreshAgents();
 }

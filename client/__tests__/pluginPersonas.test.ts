@@ -208,9 +208,20 @@ describe('PLG-01 personas plugin client contract', () => {
       tree = renderer.create(React.createElement(PluginsScreen));
     });
     const textDump = tree!.root
-      .findAll((node) => node.type === 'Text')
-      .map((node) => node.children.join(''))
+      .findAll((node: any) => node.type === 'Text')
+      .map((node: any) => node.children.join(''))
       .join(' ');
     expect(textDump).toContain('Vela Personas Pack');
+
+    const row = tree!.root.findByProps({ testID: 'plugin-row-vela-personas' });
+    await act(async () => {
+      row.props.onPress();
+    });
+    const detailDump = tree!.root
+      .findAll((node: any) => node.type === 'Text')
+      .map((node: any) => node.children.join(''))
+      .join(' ');
+    expect(detailDump).toContain('Bundled Agents (2)');
+    expect(detailDump).toContain('Research Mentor');
   });
 });
