@@ -644,6 +644,9 @@
                 <code id="connect-api-key" class="kv-code"></code>
                 <button type="button" id="copy-key-btn" class="btn btn-sm" aria-label="Copy VELA_API_KEY">Copy</button>
               </div>
+              <div id="connect-key-rotation-warning" class="alert alert-warning hidden" role="alert">
+                VELA_API_KEY has a pending change. This key stops working after Apply changes finishes deploying; update your app with the new key once the deploy is live.
+              </div>
             </div>
           </div>
         </section>
@@ -759,6 +762,7 @@
         renderKeySubmitBtn: document.getElementById("render-key-submit-btn"),
         connectBackendUrl: document.getElementById("connect-backend-url"),
         connectApiKey: document.getElementById("connect-api-key"),
+        connectKeyRotationWarning: document.getElementById("connect-key-rotation-warning"),
         copyUrlBtn: document.getElementById("copy-url-btn"),
         copyKeyBtn: document.getElementById("copy-key-btn"),
         pendingKeysList: document.getElementById("pending-keys-list"),
@@ -808,7 +812,7 @@
         }
         try {
           const parsed = new URL(url);
-          return parsed.protocol === "https:";
+          return parsed.protocol === "https:" && parsed.hostname === "dashboard.render.com";
         } catch (_err) {
           return false;
         }
@@ -895,6 +899,8 @@
       function renderConnectBox() {
         el.connectBackendUrl.textContent = window.location.origin;
         el.connectApiKey.textContent = state.apiKey;
+        const pendingVelaRotation = Array.isArray(state.pendingKeys) && state.pendingKeys.includes("VELA_API_KEY");
+        el.connectKeyRotationWarning.classList.toggle("hidden", !pendingVelaRotation);
       }
 
       function renderPendingChanges() {
@@ -1350,6 +1356,7 @@
           state.deployStatus = data.deploy_status || null;
           state.renderKeyConfigured = Boolean(data.render_key_configured);
 
+          renderConnectBox();
           renderPendingChanges();
           renderDeployStatus(state.deployStatus);
           updateRenderKeySection({});

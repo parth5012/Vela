@@ -87,7 +87,7 @@ All `/admin/api/*` endpoints use the existing `verify_api_key` dependency (`VELA
 
 ## Security
 
-- Scoped Render key: env-var read/write/delete + deploy only, single service. If the account cannot issue scoped keys yet, docs explain the broader-key risk.
+- Scoped Render key: env-var read/write/delete + deploy only. Render API keys can grant permissions across resource types throughout a workspace rather than strictly scoping to a single service, so docs warn users about broader workspace access even with scoped keys (and explain the full-access risk if the plan lacks scoped keys).
 - Render key never rendered in the UI or logs; masked values only. `[REDACTED]` on any log line containing a manifest `secret` key.
 - Admin page shell is public; all data APIs need `VELA_API_KEY` in `sessionStorage`.
 - `VELA_API_KEY` reuse is a known tradeoff: it also lives in the Android client, so a leaked app key grants admin access. Accepted by the product owner.

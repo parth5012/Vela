@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -32,6 +33,10 @@ RENDER_API_KEY_PENDING_ROTATION_SETTING = "render_api_key_pending_rotation"
 MASKED_VALUE_DISPLAY = "••••••••"
 REDACTED_LOG_VALUE = "[REDACTED]"
 ADMIN_HTML_PATH = Path(__file__).resolve().parent / "static" / "admin.html"
+ADMIN_CSP_HEADER = (
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
+)
 
 PLACEHOLDER_ADMIN_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -224,21 +229,71 @@ def _build_values_map(
 def _validate_updates(
     items: list[SettingValueItem],
     manifest_map: dict[str, dict[str, Any]],
-) -> None:
+) -> list[SettingValueItem]:
     errors: list[str] = []
+    normalized_items: list[SettingValueItem] = []
     for item in items:
         entry = manifest_map.get(item.key)
         if entry is None:
             errors.append(f"Unknown setting key: {item.key}")
             continue
-        err = validate_setting_value(entry, item.value)
+        cleaned_value = item.value.strip()
+        err = validate_setting_value(entry, cleaned_value)
         if err is not None:
             errors.append(err)
+            continue
+        normalized_items.append(SettingValueItem(key=item.key, value=cleaned_value))
     if errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="; ".join(errors),
         )
+    return normalized_items
+
+
+def _validate_required_after_merge(
+    manifest_map: dict[str, dict[str, Any]],
+    current_env_vars: dict[str, str],
+    updates: list[SettingValueItem],
+) -> None:
+    merged = dict(current_env_vars)
+    for item in updates:
+        merged[item.key] = item.value
+    missing = [
+        key
+        for key, entry in manifest_map.items()
+        if entry.get("required") and not (merged.get(key) or "").strip()
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Missing required setting(s): {', '.join(missing)}.",
+        )
+
+
+def _persist_partial_pending_keys(written_keys: list[str]) -> None:
+    if not written_keys:
+        return
+    with get_db_session() as partial_session:
+        _append_pending_keys(DBClient(partial_session), written_keys)
+
+
+def _write_env_vars_with_partial_tracking(
+    client: RenderAPIClient,
+    ordered_items: list[SettingValueItem],
+) -> None:
+    written_keys: list[str] = []
+    try:
+        for item in ordered_items:
+            client.set_env_var(item.key, item.value)
+            written_keys.append(item.key)
+    except RenderAPIError as exc:
+        _persist_partial_pending_keys(written_keys)
+        mapped = _map_render_error(exc, "updating environment variables")
+        if written_keys:
+            joined = ", ".join(written_keys)
+            mapped.detail = f"{mapped.detail} (partial update persisted for: {joined})"
+        raise mapped from exc
 
 
 def _extract_deploy_payload(
@@ -251,7 +306,7 @@ def _extract_deploy_payload(
     deploy_status = str(deploy_obj.get("status") or "unknown")
     service_id = str(deploy_obj.get("serviceId") or fallback_service_id)
     logs_url = (
-        f"https://dashboard.render.com/web/{service_id}/deploys/{deploy_id}"
+        f"https://dashboard.render.com/web/{quote(service_id, safe='')}/deploys/{quote(deploy_id, safe='')}"
         if service_id and deploy_id
         else None
     )
@@ -300,9 +355,12 @@ def _reencrypt_on_vela_key_rotation(
 @admin_page_router.get("/admin", response_class=HTMLResponse)
 def get_admin_page() -> HTMLResponse:
     """Serve the public admin dashboard shell HTML without any secrets."""
-    if ADMIN_HTML_PATH.is_file():
-        return HTMLResponse(content=ADMIN_HTML_PATH.read_text(encoding="utf-8"))
-    return HTMLResponse(content=PLACEHOLDER_ADMIN_HTML)
+    content = (
+        ADMIN_HTML_PATH.read_text(encoding="utf-8")
+        if ADMIN_HTML_PATH.is_file()
+        else PLACEHOLDER_ADMIN_HTML
+    )
+    return HTMLResponse(content=content, headers={"Content-Security-Policy": ADMIN_CSP_HEADER})
 
 
 @admin_api_router.get("/settings")
@@ -337,26 +395,28 @@ def get_admin_settings() -> dict[str, Any]:
 def update_admin_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
     """Validate and write environment variable updates to Render and mark them pending."""
     manifest_map = get_manifest_map()
-    _validate_updates(payload.values, manifest_map)
+    normalized_items = _validate_updates(payload.values, manifest_map)
 
     current_vela_key = _current_vela_api_key()
     with get_db_session() as session:
         db_client = DBClient(session)
         render_key = _require_render_key(session, current_vela_key)
-        client = RenderAPIClient(api_key=render_key)
+        try:
+            client = RenderAPIClient(api_key=render_key)
+            current_env_vars = client.list_env_vars()
+        except RenderAPIError as exc:
+            raise _map_render_error(exc, "listing environment variables") from exc
+
+        _validate_required_after_merge(manifest_map, current_env_vars, normalized_items)
 
         ordered_items = [
-            *(item for item in payload.values if item.key != env_keys.VELA_API_KEY),
-            *(item for item in payload.values if item.key == env_keys.VELA_API_KEY),
+            *(item for item in normalized_items if item.key != env_keys.VELA_API_KEY),
+            *(item for item in normalized_items if item.key == env_keys.VELA_API_KEY),
         ]
-        try:
-            for item in ordered_items:
-                client.set_env_var(item.key, item.value)
-        except RenderAPIError as exc:
-            raise _map_render_error(exc, "updating environment variables") from exc
+        _write_env_vars_with_partial_tracking(client, ordered_items)
 
-        _reencrypt_on_vela_key_rotation(session, db_client, payload.values, current_vela_key)
-        updated_keys = [item.key for item in payload.values]
+        _reencrypt_on_vela_key_rotation(session, db_client, normalized_items, current_vela_key)
+        updated_keys = [item.key for item in normalized_items]
         pending_keys = _append_pending_keys(db_client, updated_keys)
 
     logged_changes = [
@@ -364,7 +424,7 @@ def update_admin_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
             "key": item.key,
             "value": REDACTED_LOG_VALUE if manifest_map[item.key]["secret"] else item.value,
         }
-        for item in payload.values
+        for item in normalized_items
     ]
     logger.info("Updated Render settings", updated_keys=updated_keys, changes=logged_changes)
     return {"updated": updated_keys, "pending_keys": pending_keys}
@@ -373,11 +433,19 @@ def update_admin_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
 @admin_api_router.post("/apply")
 def apply_admin_settings() -> dict[str, Any]:
     """Trigger a Render deploy for pending settings changes and clear pending keys."""
+    manifest_map = get_manifest_map()
     current_vela_key = _current_vela_api_key()
     with get_db_session() as session:
         db_client = DBClient(session)
         render_key = _require_render_key(session, current_vela_key)
-        client = RenderAPIClient(api_key=render_key)
+        try:
+            client = RenderAPIClient(api_key=render_key)
+            current_env_vars = client.list_env_vars()
+        except RenderAPIError as exc:
+            raise _map_render_error(exc, "verifying required settings") from exc
+
+        _validate_required_after_merge(manifest_map, current_env_vars, [])
+
         try:
             deploy_payload = client.trigger_deploy()
         except RenderAPIError as exc:
@@ -416,8 +484,8 @@ def get_deploy_status(deploy_id: str | None = None) -> dict[str, Any]:
             )
 
         render_key = _require_render_key(session, current_vela_key)
-        client = RenderAPIClient(api_key=render_key)
         try:
+            client = RenderAPIClient(api_key=render_key)
             deploy_payload = client.get_deploy_status(target_deploy_id)
         except RenderAPIError as exc:
             raise _map_render_error(exc, "fetching deploy status") from exc
@@ -441,8 +509,15 @@ def update_render_key(payload: RenderKeyUpdateRequest) -> dict[str, str]:
     """Encrypt and store or replace the Render API key in system_settings."""
     current_vela_key = _current_vela_api_key()
     with get_db_session() as session:
+        if DBClient(session).get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "A VELA_API_KEY rotation is pending apply. "
+                    "Click Apply changes or revert VELA_API_KEY before replacing the Render API key."
+                ),
+            )
         store_render_key(session, payload.render_api_key, current_vela_key)
-        _clear_pending_rotation(session)
 
     logger.info("Stored encrypted Render API key")
     return {"status": "stored"}
