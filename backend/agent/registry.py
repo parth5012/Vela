@@ -37,10 +37,41 @@ class AgentRegistry:
 
     def __init__(self) -> None:
         self._agents: dict[str, AgentConfig] = {}
+        self._default_snapshot: list[AgentConfig] = []
 
     def register(self, config: AgentConfig) -> None:
         """Register an agent configuration."""
         self._agents[config.identifier] = config
+
+    def snapshot_defaults(self) -> None:
+        """Capture the current registered agents as the built-in default set."""
+        self._default_snapshot = [
+            AgentConfig(
+                identifier=cfg.identifier,
+                display_name=cfg.display_name,
+                description=cfg.description,
+                prompt_instructions=cfg.prompt_instructions,
+                compact_prompt_instructions=cfg.compact_prompt_instructions,
+                tool_names=list(cfg.tool_names),
+            )
+            for cfg in self._agents.values()
+        ]
+
+    def restore_defaults(self) -> None:
+        """Restore the registry to its built-in default snapshot."""
+        if not self._default_snapshot:
+            return
+        self._agents = {
+            cfg.identifier: AgentConfig(
+                identifier=cfg.identifier,
+                display_name=cfg.display_name,
+                description=cfg.description,
+                prompt_instructions=cfg.prompt_instructions,
+                compact_prompt_instructions=cfg.compact_prompt_instructions,
+                tool_names=list(cfg.tool_names),
+            )
+            for cfg in self._default_snapshot
+        }
 
     def get(self, identifier: str) -> Optional[AgentConfig]:
         """Look up an agent by identifier. Returns None if not found."""
@@ -328,6 +359,8 @@ _registry.register(AgentConfig(
         "liquid_decision",
     ],
 ))
+
+_registry.snapshot_defaults()
 
 # Public singleton — import this wherever agent config is needed
 AGENT_REGISTRY: AgentRegistry = _registry

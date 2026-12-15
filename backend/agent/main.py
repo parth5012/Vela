@@ -44,8 +44,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
-from agent.persona import PUBLIC_LIST as PERSONA_LIST
-from agent.registry import AGENT_REGISTRY
+from agent.registry import AGENT_REGISTRY, AgentConfig
 from cron.consolidate import run_daily_briefing, run_self_improvement
 from db.client import DBClient
 from db.database import PostgresDB
@@ -68,6 +67,8 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.manifest import AgentManifestEntry
+from plugins.service import PluginCatalogService, PluginNotFoundError
 from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
@@ -492,6 +493,12 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Render API key bootstrap failed during startup", error=str(exc))
 
+    try:
+        with get_db_session() as session:
+            plugin_service.sync_installed_agents(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Installed plugin sync failed during startup", error=str(exc))
+
     yield
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
@@ -566,9 +573,103 @@ def list_threads():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _apply_plugin_agents(entries: list[AgentManifestEntry]) -> None:
+    for entry in entries:
+        existing = AGENT_REGISTRY.get(entry.id)
+        if entry.tool_names:
+            tool_names = list(entry.tool_names)
+        elif existing is not None:
+            tool_names = list(existing.tool_names)
+        else:
+            tool_names = []
+        AGENT_REGISTRY.register(
+            AgentConfig(
+                identifier=entry.id,
+                display_name=entry.name,
+                description=entry.description,
+                prompt_instructions=entry.system_prompt,
+                compact_prompt_instructions=entry.compact_prompt_instructions,
+                tool_names=tool_names,
+            )
+        )
+
+
+plugin_service = PluginCatalogService(
+    apply_agents_fn=_apply_plugin_agents,
+    restore_agents_fn=AGENT_REGISTRY.restore_defaults,
+)
+
+
+class PluginInstallRequest(BaseModel):
+    plugin_id: str
+    version: Optional[str] = None
+
+
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return PERSONA_LIST
+    return [
+        {
+            "id": cfg.identifier,
+            "name": cfg.display_name,
+            "description": cfg.description,
+            "compact_prompt_instructions": cfg.compact_prompt_instructions,
+        }
+        for cfg in AGENT_REGISTRY.list_agents()
+    ]
+
+
+@app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
+def list_plugins(refresh: bool = Query(False)):
+    with get_db_session() as session:
+        return plugin_service.list_plugins(session, force_refresh=refresh)
+
+
+@app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def list_installed_plugins():
+    with get_db_session() as session:
+        return plugin_service.list_installed(session)
+
+
+@app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def install_plugin_route(payload: PluginInstallRequest):
+    try:
+        with get_db_session() as session:
+            return plugin_service.install_plugin(
+                session,
+                plugin_id=payload.plugin_id,
+                version=payload.version,
+            )
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_route(plugin_id: str):
+    try:
+        with get_db_session() as session:
+            return plugin_service.uninstall_plugin(session, plugin_id)
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_query_route(plugin_id: str = Query(...)):
+    try:
+        with get_db_session() as session:
+            return plugin_service.uninstall_plugin(session, plugin_id)
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def get_plugin_detail(plugin_id: str):
+    with get_db_session() as session:
+        item = plugin_service.get_plugin(session, plugin_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return item
 
 
 @app.get("/chat/threads/{thread_id}", dependencies=[Depends(verify_api_key)])

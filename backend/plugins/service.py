@@ -1,0 +1,280 @@
+"""Plugin catalog sync, install/uninstall lifecycle, and fallback service."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from db.models import InstalledPlugin, Plugin, PluginVersion, utcnow_naive
+from plugins.manifest import AgentManifestEntry, PluginManifest
+from plugins.registry import build_personas_bundle, validate_plugin_manifest
+from plugins.store import (
+    PluginStoreClient,
+    PluginStoreUnavailableError,
+    PluginVerificationError,
+)
+from utils.logger import StructuredLogger
+
+BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
+logger = StructuredLogger("PluginService")
+
+
+class PluginNotFoundError(LookupError):
+    """Raised when a requested plugin or plugin version does not exist."""
+
+
+def _manifest_sha256(manifest: PluginManifest) -> str:
+    payload = json.dumps(manifest.model_dump(by_alias=True), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _serialize_plugin(
+    manifest: PluginManifest,
+    installed_row: InstalledPlugin | None,
+) -> dict:
+    data = manifest.model_dump(by_alias=True)
+    data["installed"] = installed_row is not None and bool(installed_row.enabled)
+    data["installed_version"] = installed_row.version if installed_row else None
+    return data
+
+
+def _serialize_installed(row: InstalledPlugin) -> dict:
+    payload = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+    return {
+        "plugin_id": row.plugin_id,
+        "version": row.version,
+        "enabled": bool(row.enabled),
+        "installed_at": row.installed_at.isoformat() if row.installed_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "agents": payload.get("agents", []),
+    }
+
+
+class PluginCatalogService:
+    """Coordinates catalog caching, DB persistence, and agent overlay lifecycle."""
+
+    def __init__(
+        self,
+        store_client: PluginStoreClient | None = None,
+        apply_agents_fn: Callable[[list[AgentManifestEntry]], None] | None = None,
+        restore_agents_fn: Callable[[], None] | None = None,
+    ) -> None:
+        self._store_client = store_client or PluginStoreClient()
+        self._apply_agents_fn = apply_agents_fn
+        self._restore_agents_fn = restore_agents_fn
+        self._cached_manifests: list[PluginManifest] | None = None
+        self._cached_source: str = "bundled"
+        self._cached_at: float = 0.0
+
+    def clear_cache(self) -> None:
+        """Invalidate the in-memory remote catalog TTL cache."""
+        self._cached_manifests = None
+        self._cached_source = "bundled"
+        self._cached_at = 0.0
+
+    def _bundled_manifests(self) -> list[PluginManifest]:
+        if BUNDLED_PERSONAS_PATH.is_file():
+            raw = json.loads(BUNDLED_PERSONAS_PATH.read_text(encoding="utf-8"))
+            return [validate_plugin_manifest(raw)]
+        return [build_personas_bundle()]
+
+    def get_catalog_manifests(self, force_refresh: bool = False) -> tuple[list[PluginManifest], str]:
+        """Return validated plugin manifests from cache, remote store, or bundled fallback."""
+        bundled = self._bundled_manifests()
+        if not self._store_client.store_url:
+            return bundled, "bundled"
+
+        now = time.monotonic()
+        ttl = self._store_client.cache_ttl_seconds
+        if (
+            not force_refresh
+            and self._cached_manifests is not None
+            and self._cached_source == "remote"
+            and (now - self._cached_at) < ttl
+        ):
+            return self._cached_manifests, self._cached_source
+
+        try:
+            remote = self._store_client.fetch_remote_catalog()
+            if remote:
+                self._cached_manifests = remote
+                self._cached_source = "remote"
+                self._cached_at = now
+                return remote, "remote"
+        except (PluginStoreUnavailableError, PluginVerificationError) as exc:
+            logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
+
+        self._cached_manifests = None
+        self._cached_source = "bundled_fallback"
+        self._cached_at = 0.0
+        return bundled, "bundled_fallback"
+
+    def sync_catalog_to_db(self, session: Session, manifests: list[PluginManifest]) -> None:
+        """Upsert Plugin and PluginVersion catalog rows."""
+        now = utcnow_naive()
+        for manifest in manifests:
+            plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
+            if plugin_row is None:
+                plugin_row = Plugin(
+                    id=manifest.id,
+                    name=manifest.name,
+                    description=manifest.description,
+                    author=manifest.author,
+                    latest_version=manifest.version,
+                    capabilities=list(manifest.capabilities),
+                    permissions=list(manifest.permissions),
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(plugin_row)
+            else:
+                plugin_row.name = manifest.name
+                plugin_row.description = manifest.description
+                plugin_row.author = manifest.author
+                plugin_row.latest_version = manifest.version
+                plugin_row.capabilities = list(manifest.capabilities)
+                plugin_row.permissions = list(manifest.permissions)
+                plugin_row.updated_at = now
+
+            version_id = f"{manifest.id}@{manifest.version}"
+            version_row = (
+                session.query(PluginVersion)
+                .filter_by(plugin_id=manifest.id, version=manifest.version)
+                .first()
+            )
+            payload = manifest.model_dump(by_alias=True)
+            digest = _manifest_sha256(manifest)
+            if version_row is None:
+                session.add(
+                    PluginVersion(
+                        id=version_id,
+                        plugin_id=manifest.id,
+                        version=manifest.version,
+                        min_app_version=manifest.min_app_version,
+                        sha256=digest,
+                        manifest_json=payload,
+                        created_at=now,
+                    )
+                )
+            else:
+                version_row.min_app_version = manifest.min_app_version
+                version_row.sha256 = digest
+                version_row.manifest_json = payload
+        session.flush()
+
+    def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
+        """Return catalog plugins annotated with local installation state."""
+        manifests, source = self.get_catalog_manifests(force_refresh=force_refresh)
+        self.sync_catalog_to_db(session, manifests)
+        installed_by_id = {
+            row.plugin_id: row for row in session.query(InstalledPlugin).all()
+        }
+        return {
+            "source": source,
+            "plugins": [
+                _serialize_plugin(manifest, installed_by_id.get(manifest.id))
+                for manifest in manifests
+            ],
+        }
+
+    def get_plugin(self, session: Session, plugin_id: str) -> dict | None:
+        """Return a single plugin catalog entry by ID or None if absent."""
+        catalog = self.list_plugins(session)
+        return next((item for item in catalog["plugins"] if item["id"] == plugin_id), None)
+
+    def list_installed(self, session: Session) -> list[dict]:
+        """Return all installed plugins ordered by install timestamp."""
+        rows = (
+            session.query(InstalledPlugin)
+            .order_by(InstalledPlugin.installed_at.asc())
+            .all()
+        )
+        return [_serialize_installed(row) for row in rows]
+
+    def _resolve_manifest_for_install(
+        self,
+        session: Session,
+        plugin_id: str,
+        version: str | None,
+    ) -> PluginManifest:
+        manifests, _ = self.get_catalog_manifests()
+        self.sync_catalog_to_db(session, manifests)
+        for manifest in manifests:
+            if manifest.id == plugin_id and (version is None or manifest.version == version):
+                return manifest
+
+        query = session.query(PluginVersion).filter_by(plugin_id=plugin_id)
+        if version is not None:
+            query = query.filter_by(version=version)
+        version_row = query.order_by(PluginVersion.created_at.desc()).first()
+        if version_row is None:
+            msg = f"Plugin '{plugin_id}' not found in catalog"
+            raise PluginNotFoundError(msg)
+        return validate_plugin_manifest(version_row.manifest_json)
+
+    def sync_installed_agents(self, session: Session) -> None:
+        """Restore default agents and overlay all enabled installed plugins."""
+        if self._restore_agents_fn is not None:
+            self._restore_agents_fn()
+        if self._apply_agents_fn is None:
+            return
+        rows = (
+            session.query(InstalledPlugin)
+            .filter_by(enabled=True)
+            .order_by(InstalledPlugin.installed_at.asc())
+            .all()
+        )
+        for row in rows:
+            manifest = validate_plugin_manifest(row.manifest_json)
+            self._apply_agents_fn(manifest.agents)
+
+    def restore_default_agents(self) -> None:
+        """Restore the runtime agent registry to built-in defaults."""
+        if self._restore_agents_fn is not None:
+            self._restore_agents_fn()
+
+    def install_plugin(
+        self,
+        session: Session,
+        plugin_id: str,
+        version: str | None = None,
+    ) -> dict:
+        """Install or upgrade a plugin and apply its validated manifest."""
+        manifest = self._resolve_manifest_for_install(session, plugin_id, version)
+        now = utcnow_naive()
+        payload = manifest.model_dump(by_alias=True)
+        row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        if row is None:
+            row = InstalledPlugin(
+                plugin_id=plugin_id,
+                version=manifest.version,
+                manifest_json=payload,
+                enabled=True,
+                installed_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+        else:
+            row.version = manifest.version
+            row.manifest_json = payload
+            row.enabled = True
+            row.updated_at = now
+        session.flush()
+        self.sync_installed_agents(session)
+        return _serialize_installed(row)
+
+    def uninstall_plugin(self, session: Session, plugin_id: str) -> dict:
+        """Uninstall a plugin and restore defaults for non-overlaid agents."""
+        row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        if row is None:
+            msg = f"Plugin '{plugin_id}' is not installed"
+            raise PluginNotFoundError(msg)
+        session.delete(row)
+        session.flush()
+        self.sync_installed_agents(session)
+        return {"status": "uninstalled", "plugin_id": plugin_id}
