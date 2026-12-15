@@ -41,6 +41,8 @@ from httpx import HTTPStatusError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import AliasChoices, BaseModel, Field
 
+from admin.bootstrap import bootstrap_render_key
+from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
 from agent.persona import PUBLIC_LIST as PERSONA_LIST
 from agent.registry import AGENT_REGISTRY
@@ -485,6 +487,11 @@ async def lifespan(app: FastAPI):
             logger.error("Failed to widen conversations chat-ID columns to BIGINT", error=str(e))
             raise
 
+    try:
+        bootstrap_render_key()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Render API key bootstrap failed during startup", error=str(exc))
+
     yield
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
@@ -526,6 +533,11 @@ def verify_api_key(request: Request, credentials: HTTPAuthorizationCredentials =
             detail="Invalid or missing API key."
         )
     return credentials.credentials
+
+
+app.include_router(admin_page_router)
+app.include_router(admin_api_router, dependencies=[Depends(verify_api_key)])
+
 
 @app.get("/health", dependencies=[Depends(verify_api_key)])
 def health_check():
