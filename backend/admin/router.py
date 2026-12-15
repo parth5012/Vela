@@ -17,7 +17,7 @@ from admin.bootstrap import (
     RENDER_API_KEY_SETTING,
     store_render_key,
 )
-from admin.crypto import decrypt, reencrypt
+from admin.crypto import decrypt, encrypt, reencrypt
 from admin.manifest import get_manifest_map, load_manifest, validate_setting_value
 from admin.render_api import RenderAPIClient, RenderAPIError, RenderAuthError
 from db.client import DBClient
@@ -507,20 +507,45 @@ def get_deploy_status(deploy_id: str | None = None) -> dict[str, Any]:
     }
 
 
+def _store_render_key_with_pending_rotation(
+    session: Session,
+    db_client: DBClient,
+    new_render_key: str,
+    current_vela_key: str,
+) -> None:
+    try:
+        current_env_vars = RenderAPIClient(api_key=new_render_key).list_env_vars()
+    except RenderAPIError as exc:
+        raise _map_render_error(exc, "verifying replacement Render API key") from exc
+
+    pending_vela_key = (current_env_vars.get(env_keys.VELA_API_KEY) or "").strip()
+    if pending_vela_key and pending_vela_key != current_vela_key:
+        store_render_key(session, new_render_key, pending_vela_key)
+        db_client.set_system_setting(
+            RENDER_API_KEY_PENDING_ROTATION_SETTING,
+            encrypt(new_render_key, current_vela_key),
+        )
+        return
+
+    store_render_key(session, new_render_key, current_vela_key)
+    _clear_pending_rotation(session)
+
+
 @admin_api_router.put("/render-key")
 def update_render_key(payload: RenderKeyUpdateRequest) -> dict[str, str]:
     """Encrypt and store or replace the Render API key in system_settings."""
     current_vela_key = _current_vela_api_key()
     with get_db_session() as session:
-        if DBClient(session).get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "A VELA_API_KEY rotation is pending apply. "
-                    "Click Apply changes or revert VELA_API_KEY before replacing the Render API key."
-                ),
+        db_client = DBClient(session)
+        if db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING):
+            _store_render_key_with_pending_rotation(
+                session,
+                db_client,
+                payload.render_api_key,
+                current_vela_key,
             )
-        store_render_key(session, payload.render_api_key, current_vela_key)
+        else:
+            store_render_key(session, payload.render_api_key, current_vela_key)
 
     logger.info("Stored encrypted Render API key")
     return {"status": "stored"}

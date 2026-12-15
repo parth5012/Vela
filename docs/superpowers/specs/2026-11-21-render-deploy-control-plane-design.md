@@ -40,7 +40,7 @@ Let a Vela user deploy their own backend to their own Render account from a one-
 ## User Journey
 
 1. User opens the onboarding doc and clicks the existing Deploy to Render button.
-2. Render creates the web service from `render.yaml` and prompts for exactly two values: `DATABASE_URL` and `RENDER_API_KEY` (a scoped key: read/write/delete env vars and trigger deploys for this service only).
+2. Render creates the web service from `render.yaml` and prompts for exactly two values: `DATABASE_URL` and `RENDER_API_KEY` (a scoped key: read/write/delete env vars and trigger deploys across the workspace).
 3. Render deploys. On first boot the backend reads the injected `RENDER_SERVICE_ID`, stores the Render key encrypted in the user's Postgres, then removes the plaintext `RENDER_API_KEY` env var and redeploys once (idempotent; failure leaves the env var and logs a warning).
 4. User opens `https://<service>.onrender.com/admin`, enters `VELA_API_KEY`, and sees the settings form built from the manifest. Secret values are masked.
 5. User fills in the keys they need, clicks Save (values written to Render, marked pending), then Apply Changes (one Render deploy). Render swaps traffic with zero downtime.
