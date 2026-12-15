@@ -1,0 +1,216 @@
+import React from 'react';
+import renderer, { act } from 'react-test-renderer';
+import { mergeRemoteAgents, Agent } from '../utils/agents';
+import { overlayRemoteAgents, getCachedAgents } from '../db/agentRepository';
+import { usePluginStore } from '../store/usePluginStore';
+import { useConfigStore } from '../store/useConfigStore';
+import PluginsScreen from '../app/settings/plugins';
+
+const mockBack = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn(), back: mockBack }),
+}));
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+  deleteItemAsync: jest.fn(async () => {}),
+}));
+
+jest.mock('../db/client', () => ({
+  db: null,
+  expoDb: null,
+  initializeDatabase: jest.fn(async () => {}),
+  default: null,
+}));
+
+const mockFetchWithTimeout = jest.fn();
+jest.mock('../utils/fetchWithTimeout', () => ({
+  fetchWithTimeout: (...args: any[]) => mockFetchWithTimeout(...args),
+}));
+
+const SAMPLE_CATALOG_RESPONSE = {
+  source: 'bundled',
+  plugins: [
+    {
+      id: 'vela-personas',
+      version: '1.0.0',
+      name: 'Vela Personas Pack',
+      description: 'Built-in and extended persona presets.',
+      capabilities: ['personas'],
+      permissions: [],
+      installed: false,
+      installed_version: null,
+      agents: [
+        {
+          id: 'teacher',
+          name: 'Teacher Pro',
+          description: 'Upgraded teacher persona',
+          icon: '🎓',
+          system_prompt: '<persona_instructions>Teacher Pro</persona_instructions>',
+          compact_prompt_instructions: '<persona><role>Teacher Pro</role></persona>',
+          tool_names: ['web_search'],
+        },
+        {
+          id: 'research-mentor',
+          name: 'Research Mentor',
+          description: 'Helps structure deep investigations.',
+          icon: '🔬',
+          system_prompt: '<persona_instructions>Research Mentor</persona_instructions>',
+          compact_prompt_instructions: '<persona><role>Research Mentor</role></persona>',
+          tool_names: ['web_search', 'save_user_memory'],
+        },
+      ],
+    },
+  ],
+};
+
+function makeJsonResponse(body: unknown, ok = true, status = 200) {
+  return {
+    ok,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+describe('PLG-01 personas plugin client contract', () => {
+  beforeEach(() => {
+    mockFetchWithTimeout.mockReset();
+    useConfigStore.getState().clearConfig();
+    useConfigStore.setState({
+      connectionMode: 'server',
+      apiUrl: 'https://vela.example.test',
+      apiKey: 'vela5012',
+    });
+    usePluginStore.getState().resetForTest?.();
+  });
+
+  it('mergeRemoteAgents overlays by id, appends remote-only, and never blanks local values', () => {
+    const local: Agent[] = [
+      {
+        id: 'teacher',
+        name: 'Teacher',
+        description: 'Local teacher description',
+        icon: '👩🏫',
+        system_prompt: 'local system prompt',
+        compact_prompt_instructions: 'local compact',
+        is_preset: true,
+      },
+      {
+        id: 'user-custom',
+        name: 'User Custom',
+        icon: '🦊',
+        system_prompt: 'keep me',
+        is_preset: false,
+      },
+    ];
+
+    const merged = mergeRemoteAgents(local, [
+      {
+        id: 'teacher',
+        name: '',
+        icon: '',
+        description: 'Plugin description',
+        compact_prompt_instructions: 'plugin compact',
+      },
+      {
+        id: 'research-mentor',
+        name: 'Research Mentor',
+        icon: '🔬',
+        compact_prompt_instructions: 'mentor compact',
+      },
+    ]);
+
+    const teacher = merged.find((a) => a.id === 'teacher')!;
+    expect(teacher.name).toBe('Teacher');
+    expect(teacher.icon).toBe('👩🏫');
+    expect(teacher.system_prompt).toBe('local system prompt');
+    expect(teacher.description).toBe('Plugin description');
+    expect(teacher.compact_prompt_instructions).toBe('plugin compact');
+
+    const custom = merged.find((a) => a.id === 'user-custom')!;
+    expect(custom.system_prompt).toBe('keep me');
+
+    const mentor = merged.find((a) => a.id === 'research-mentor')!;
+    expect(mentor).toBeDefined();
+    expect(mentor.icon).toBe('🔬');
+  });
+
+  it('overlayRemoteAgents ignores remote is_preset on presets and custom agents', async () => {
+    await overlayRemoteAgents([
+      { id: 'teacher', name: 'Teacher', is_preset: false },
+      { id: 'remote-custom', name: 'Remote Custom', is_preset: true },
+    ]);
+
+    const cached = getCachedAgents();
+    const teacher = cached.find((a) => a.id === 'teacher');
+    const remoteCustom = cached.find((a) => a.id === 'remote-custom');
+    expect(teacher).toBeDefined();
+    expect(remoteCustom).toBeDefined();
+    expect(remoteCustom!.is_preset).toBe(false);
+  });
+
+  it('usePluginStore fetches catalog, installs via backend, and uninstalls cleanly', async () => {
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse(SAMPLE_CATALOG_RESPONSE);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'POST') {
+        return makeJsonResponse({
+          plugin_id: 'vela-personas',
+          version: '1.0.0',
+          enabled: true,
+          agents: SAMPLE_CATALOG_RESPONSE.plugins[0].agents,
+        });
+      }
+      if (url.includes('/api/plugins/installed/vela-personas') && method === 'DELETE') {
+        return makeJsonResponse({ status: 'uninstalled', plugin_id: 'vela-personas' });
+      }
+      return makeJsonResponse({ detail: 'not found' }, false, 404);
+    });
+
+    await usePluginStore.getState().loadCatalog();
+    expect(usePluginStore.getState().catalog).toHaveLength(1);
+    expect(usePluginStore.getState().catalog[0].id).toBe('vela-personas');
+
+    await usePluginStore.getState().installPlugin('vela-personas');
+    expect(usePluginStore.getState().installed.some((p) => p.plugin_id === 'vela-personas')).toBe(true);
+    const cachedAfterInstall = getCachedAgents();
+    expect(cachedAfterInstall.some((a) => a.id === 'research-mentor')).toBe(true);
+
+    await usePluginStore.getState().uninstallPlugin('vela-personas');
+    expect(usePluginStore.getState().installed.some((p) => p.plugin_id === 'vela-personas')).toBe(false);
+  });
+
+  it('renders plugins catalog screen with install action', async () => {
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse(SAMPLE_CATALOG_RESPONSE);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      return makeJsonResponse({});
+    });
+
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(React.createElement(PluginsScreen));
+    });
+    const textDump = tree!.root
+      .findAll((node) => node.type === 'Text')
+      .map((node) => node.children.join(''))
+      .join(' ');
+    expect(textDump).toContain('Vela Personas Pack');
+  });
+});
