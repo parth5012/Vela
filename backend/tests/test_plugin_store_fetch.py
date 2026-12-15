@@ -60,7 +60,7 @@ class _FakeStoreServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
+            def do_GET(self):
                 payload = outer.routes.get(self.path)
                 if payload is None:
                     self.send_response(404)
@@ -72,7 +72,7 @@ class _FakeStoreServer:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format, *args):  # noqa: A002
+            def log_message(self, format, *args):
                 return
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
