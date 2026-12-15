@@ -313,6 +313,32 @@ def test_apply_succeeds_before_restart_after_vela_api_key_rotation(
         assert DBClient(session).get_system_setting("render_api_key_pending_rotation") is None
 
 
+def test_reverting_vela_api_key_before_restart_restores_primary_ciphertext(
+    admin_client, auth_headers, fake_render_api, isolated_db
+) -> None:
+    from admin.bootstrap import get_stored_render_key
+
+    _seed_render_key(admin_client, auth_headers)
+
+    rotate_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "VELA_API_KEY", "value": "temporary-rotated-key"}]},
+        headers=auth_headers,
+    )
+    assert rotate_resp.status_code == 200
+
+    revert_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "VELA_API_KEY", "value": VELA_KEY}]},
+        headers=auth_headers,
+    )
+    assert revert_resp.status_code == 200
+
+    with isolated_db.session() as session:
+        assert DBClient(session).get_system_setting("render_api_key_pending_rotation") is None
+        assert get_stored_render_key(session, VELA_KEY) == RENDER_KEY
+
+
 def test_apply_triggers_single_deploy_and_deploy_status_reports_state(
     admin_client, auth_headers, fake_render_api
 ) -> None:
