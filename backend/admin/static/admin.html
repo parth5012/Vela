@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vela Admin — Render Settings</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-muted: #f1f5f9;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --primary-text: #ffffff;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-text: #991b1b;
+      --warning-bg: #fffbeb;
+      --warning-border: #fde68a;
+      --warning-text: #92400e;
+      --success-bg: #ecfdf5;
+      --success-border: #a7f3d0;
+      --success-text: #065f46;
+      --info-bg: #eff6ff;
+      --info-border: #bfdbfe;
+      --info-text: #1e40af;
+      --focus-ring: #2563eb;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 24px 16px 88px;
+    }
+
+    .site-header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 16px;
+    }
+
+    .site-header-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1rem;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .login-wrapper {
+      max-width: 460px;
+      margin: 48px auto;
+    }
+
+    .login-wrapper h2 {
+      margin: 0 0 8px;
+      font-size: 1.25rem;
+    }
+
+    .login-desc {
+      margin: 0 0 18px;
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .alert {
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      border: 1px solid transparent;
+      font-size: 0.94rem;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .alert-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .alert-warning {
+      background: var(--warning-bg);
+      border-color: var(--warning-border);
+      color: var(--warning-text);
+    }
+
+    .alert-success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success-text);
+    }
+
+    .alert-info {
+      background: var(--info-bg);
+      border-color: var(--info-border);
+      color: var(--info-text);
+    }
+
+    .alert a {
+      color: inherit;
+      font-weight: 600;
+      text-decoration: underline;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-muted);
+      border-color: var(--border-strong);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-text);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-sm {
+      padding: 6px 10px;
+      font-size: 0.82rem;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.94rem;
+      font-family: var(--font-mono);
+      color: var(--text);
+      background: var(--surface);
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus {
+      border-color: var(--primary);
+    }
+
+    input.input-invalid {
+      border-color: var(--danger-text);
+    }
+
+    .top-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+
+    .top-grid .card {
+      margin-bottom: 0;
+    }
+
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .kv-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kv-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .kv-value-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+    }
+
+    .kv-code {
+      font-family: var(--font-mono);
+      font-size: 0.86rem;
+      word-break: break-all;
+      flex: 1;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-neutral {
+      background: var(--surface-muted);
+      border-color: var(--border);
+      color: var(--text-muted);
+    }
+
+    .badge-success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success-text);
+    }
+
+    .badge-warning {
+      background: var(--warning-bg);
+      border-color: var(--warning-border);
+      color: var(--warning-text);
+    }
+
+    .badge-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .badge-info {
+      background: var(--info-bg);
+      border-color: var(--info-border);
+      color: var(--info-text);
+    }
+
+    .pending-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+      min-height: 28px;
+      align-items: center;
+    }
+
+    .pending-empty {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .deploy-box {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .deploy-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.9rem;
+    }
+
+    .deploy-id {
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .category-card {
+      margin-bottom: 18px;
+    }
+
+    .category-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .setting-row {
+      padding: 14px 0;
+      border-top: 1px solid var(--surface-muted);
+    }
+
+    .setting-row:first-child {
+      border-top: none;
+      padding-top: 4px;
+    }
+
+    .setting-row:last-child {
+      padding-bottom: 0;
+    }
+
+    .setting-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .setting-label-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .setting-label {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .env-key-code {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      background: var(--surface-muted);
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .required-mark {
+      color: var(--danger-text);
+      font-weight: 700;
+      font-size: 0.8rem;
+    }
+
+    .help-text {
+      margin: 6px 0 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .field-error {
+      margin: 6px 0 0;
+      font-size: 0.85rem;
+      color: var(--danger-text);
+      font-weight: 600;
+    }
+
+    .save-bar {
+      position: sticky;
+      bottom: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 20;
+    }
+
+    .save-bar-status {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .save-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 16px 12px 96px;
+      }
+
+      .card {
+        padding: 16px;
+      }
+
+      .input-row {
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <div>
+          <h1>Vela Admin</h1>
+          <div class="brand-sub">Self-service Render environment &amp; deploy console</div>
+        </div>
+      </div>
+      <div id="header-actions" class="header-actions hidden">
+        <button type="button" id="toggle-render-key-btn" class="btn btn-sm">Replace Render API key</button>
+        <button type="button" id="refresh-settings-btn" class="btn btn-sm">Refresh</button>
+        <button type="button" id="sign-out-btn" class="btn btn-sm">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="non-render-notice" class="card hidden" role="alert" aria-live="assertive">
+      <div class="alert alert-warning" style="margin-bottom: 0;">
+        <strong>503 — Admin dashboard is only available on Render (RENDER=true).</strong>
+        <p id="non-render-detail" style="margin: 0;"></p>
+        <div style="margin-top: 8px; display: flex; gap: 8px;">
+          <button type="button" id="non-render-retry-btn" class="btn btn-sm">Retry</button>
+          <button type="button" id="non-render-signout-btn" class="btn btn-sm">Sign out</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="login-section" class="login-wrapper card">
+      <h2>Unlock Admin Console</h2>
+      <p class="login-desc">
+        Enter your <code>VELA_API_KEY</code> to load and manage Render environment variables.
+        Your key is kept only in browser <code>sessionStorage</code>.
+      </p>
+      <div id="login-error" class="alert alert-danger hidden" role="alert" aria-live="assertive"></div>
+      <form id="login-form">
+        <div class="field-group">
+          <label for="login-api-key" class="setting-label">Vela API Key</label>
+          <div class="input-row">
+            <input
+              id="login-api-key"
+              name="vela_api_key"
+              type="password"
+              placeholder="Enter VELA_API_KEY"
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" id="login-reveal-btn" class="btn" aria-label="Show VELA_API_KEY">Show</button>
+          </div>
+        </div>
+        <button type="submit" id="login-submit-btn" class="btn btn-primary" style="width: 100%;">Unlock</button>
+      </form>
+    </section>
+
+    <div id="dashboard-section" class="hidden">
+      <div id="global-feedback" class="alert hidden" role="status" aria-live="polite"></div>
+      <div id="global-error" class="alert alert-danger hidden" role="alert" aria-live="assertive"></div>
+
+      <section id="render-key-section" class="card hidden" aria-labelledby="render-key-heading">
+        <div class="card-header">
+          <h2 id="render-key-heading" class="card-title">Render API Key</h2>
+          <button type="button" id="close-render-key-btn" class="btn btn-sm hidden">Close</button>
+        </div>
+        <div id="render-key-alert" class="alert alert-warning" role="alert">
+          <strong id="render-key-alert-title">Render API key requires attention</strong>
+          <span id="render-key-alert-detail"></span>
+        </div>
+        <form id="render-key-form">
+          <div class="field-group">
+            <label for="render-key-input" class="setting-label">Scoped Render API Key</label>
+            <div class="input-row">
+              <input
+                id="render-key-input"
+                name="render_api_key"
+                type="password"
+                placeholder="rnd_..."
+                autocomplete="off"
+                required
+              />
+              <button type="button" id="render-key-reveal-btn" class="btn" aria-label="Show Render API key">Show</button>
+            </div>
+            <p class="help-text">
+              Encrypted using your Vela API key and stored in Postgres. No deploy is required after updating.
+            </p>
+          </div>
+          <div id="render-key-error" class="field-error hidden" role="alert"></div>
+          <div style="margin-top: 10px;">
+            <button type="submit" id="render-key-submit-btn" class="btn btn-primary">Replace Render API key</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="top-grid">
+        <section id="connect-app-box" data-testid="connect-app-box" class="card" aria-labelledby="connect-heading">
+          <div class="card-header">
+            <h2 id="connect-heading" class="card-title">Connect your app</h2>
+            <span class="badge badge-info">Android / Client Setup</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-item">
+              <span class="kv-label">Backend URL</span>
+              <div class="kv-value-row">
+                <code id="connect-backend-url" class="kv-code"></code>
+                <button type="button" id="copy-url-btn" class="btn btn-sm" aria-label="Copy Backend URL">Copy</button>
+              </div>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">VELA_API_KEY</span>
+              <div class="kv-value-row">
+                <code id="connect-api-key" class="kv-code"></code>
+                <button type="button" id="copy-key-btn" class="btn btn-sm" aria-label="Copy VELA_API_KEY">Copy</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pending-changes" data-testid="pending-changes" class="card" aria-labelledby="pending-heading">
+          <div class="card-header">
+            <h2 id="pending-heading" class="card-title">Pending changes &amp; Deploy</h2>
+            <button type="button" id="apply-changes-btn" class="btn btn-primary btn-sm">Apply changes</button>
+          </div>
+          <div id="pending-keys-list" class="pending-list" aria-live="polite"></div>
+
+          <div id="deploy-status" data-testid="deploy-status" class="deploy-box" aria-live="polite">
+            <div class="deploy-meta">
+              <span>Last deploy:</span>
+              <span id="deploy-status-badge" class="badge badge-neutral">None</span>
+              <span id="deploy-id-text" class="deploy-id"></span>
+              <a
+                id="deploy-logs-link"
+                class="hidden"
+                target="_blank"
+                rel="noopener noreferrer"
+              >View Render logs</a>
+            </div>
+            <div id="deploy-failed-banner" class="alert alert-danger hidden" role="alert" style="margin-bottom: 0;">
+              <span id="deploy-failed-text"></span>
+              <a
+                id="deploy-failed-logs-link"
+                class="hidden"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Inspect deploy logs on Render</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <form id="settings-form" novalidate>
+        <div id="settings-categories"></div>
+
+        <div id="save-bar" class="save-bar">
+          <span id="save-bar-status" class="save-bar-status">No unsaved changes</span>
+          <div class="save-bar-actions">
+            <button type="button" id="discard-btn" class="btn" disabled>Discard</button>
+            <button type="submit" id="save-settings-btn" class="btn btn-primary">Save settings</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_KEY = "vela_admin_api_key";
+      const DEPLOY_POLL_INTERVAL_MS = 2000;
+      const TERMINAL_DEPLOY_STATUSES = new Set([
+        "live",
+        "build_failed",
+        "update_failed",
+        "canceled",
+        "deactivated",
+      ]);
+      const FAILED_DEPLOY_STATUSES = new Set([
+        "build_failed",
+        "update_failed",
+        "canceled",
+      ]);
+
+      const state = {
+        apiKey: "",
+        manifest: [],
+        values: {},
+        pendingKeys: [],
+        deployStatus: null,
+        renderKeyConfigured: true,
+        dirtyValues: new Map(),
+        initialValues: new Map(),
+        fieldElements: new Map(),
+        pollTimerId: null,
+        activeDeployId: "",
+        sessionGeneration: 0,
+        manualRenderKeyFormOpen: false,
+      };
+
+      const el = {
+        headerActions: document.getElementById("header-actions"),
+        toggleRenderKeyBtn: document.getElementById("toggle-render-key-btn"),
+        refreshSettingsBtn: document.getElementById("refresh-settings-btn"),
+        signOutBtn: document.getElementById("sign-out-btn"),
+        nonRenderNotice: document.getElementById("non-render-notice"),
+        nonRenderDetail: document.getElementById("non-render-detail"),
+        nonRenderRetryBtn: document.getElementById("non-render-retry-btn"),
+        nonRenderSignoutBtn: document.getElementById("non-render-signout-btn"),
+        loginSection: document.getElementById("login-section"),
+        loginError: document.getElementById("login-error"),
+        loginForm: document.getElementById("login-form"),
+        loginApiKeyInput: document.getElementById("login-api-key"),
+        loginRevealBtn: document.getElementById("login-reveal-btn"),
+        loginSubmitBtn: document.getElementById("login-submit-btn"),
+        dashboardSection: document.getElementById("dashboard-section"),
+        globalFeedback: document.getElementById("global-feedback"),
+        globalError: document.getElementById("global-error"),
+        renderKeySection: document.getElementById("render-key-section"),
+        closeRenderKeyBtn: document.getElementById("close-render-key-btn"),
+        renderKeyAlert: document.getElementById("render-key-alert"),
+        renderKeyAlertTitle: document.getElementById("render-key-alert-title"),
+        renderKeyAlertDetail: document.getElementById("render-key-alert-detail"),
+        renderKeyForm: document.getElementById("render-key-form"),
+        renderKeyInput: document.getElementById("render-key-input"),
+        renderKeyRevealBtn: document.getElementById("render-key-reveal-btn"),
+        renderKeyError: document.getElementById("render-key-error"),
+        renderKeySubmitBtn: document.getElementById("render-key-submit-btn"),
+        connectBackendUrl: document.getElementById("connect-backend-url"),
+        connectApiKey: document.getElementById("connect-api-key"),
+        copyUrlBtn: document.getElementById("copy-url-btn"),
+        copyKeyBtn: document.getElementById("copy-key-btn"),
+        pendingKeysList: document.getElementById("pending-keys-list"),
+        applyChangesBtn: document.getElementById("apply-changes-btn"),
+        deployStatusBadge: document.getElementById("deploy-status-badge"),
+        deployIdText: document.getElementById("deploy-id-text"),
+        deployLogsLink: document.getElementById("deploy-logs-link"),
+        deployFailedBanner: document.getElementById("deploy-failed-banner"),
+        deployFailedText: document.getElementById("deploy-failed-text"),
+        deployFailedLogsLink: document.getElementById("deploy-failed-logs-link"),
+        settingsForm: document.getElementById("settings-form"),
+        settingsCategories: document.getElementById("settings-categories"),
+        saveBarStatus: document.getElementById("save-bar-status"),
+        discardBtn: document.getElementById("discard-btn"),
+        saveSettingsBtn: document.getElementById("save-settings-btn"),
+      };
+
+      function stopDeployPolling() {
+        if (state.pollTimerId !== null) {
+          window.clearInterval(state.pollTimerId);
+          state.pollTimerId = null;
+        }
+      }
+
+      function clearFeedback() {
+        el.globalFeedback.className = "alert hidden";
+        el.globalFeedback.textContent = "";
+        el.globalError.className = "alert alert-danger hidden";
+        el.globalError.textContent = "";
+      }
+
+      function showFeedback(message, kind) {
+        clearFeedback();
+        if (kind === "danger") {
+          el.globalError.textContent = message;
+          el.globalError.className = "alert alert-danger";
+          return;
+        }
+        const cls = kind === "warning" ? "alert-warning" : kind === "info" ? "alert-info" : "alert-success";
+        el.globalFeedback.textContent = message;
+        el.globalFeedback.className = "alert " + cls;
+      }
+
+      function isSafeHttpUrl(url) {
+        if (typeof url !== "string" || !url) {
+          return false;
+        }
+        try {
+          const parsed = new URL(url);
+          return parsed.protocol === "https:";
+        } catch (_err) {
+          return false;
+        }
+      }
+
+      function toggleInputReveal(inputEl, buttonEl, labelTarget) {
+        const isPassword = inputEl.type === "password";
+        inputEl.type = isPassword ? "text" : "password";
+        buttonEl.textContent = isPassword ? "Hide" : "Show";
+        buttonEl.setAttribute("aria-label", (isPassword ? "Hide " : "Show ") + labelTarget);
+      }
+
+      async function copyText(text, buttonEl) {
+        const original = buttonEl.textContent;
+        let copied = false;
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+          }
+        } catch (_err) {
+          copied = false;
+        }
+        if (!copied) {
+          const area = document.createElement("textarea");
+          area.value = text;
+          area.setAttribute("readonly", "");
+          area.style.position = "fixed";
+          area.style.opacity = "0";
+          document.body.appendChild(area);
+          area.select();
+          try {
+            copied = document.execCommand("copy");
+          } catch (_err) {
+            copied = false;
+          }
+          document.body.removeChild(area);
+        }
+        buttonEl.textContent = copied ? "Copied" : "Failed";
+        window.setTimeout(function () {
+          buttonEl.textContent = original;
+        }, 1600);
+      }
+
+      function clearSessionAndShowLogin(errorMessage) {
+        stopDeployPolling();
+        state.sessionGeneration += 1;
+        sessionStorage.removeItem(STORAGE_KEY);
+        state.apiKey = "";
+        state.manifest = [];
+        state.values = {};
+        state.pendingKeys = [];
+        state.deployStatus = null;
+        state.activeDeployId = "";
+        state.renderKeyConfigured = false;
+        state.dirtyValues.clear();
+        state.initialValues.clear();
+        state.fieldElements.clear();
+        state.manualRenderKeyFormOpen = false;
+
+        el.headerActions.classList.add("hidden");
+        el.dashboardSection.classList.add("hidden");
+        el.nonRenderNotice.classList.add("hidden");
+        el.loginSection.classList.remove("hidden");
+
+        if (errorMessage) {
+          el.loginError.textContent = errorMessage;
+          el.loginError.classList.remove("hidden");
+        } else {
+          el.loginError.textContent = "";
+          el.loginError.classList.add("hidden");
+        }
+      }
+
+      function showNonRenderNotice(detail) {
+        stopDeployPolling();
+        el.loginSection.classList.add("hidden");
+        el.dashboardSection.classList.add("hidden");
+        el.headerActions.classList.add("hidden");
+        el.nonRenderDetail.textContent = detail || "Local .env development remains active; /admin settings management requires RENDER=true.";
+        el.nonRenderNotice.classList.remove("hidden");
+      }
+
+      function renderConnectBox() {
+        el.connectBackendUrl.textContent = window.location.origin;
+        el.connectApiKey.textContent = state.apiKey;
+      }
+
+      function renderPendingChanges() {
+        el.pendingKeysList.replaceChildren();
+        if (!state.pendingKeys || state.pendingKeys.length === 0) {
+          const empty = document.createElement("span");
+          empty.className = "pending-empty";
+          empty.textContent = "No pending changes.";
+          el.pendingKeysList.appendChild(empty);
+          return;
+        }
+        for (const key of state.pendingKeys) {
+          const badge = document.createElement("span");
+          badge.className = "badge badge-warning";
+          badge.textContent = key;
+          el.pendingKeysList.appendChild(badge);
+        }
+      }
+
+      function deployStatusBadgeClass(statusText) {
+        if (statusText === "live") {
+          return "badge badge-success";
+        }
+        if (FAILED_DEPLOY_STATUSES.has(statusText)) {
+          return "badge badge-danger";
+        }
+        if (statusText === "deactivated") {
+          return "badge badge-neutral";
+        }
+        return "badge badge-info";
+      }
+
+      function renderDeployStatus(deployInfo) {
+        state.deployStatus = deployInfo || null;
+        if (!deployInfo || !deployInfo.status) {
+          el.deployStatusBadge.className = "badge badge-neutral";
+          el.deployStatusBadge.textContent = "No deploy yet";
+          el.deployIdText.textContent = "";
+          el.deployLogsLink.classList.add("hidden");
+          el.deployLogsLink.removeAttribute("href");
+          el.deployFailedBanner.classList.add("hidden");
+          return;
+        }
+
+        const statusText = String(deployInfo.status);
+        const deployId = deployInfo.deploy_id ? String(deployInfo.deploy_id) : "";
+        const logsUrl = deployInfo.logs_url;
+
+        el.deployStatusBadge.className = deployStatusBadgeClass(statusText);
+        el.deployStatusBadge.textContent = statusText;
+        el.deployIdText.textContent = deployId ? deployId : "";
+
+        if (isSafeHttpUrl(logsUrl)) {
+          el.deployLogsLink.href = logsUrl;
+          el.deployLogsLink.classList.remove("hidden");
+        } else {
+          el.deployLogsLink.classList.add("hidden");
+          el.deployLogsLink.removeAttribute("href");
+        }
+
+        if (FAILED_DEPLOY_STATUSES.has(statusText)) {
+          el.deployFailedText.textContent = "Deploy " + (deployId ? deployId + " " : "") + "ended with status: " + statusText + ".";
+          if (isSafeHttpUrl(logsUrl)) {
+            el.deployFailedLogsLink.href = logsUrl;
+            el.deployFailedLogsLink.classList.remove("hidden");
+          } else {
+            el.deployFailedLogsLink.classList.add("hidden");
+            el.deployFailedLogsLink.removeAttribute("href");
+          }
+          el.deployFailedBanner.classList.remove("hidden");
+        } else {
+          el.deployFailedBanner.classList.add("hidden");
+        }
+      }
+
+      function updateRenderKeySection(options) {
+        const opts = options || {};
+        const mustShow = !state.renderKeyConfigured || Boolean(opts.errorDetail) || state.manualRenderKeyFormOpen;
+        if (!mustShow) {
+          el.renderKeySection.classList.add("hidden");
+          return;
+        }
+        el.renderKeySection.classList.remove("hidden");
+        el.renderKeyError.classList.add("hidden");
+        el.renderKeyError.textContent = "";
+
+        if (opts.errorDetail) {
+          el.renderKeyAlert.className = "alert alert-danger";
+          el.renderKeyAlertTitle.textContent = "Render API key error (502)";
+          el.renderKeyAlertDetail.textContent = opts.errorDetail;
+        } else if (!state.renderKeyConfigured) {
+          el.renderKeyAlert.className = "alert alert-warning";
+          el.renderKeyAlertTitle.textContent = "Render API key is not configured";
+          el.renderKeyAlertDetail.textContent = "Store a scoped Render API key so Vela can sync settings and trigger deploys.";
+        } else {
+          el.renderKeyAlert.className = "alert alert-info";
+          el.renderKeyAlertTitle.textContent = "Replace stored Render API key";
+          el.renderKeyAlertDetail.textContent = "Enter a new scoped Render API key to overwrite the stored key.";
+        }
+
+        if (state.renderKeyConfigured && !opts.errorDetail) {
+          el.closeRenderKeyBtn.classList.remove("hidden");
+        } else {
+          el.closeRenderKeyBtn.classList.add("hidden");
+        }
+      }
+
+      function updateSaveBar() {
+        const count = state.dirtyValues.size;
+        if (count === 0) {
+          el.saveBarStatus.textContent = "No unsaved changes";
+          el.discardBtn.disabled = true;
+        } else {
+          el.saveBarStatus.textContent = count + (count === 1 ? " setting modified" : " settings modified");
+          el.discardBtn.disabled = false;
+        }
+      }
+
+      function validateSettingClientSide(entry, value) {
+        const key = entry.key;
+        const trimmed = value.trim();
+        const kind = entry.validation || "string";
+        if (!trimmed) {
+          if (entry.required || kind === "non_empty") {
+            return key + " is required and cannot be empty.";
+          }
+          return null;
+        }
+        if (kind === "url" && !trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+          return key + " must start with http:// or https://.";
+        }
+        if (kind === "postgres_url" && !trimmed.startsWith("postgres://") && !trimmed.startsWith("postgresql://")) {
+          return key + " must start with postgres:// or postgresql://.";
+        }
+        if (kind === "json") {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              return key + " must be a JSON object.";
+            }
+          } catch (_err) {
+            return key + " must be valid JSON.";
+          }
+        }
+        return null;
+      }
+
+      function setFieldError(key, message) {
+        const refs = state.fieldElements.get(key);
+        if (!refs) {
+          return;
+        }
+        if (message) {
+          refs.error.textContent = message;
+          refs.error.classList.remove("hidden");
+          refs.input.classList.add("input-invalid");
+          refs.input.setAttribute("aria-invalid", "true");
+        } else {
+          refs.error.textContent = "";
+          refs.error.classList.add("hidden");
+          refs.input.classList.remove("input-invalid");
+          refs.input.removeAttribute("aria-invalid");
+        }
+      }
+
+      function handleFieldInput(entry, inputEl) {
+        const key = entry.key;
+        const val = inputEl.value;
+        setFieldError(key, "");
+
+        if (entry.secret) {
+          if (val.length > 0) {
+            state.dirtyValues.set(key, val);
+          } else {
+            state.dirtyValues.delete(key);
+          }
+        } else {
+          const initial = state.initialValues.get(key) || "";
+          if (val !== initial) {
+            state.dirtyValues.set(key, val);
+          } else {
+            state.dirtyValues.delete(key);
+          }
+        }
+        updateSaveBar();
+      }
+
+      function renderSettingsForm() {
+        state.dirtyValues.clear();
+        state.initialValues.clear();
+        state.fieldElements.clear();
+        el.settingsCategories.replaceChildren();
+
+        if (!state.manifest || state.manifest.length === 0) {
+          el.settingsForm.classList.add("hidden");
+          return;
+        }
+        el.settingsForm.classList.remove("hidden");
+
+        const grouped = new Map();
+        for (const entry of state.manifest) {
+          const category = entry.category || "General";
+          if (!grouped.has(category)) {
+            grouped.set(category, []);
+          }
+          grouped.get(category).push(entry);
+        }
+
+        const pendingSet = new Set(state.pendingKeys || []);
+
+        for (const [category, entries] of grouped.entries()) {
+          const section = document.createElement("section");
+          section.className = "card category-card";
+          section.setAttribute("data-category", category);
+
+          const header = document.createElement("div");
+          header.className = "card-header";
+          const heading = document.createElement("h2");
+          heading.className = "category-title";
+          heading.textContent = category;
+          header.appendChild(heading);
+
+          const configuredCount = entries.filter(function (entry) {
+            const meta = state.values[entry.key];
+            return Boolean(meta && meta.is_set);
+          }).length;
+          const summaryBadge = document.createElement("span");
+          summaryBadge.className = "badge badge-neutral";
+          summaryBadge.textContent = configuredCount + " / " + entries.length + " set";
+          header.appendChild(summaryBadge);
+          section.appendChild(header);
+
+          const rowsWrap = document.createElement("div");
+          for (const entry of entries) {
+            const key = entry.key;
+            const valueMeta = state.values[key] || {};
+            const isSet = Boolean(valueMeta.is_set);
+
+            const row = document.createElement("div");
+            row.className = "setting-row";
+            row.setAttribute("data-key", key);
+
+            const rowHeader = document.createElement("div");
+            rowHeader.className = "setting-header";
+
+            const labelWrap = document.createElement("div");
+            labelWrap.className = "setting-label-wrap";
+
+            const label = document.createElement("label");
+            label.className = "setting-label";
+            label.setAttribute("for", "setting-" + key);
+            label.textContent = entry.label || key;
+            labelWrap.appendChild(label);
+
+            const keyCode = document.createElement("code");
+            keyCode.className = "env-key-code";
+            keyCode.textContent = key;
+            labelWrap.appendChild(keyCode);
+
+            if (entry.required) {
+              const req = document.createElement("span");
+              req.className = "required-mark";
+              req.textContent = "* Required";
+              labelWrap.appendChild(req);
+            }
+
+            rowHeader.appendChild(labelWrap);
+
+            const badgesWrap = document.createElement("div");
+            badgesWrap.style.display = "flex";
+            badgesWrap.style.gap = "6px";
+
+            if (pendingSet.has(key)) {
+              const pendingBadge = document.createElement("span");
+              pendingBadge.className = "badge badge-warning";
+              pendingBadge.setAttribute("data-pending-badge", "true");
+              pendingBadge.textContent = "Pending deploy";
+              badgesWrap.appendChild(pendingBadge);
+            }
+
+            const statusBadge = document.createElement("span");
+            statusBadge.className = isSet ? "badge badge-success" : "badge badge-neutral";
+            statusBadge.textContent = isSet ? "Set" : "Not set";
+            badgesWrap.appendChild(statusBadge);
+
+            rowHeader.appendChild(badgesWrap);
+            row.appendChild(rowHeader);
+
+            const inputRow = document.createElement("div");
+            inputRow.className = "input-row";
+
+            const input = document.createElement("input");
+            input.id = "setting-" + key;
+            input.name = key;
+            input.setAttribute("aria-describedby", "help-" + key);
+            input.autocomplete = "off";
+            input.spellcheck = false;
+
+            if (entry.secret) {
+              input.type = "password";
+              input.value = "";
+              input.placeholder = isSet ? "•••••••• (set)" : "Enter secret value";
+              state.initialValues.set(key, "");
+            } else {
+              input.type = "text";
+              const initialVal = typeof valueMeta.value === "string" ? valueMeta.value : "";
+              input.value = initialVal;
+              input.placeholder = entry.default ? String(entry.default) : "Not set";
+              state.initialValues.set(key, initialVal);
+            }
+
+            input.addEventListener("input", function () {
+              handleFieldInput(entry, input);
+            });
+            inputRow.appendChild(input);
+
+            if (entry.secret) {
+              const toggleBtn = document.createElement("button");
+              toggleBtn.type = "button";
+              toggleBtn.className = "btn";
+              toggleBtn.textContent = "Show";
+              toggleBtn.setAttribute("aria-label", "Show " + key);
+              toggleBtn.addEventListener("click", function () {
+                toggleInputReveal(input, toggleBtn, key);
+              });
+              inputRow.appendChild(toggleBtn);
+            }
+
+            row.appendChild(inputRow);
+
+            const help = document.createElement("p");
+            help.id = "help-" + key;
+            help.className = "help-text";
+            help.textContent = entry.help || "";
+            row.appendChild(help);
+
+            const errorP = document.createElement("p");
+            errorP.className = "field-error hidden";
+            errorP.setAttribute("role", "alert");
+            row.appendChild(errorP);
+
+            state.fieldElements.set(key, { input: input, error: errorP, entry: entry });
+            rowsWrap.appendChild(row);
+          }
+
+          section.appendChild(rowsWrap);
+          el.settingsCategories.appendChild(section);
+        }
+
+        updateSaveBar();
+      }
+
+      async function apiFetch(path, options) {
+        const opts = Object.assign({}, options || {});
+        const headers = Object.assign(
+          {
+            Authorization: "Bearer " + state.apiKey,
+          },
+          opts.headers || {}
+        );
+        if (opts.body && !headers["Content-Type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+        opts.headers = headers;
+
+        const response = await window.fetch(path, opts);
+        let data = null;
+        try {
+          data = await response.json();
+        } catch (_err) {
+          data = null;
+        }
+
+        if (response.status === 401) {
+          clearSessionAndShowLogin("Invalid API key (401). Please check your VELA_API_KEY and try again.");
+          const err = new Error("Unauthorized (401)");
+          err.handled = true;
+          throw err;
+        }
+        if (response.status === 403) {
+          clearSessionAndShowLogin("Invalid API key (401) — access denied (403). Please enter a valid VELA_API_KEY.");
+          const err = new Error("Forbidden (403)");
+          err.handled = true;
+          throw err;
+        }
+        if (response.status === 503) {
+          const detail = data && data.detail ? String(data.detail) : "";
+          showNonRenderNotice(detail);
+          const err = new Error("Service Unavailable (503)");
+          err.handled = true;
+          throw err;
+        }
+
+        if (!response.ok) {
+          const detail = data && data.detail ? String(data.detail) : "Request failed with HTTP " + response.status;
+          const err = new Error(detail);
+          err.status = response.status;
+          err.detail = detail;
+          throw err;
+        }
+        return data;
+      }
+
+      function startDeployPolling(deployId) {
+        stopDeployPolling();
+        if (!deployId) {
+          return;
+        }
+        state.activeDeployId = deployId;
+        const pollGeneration = state.sessionGeneration;
+        state.pollTimerId = window.setInterval(async function () {
+          try {
+            const payload = await apiFetch("/admin/api/deploy-status?deploy_id=" + encodeURIComponent(deployId));
+            if (pollGeneration !== state.sessionGeneration || state.activeDeployId !== deployId) {
+              return;
+            }
+            state.deployStatus = payload;
+            renderDeployStatus(payload);
+            if (payload && TERMINAL_DEPLOY_STATUSES.has(String(payload.status))) {
+              stopDeployPolling();
+            }
+          } catch (err) {
+            if (pollGeneration !== state.sessionGeneration) {
+              return;
+            }
+            if (err && err.handled) {
+              return;
+            }
+            stopDeployPolling();
+            if (err && err.status === 502) {
+              updateRenderKeySection({ errorDetail: err.detail });
+            } else {
+              showFeedback(err.message || "Failed to poll deploy status.", "danger");
+            }
+          }
+        }, DEPLOY_POLL_INTERVAL_MS);
+      }
+
+      async function loadSettings() {
+        clearFeedback();
+
+        try {
+          const data = await apiFetch("/admin/api/settings");
+          el.nonRenderNotice.classList.add("hidden");
+          el.loginSection.classList.add("hidden");
+          el.headerActions.classList.remove("hidden");
+          el.dashboardSection.classList.remove("hidden");
+          renderConnectBox();
+
+          state.manifest = Array.isArray(data.manifest) ? data.manifest : [];
+          state.values = data.values && typeof data.values === "object" ? data.values : {};
+          state.pendingKeys = Array.isArray(data.pending_keys) ? data.pending_keys : [];
+          state.deployStatus = data.deploy_status || null;
+          state.renderKeyConfigured = Boolean(data.render_key_configured);
+
+          renderPendingChanges();
+          renderDeployStatus(state.deployStatus);
+          updateRenderKeySection({});
+          renderSettingsForm();
+
+          if (
+            data.deploy_status &&
+            data.deploy_status.deploy_id &&
+            data.deploy_status.status &&
+            !TERMINAL_DEPLOY_STATUSES.has(String(data.deploy_status.status))
+          ) {
+            startDeployPolling(String(data.deploy_status.deploy_id));
+          }
+          return true;
+        } catch (err) {
+          if (err && err.handled) {
+            return false;
+          }
+          if (err && (err.status === 502 || err.status === 400)) {
+            el.nonRenderNotice.classList.add("hidden");
+            el.loginSection.classList.add("hidden");
+            el.headerActions.classList.remove("hidden");
+            el.dashboardSection.classList.remove("hidden");
+            renderConnectBox();
+            state.renderKeyConfigured = false;
+            el.settingsForm.classList.add("hidden");
+            renderPendingChanges();
+            renderDeployStatus(state.deployStatus);
+            updateRenderKeySection({ errorDetail: err.detail || err.message });
+            showFeedback(err.detail || err.message, "danger");
+          } else if (el.dashboardSection.classList.contains("hidden")) {
+            clearSessionAndShowLogin(err && err.message ? err.message : "Failed to verify credentials.");
+          } else {
+            showFeedback(err && err.message ? err.message : "Failed to load settings.", "danger");
+          }
+          return false;
+        }
+      }
+
+      el.loginRevealBtn.addEventListener("click", function () {
+        toggleInputReveal(el.loginApiKeyInput, el.loginRevealBtn, "VELA_API_KEY");
+      });
+
+      el.renderKeyRevealBtn.addEventListener("click", function () {
+        toggleInputReveal(el.renderKeyInput, el.renderKeyRevealBtn, "Render API key");
+      });
+
+      el.loginForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const key = el.loginApiKeyInput.value.trim();
+        if (!key) {
+          el.loginError.textContent = "Please enter your VELA_API_KEY.";
+          el.loginError.classList.remove("hidden");
+          return;
+        }
+        el.loginError.classList.add("hidden");
+        el.loginSubmitBtn.disabled = true;
+        el.loginSubmitBtn.textContent = "Checking...";
+
+        state.apiKey = key;
+        sessionStorage.setItem(STORAGE_KEY, key);
+
+        try {
+          const loaded = await loadSettings();
+          if (loaded) {
+            el.loginApiKeyInput.value = "";
+          }
+        } finally {
+          el.loginSubmitBtn.disabled = false;
+          el.loginSubmitBtn.textContent = "Unlock";
+        }
+      });
+
+      el.signOutBtn.addEventListener("click", function () {
+        clearSessionAndShowLogin("");
+      });
+
+      el.nonRenderSignoutBtn.addEventListener("click", function () {
+        clearSessionAndShowLogin("");
+      });
+
+      el.nonRenderRetryBtn.addEventListener("click", function () {
+        if (state.apiKey) {
+          loadSettings();
+        } else {
+          clearSessionAndShowLogin("");
+        }
+      });
+
+      el.refreshSettingsBtn.addEventListener("click", function () {
+        loadSettings();
+      });
+
+      el.toggleRenderKeyBtn.addEventListener("click", function () {
+        state.manualRenderKeyFormOpen = !state.manualRenderKeyFormOpen;
+        updateRenderKeySection({});
+      });
+
+      el.closeRenderKeyBtn.addEventListener("click", function () {
+        state.manualRenderKeyFormOpen = false;
+        updateRenderKeySection({});
+      });
+
+      el.copyUrlBtn.addEventListener("click", function () {
+        copyText(window.location.origin, el.copyUrlBtn);
+      });
+
+      el.copyKeyBtn.addEventListener("click", function () {
+        copyText(state.apiKey, el.copyKeyBtn);
+      });
+
+      el.renderKeyForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const renderKey = el.renderKeyInput.value.trim();
+        if (!renderKey) {
+          el.renderKeyError.textContent = "Render API key cannot be empty.";
+          el.renderKeyError.classList.remove("hidden");
+          return;
+        }
+        el.renderKeyError.classList.add("hidden");
+        el.renderKeySubmitBtn.disabled = true;
+        el.renderKeySubmitBtn.textContent = "Saving...";
+
+        try {
+          await apiFetch("/admin/api/render-key", {
+            method: "PUT",
+            body: JSON.stringify({ render_api_key: renderKey }),
+          });
+          el.renderKeyInput.value = "";
+          state.manualRenderKeyFormOpen = false;
+          const reloaded = await loadSettings();
+          if (reloaded) {
+            showFeedback("Render API key stored successfully.", "success");
+          }
+        } catch (err) {
+          if (err && err.handled) {
+            return;
+          }
+          el.renderKeyError.textContent = err && err.message ? err.message : "Failed to save Render API key.";
+          el.renderKeyError.classList.remove("hidden");
+        } finally {
+          el.renderKeySubmitBtn.disabled = false;
+          el.renderKeySubmitBtn.textContent = "Replace Render API key";
+        }
+      });
+
+      el.discardBtn.addEventListener("click", function () {
+        renderSettingsForm();
+        showFeedback("Unsaved changes discarded.", "info");
+      });
+
+      el.settingsForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        clearFeedback();
+
+        if (state.dirtyValues.size === 0) {
+          showFeedback("No unsaved changes to save.", "info");
+          return;
+        }
+
+        const updates = [];
+        let firstInvalidInput = null;
+        for (const [key, value] of state.dirtyValues.entries()) {
+          const refs = state.fieldElements.get(key);
+          if (refs) {
+            const errMsg = validateSettingClientSide(refs.entry, value);
+            if (errMsg) {
+              setFieldError(key, errMsg);
+              if (!firstInvalidInput) {
+                firstInvalidInput = refs.input;
+              }
+              continue;
+            }
+          }
+          updates.push({ key: key, value: value });
+        }
+
+        if (firstInvalidInput) {
+          firstInvalidInput.focus();
+          showFeedback("Please fix the validation errors highlighted below before saving.", "danger");
+          return;
+        }
+
+        el.saveSettingsBtn.disabled = true;
+        el.saveSettingsBtn.textContent = "Saving...";
+
+        try {
+          const result = await apiFetch("/admin/api/settings", {
+            method: "PUT",
+            body: JSON.stringify({ values: updates }),
+          });
+          const updatedCount = Array.isArray(result.updated) ? result.updated.length : updates.length;
+          const reloaded = await loadSettings();
+          if (reloaded) {
+            showFeedback(
+              "Saved " + updatedCount + (updatedCount === 1 ? " setting" : " settings") + ". Click Apply changes to deploy.",
+              "success"
+            );
+          }
+        } catch (err) {
+          if (err && err.handled) {
+            return;
+          }
+          if (err && (err.status === 502 || err.status === 400)) {
+            updateRenderKeySection({ errorDetail: err.detail || err.message });
+          }
+          showFeedback(err && err.message ? err.message : "Failed to save settings.", "danger");
+        } finally {
+          el.saveSettingsBtn.disabled = false;
+          el.saveSettingsBtn.textContent = "Save settings";
+        }
+      });
+
+      el.applyChangesBtn.addEventListener("click", async function () {
+        clearFeedback();
+        el.applyChangesBtn.disabled = true;
+        el.applyChangesBtn.textContent = "Applying...";
+
+        try {
+          const deployInfo = await apiFetch("/admin/api/apply", {
+            method: "POST",
+          });
+          state.pendingKeys = [];
+          renderPendingChanges();
+          renderDeployStatus(deployInfo);
+          const pendingBadges = el.settingsCategories.querySelectorAll('[data-pending-badge="true"]');
+          for (const badge of pendingBadges) {
+            badge.remove();
+          }
+
+          if (
+            deployInfo &&
+            deployInfo.deploy_id &&
+            !TERMINAL_DEPLOY_STATUSES.has(String(deployInfo.status))
+          ) {
+            startDeployPolling(String(deployInfo.deploy_id));
+            showFeedback("Deploy " + deployInfo.deploy_id + " started. Polling status...", "info");
+          } else {
+            showFeedback("Deploy request completed.", "success");
+          }
+        } catch (err) {
+          if (err && err.handled) {
+            return;
+          }
+          if (err && (err.status === 502 || err.status === 400)) {
+            updateRenderKeySection({ errorDetail: err.detail || err.message });
+          }
+          showFeedback(err && err.message ? err.message : "Failed to trigger deploy.", "danger");
+        } finally {
+          el.applyChangesBtn.disabled = false;
+          el.applyChangesBtn.textContent = "Apply changes";
+        }
+      });
+
+      const savedKey = sessionStorage.getItem(STORAGE_KEY);
+      if (savedKey && savedKey.trim()) {
+        state.apiKey = savedKey.trim();
+        loadSettings();
+      }
+    })();
+  </script>
+</body>
+</html>
