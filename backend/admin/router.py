@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from admin.bootstrap import (
     RENDER_API_KEY_SETTING,
-    get_stored_render_key,
     store_render_key,
 )
 from admin.crypto import decrypt, reencrypt
@@ -159,22 +158,34 @@ def _clear_pending_rotation(session: Session) -> None:
     session.query(SystemSetting).filter_by(key=RENDER_API_KEY_PENDING_ROTATION_SETTING).delete()
 
 
+def _resolve_active_cipher(db_client: DBClient, vela_api_key: str) -> tuple[str | None, str | None]:
+    stored_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
+    if not stored_cipher:
+        return None, None
+    try:
+        return decrypt(stored_cipher, vela_api_key), stored_cipher
+    except (InvalidToken, ValueError):
+        pending_cipher = db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING)
+        if pending_cipher:
+            return decrypt(pending_cipher, vela_api_key), pending_cipher
+        raise
+
+
 def _read_render_key(session: Session, vela_api_key: str) -> str | None:
     db_client = DBClient(session)
     try:
-        render_key = get_stored_render_key(session, vela_api_key)
+        render_key, used_cipher = _resolve_active_cipher(db_client, vela_api_key)
     except (InvalidToken, ValueError) as exc:
-        pending_cipher = db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING)
-        if pending_cipher:
-            try:
-                return decrypt(pending_cipher, vela_api_key)
-            except (InvalidToken, ValueError):
-                pass
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Stored Render API key could not be decrypted. Please check or replace your Render API key.",
         ) from exc
-    if render_key is not None and db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING):
+    stored_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
+    if (
+        render_key is not None
+        and used_cipher == stored_cipher
+        and db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING)
+    ):
         _clear_pending_rotation(session)
     return render_key
 
@@ -336,17 +347,9 @@ def _reencrypt_on_vela_key_rotation(
             db_client.set_system_setting(RENDER_API_KEY_SETTING, pending_cipher)
             _clear_pending_rotation(session)
         return
-    stored_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
-    if not stored_cipher:
+    _, source_cipher = _resolve_active_cipher(db_client, current_vela_key)
+    if not source_cipher:
         return
-    try:
-        decrypt(stored_cipher, current_vela_key)
-        source_cipher = stored_cipher
-    except (InvalidToken, ValueError):
-        pending_cipher = db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING)
-        if not pending_cipher:
-            raise
-        source_cipher = pending_cipher
     rotated_cipher = reencrypt(source_cipher, current_vela_key, new_vela_key)
     db_client.set_system_setting(RENDER_API_KEY_SETTING, rotated_cipher)
     db_client.set_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING, source_cipher)

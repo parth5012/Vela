@@ -33,13 +33,31 @@ def store_render_key(db_session: Session, render_api_key: str, vela_api_key: str
     DBClient(db_session).set_system_setting(RENDER_API_KEY_SETTING, ciphertext)
 
 
-def _delete_plaintext_render_key(client: RenderAPIClient, *, ignore_not_found: bool) -> None:
+def _try_delete_plaintext(
+    client: RenderAPIClient,
+    *,
+    ignore_not_found: bool,
+    warning_message: str,
+) -> bool:
     try:
         client.delete_env_var(env_keys.RENDER_API_KEY)
     except RenderAPIError as exc:
         if ignore_not_found and exc.status_code == 404:
-            return
-        raise
+            return True
+        logger.warning(
+            warning_message,
+            error_type=type(exc).__name__,
+            status_code=exc.status_code,
+        )
+        return False
+    except httpx.HTTPError as exc:
+        logger.warning(
+            warning_message,
+            error_type=type(exc).__name__,
+            status_code=None,
+        )
+        return False
+    return True
 
 
 def _clear_pending_bootstrap_deploy() -> None:
@@ -55,20 +73,14 @@ def _prepare_bootstrap_state(
     with get_db_session() as session:
         db_client = DBClient(session)
         existing_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
-        pending_deploy = db_client.get_system_setting(RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING)
         if existing_cipher:
-            if pending_deploy != "1":
+            if db_client.get_system_setting(RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING) != "1":
                 return False
-            try:
-                _delete_plaintext_render_key(client, ignore_not_found=True)
-            except (RenderAPIError, httpx.HTTPError) as exc:
-                logger.warning(
-                    "Failed to clean up plaintext RENDER_API_KEY during pending bootstrap retry",
-                    error_type=type(exc).__name__,
-                    status_code=getattr(exc, "status_code", None),
-                )
-                return False
-            return True
+            return _try_delete_plaintext(
+                client,
+                ignore_not_found=True,
+                warning_message="Failed to clean up plaintext RENDER_API_KEY during pending bootstrap retry",
+            )
 
         store_render_key(session, render_api_key, vela_api_key)
         session.flush()
@@ -77,15 +89,12 @@ def _prepare_bootstrap_state(
             logger.warning("Failed to verify encrypted Render API key round-trip; aborting bootstrap.")
             return False
 
-        try:
-            _delete_plaintext_render_key(client, ignore_not_found=False)
-        except (RenderAPIError, httpx.HTTPError) as exc:
+        if not _try_delete_plaintext(
+            client,
+            ignore_not_found=False,
+            warning_message="Failed to remove plaintext RENDER_API_KEY from Render; keeping env var for retry",
+        ):
             session.rollback()
-            logger.warning(
-                "Failed to remove plaintext RENDER_API_KEY from Render; keeping env var for retry",
-                error_type=type(exc).__name__,
-                status_code=getattr(exc, "status_code", None),
-            )
             return False
 
         db_client.set_system_setting(RENDER_BOOTSTRAP_PENDING_DEPLOY_SETTING, "1")
