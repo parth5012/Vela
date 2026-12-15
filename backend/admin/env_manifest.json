@@ -1,0 +1,212 @@
+[
+  {
+    "key": "GOOGLE_API_KEY",
+    "label": "Gemini API Key",
+    "help": "Primary Gemini LLM and embedding API key. Obtain from Google AI Studio: https://aistudio.google.com/apikey",
+    "category": "Core",
+    "required": true,
+    "secret": true,
+    "validation": "non_empty",
+    "default": null
+  },
+  {
+    "key": "VELA_API_KEY",
+    "label": "Vela API Key",
+    "help": "Shared secret used to authenticate the mobile app and /admin dashboard. Generate with: openssl rand -hex 32",
+    "category": "Core",
+    "required": true,
+    "secret": true,
+    "validation": "non_empty",
+    "default": null
+  },
+  {
+    "key": "DATABASE_URL",
+    "label": "Database URL",
+    "help": "PostgreSQL connection URI (postgresql:// or postgres://) from Neon, Supabase, or local Postgres.",
+    "category": "Database",
+    "required": true,
+    "secret": true,
+    "validation": "postgres_url",
+    "default": null
+  },
+  {
+    "key": "SUPABASE_URL",
+    "label": "Supabase Project URL",
+    "help": "Optional Supabase project URL (https://<project>.supabase.co) for Supabase-specific features.",
+    "category": "Database",
+    "required": false,
+    "secret": false,
+    "validation": "url",
+    "default": null
+  },
+  {
+    "key": "SUPABASE_SERVICE_ROLE_KEY",
+    "label": "Supabase Service Role Key",
+    "help": "Optional Supabase service role key from Supabase Dashboard -> Project Settings -> API.",
+    "category": "Database",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "TAVILY_API_KEY",
+    "label": "Tavily API Key",
+    "help": "API key for web search tool (free tier available at https://tavily.com).",
+    "category": "External tools",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "E2B_API_KEY",
+    "label": "E2B API Key",
+    "help": "API key for sandboxed code execution tool (obtain at https://e2b.dev).",
+    "category": "External tools",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GITHUB_TOKEN",
+    "label": "GitHub Personal Access Token",
+    "help": "GitHub token for code-related tools (create at https://github.com/settings/tokens).",
+    "category": "External tools",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "TELEGRAM_BOT_TOKEN",
+    "label": "Telegram Bot Token",
+    "help": "Bot token for the Telegram chat gateway (obtain from @BotFather on Telegram).",
+    "category": "Gateways",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "DISCORD_BOT_TOKEN",
+    "label": "Discord Bot Token",
+    "help": "Bot token for the Discord chat gateway (Discord Developer Portal -> Bot -> Reset Token).",
+    "category": "Gateways",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GOOGLE_CLIENT_ID",
+    "label": "Google OAuth Client ID",
+    "help": "OAuth 2.0 Client ID for Gmail and Calendar integration (Google Cloud Console -> APIs & Services -> Credentials).",
+    "category": "Google OAuth",
+    "required": false,
+    "secret": false,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GOOGLE_CLIENT_SECRET",
+    "label": "Google OAuth Client Secret",
+    "help": "OAuth 2.0 Client Secret paired with Google Client ID from Google Cloud Console.",
+    "category": "Google OAuth",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GOOGLE_REDIRECT_URI",
+    "label": "Google OAuth Redirect URI",
+    "help": "OAuth callback URL registered in Google Cloud Console (use your backend URL + /oauth/callback in production).",
+    "category": "Google OAuth",
+    "required": false,
+    "secret": false,
+    "validation": "url",
+    "default": "http://localhost:8000/oauth/callback"
+  },
+  {
+    "key": "GOOGLE_REFRESH_TOKEN",
+    "label": "Google Refresh Token",
+    "help": "Optional global Google OAuth refresh token for saving to Google Drive without per-user OAuth.",
+    "category": "Google OAuth",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GOOGLE_DRIVE_FOLDER_ID",
+    "label": "Google Drive Folder ID",
+    "help": "Optional target Google Drive folder ID for Drive exports.",
+    "category": "Google OAuth",
+    "required": false,
+    "secret": false,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "GROQ_API_KEY",
+    "label": "Groq API Key",
+    "help": "Fallback LLM provider API key for Groq (obtain at https://console.groq.com/keys).",
+    "category": "LLM fallbacks",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "OPENROUTER_API_KEY",
+    "label": "OpenRouter API Key",
+    "help": "Fallback multi-model LLM API key for OpenRouter (obtain at https://openrouter.ai/keys).",
+    "category": "LLM fallbacks",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "COHERE_API_KEY",
+    "label": "Cohere API Key",
+    "help": "Fallback LLM provider API key for Cohere (obtain at https://dashboard.cohere.com/api-keys).",
+    "category": "LLM fallbacks",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "VOYAGE_API_KEY",
+    "label": "Voyage AI API Key",
+    "help": "Fallback embedding provider API key for Voyage AI (obtain at https://www.voyageai.com/).",
+    "category": "Embeddings",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "JINA_API_KEY",
+    "label": "Jina API Key",
+    "help": "Fallback embedding provider API key for Jina (obtain at https://jina.ai/).",
+    "category": "Embeddings",
+    "required": false,
+    "secret": true,
+    "validation": "string",
+    "default": null
+  },
+  {
+    "key": "FCM_SERVICE_ACCOUNT_JSON",
+    "label": "FCM Service Account JSON",
+    "help": "Single-line Firebase service-account JSON for FCM push (Firebase Console -> Project Settings -> Service accounts).",
+    "category": "Push",
+    "required": false,
+    "secret": true,
+    "validation": "json",
+    "default": null
+  }
+]
