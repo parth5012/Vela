@@ -476,27 +476,104 @@ def test_bootstrap_render_key_retries_failed_redeploy_on_next_boot(
     assert len(fake_render_api.deploy_calls) == 2
 
 
-def test_render_key_replace_returns_409_while_vela_rotation_pending(
-    admin_client, auth_headers, fake_render_api
+def test_render_key_replace_recovers_from_revoked_key_and_preserves_rotation(
+    admin_client, auth_headers, fake_render_api, isolated_db, monkeypatch
 ) -> None:
     _seed_render_key(admin_client, auth_headers)
+    rotated_key = "rotated-key-recovery-test"
 
     rotate_resp = admin_client.put(
         "/admin/api/settings",
-        json={"values": [{"key": "VELA_API_KEY", "value": "rotated-key-conflict-test"}]},
+        json={"values": [{"key": "VELA_API_KEY", "value": rotated_key}]},
         headers=auth_headers,
     )
     assert rotate_resp.status_code == 200
 
-    replace_resp = admin_client.put(
+    replacement_render_key = "rnd-replacement-key"
+    fake_render_api.expected_api_key = replacement_render_key
+
+    assert admin_client.get("/admin/api/settings", headers=auth_headers).status_code == 502
+    assert admin_client.post("/admin/api/apply", headers=auth_headers).status_code == 502
+
+    bad_replace_resp = admin_client.put(
         "/admin/api/render-key",
-        json={"render_api_key": "rnd-replacement-key"},
+        json={"render_api_key": "rnd-wrong-replacement"},
         headers=auth_headers,
     )
-    assert replace_resp.status_code == 409
+    assert bad_replace_resp.status_code == 502
 
-    apply_resp = admin_client.post("/admin/api/apply", headers=auth_headers)
-    assert apply_resp.status_code == 200
+    replace_resp = admin_client.put(
+        "/admin/api/render-key",
+        json={"render_api_key": replacement_render_key},
+        headers=auth_headers,
+    )
+    assert replace_resp.status_code == 200
+
+    from admin.crypto import decrypt
+
+    with isolated_db.session() as session:
+        db_client = DBClient(session)
+        primary_cipher = db_client.get_system_setting("render_api_key_encrypted")
+        pending_cipher = db_client.get_system_setting("render_api_key_pending_rotation")
+        assert primary_cipher is not None
+        assert pending_cipher is not None
+        assert decrypt(primary_cipher, rotated_key) == replacement_render_key
+        assert decrypt(pending_cipher, VELA_KEY) == replacement_render_key
+
+    assert admin_client.get("/admin/api/settings", headers=auth_headers).status_code == 200
+    assert admin_client.post("/admin/api/apply", headers=auth_headers).status_code == 200
+
+    monkeypatch.setenv("VELA_API_KEY", rotated_key)
+    post_restart_resp = admin_client.get(
+        "/admin/api/settings",
+        headers={"Authorization": f"Bearer {rotated_key}"},
+    )
+    assert post_restart_resp.status_code == 200
+    with isolated_db.session() as session:
+        assert DBClient(session).get_system_setting("render_api_key_pending_rotation") is None
+
+
+def test_render_key_replace_during_pending_rotation_supports_subsequent_revert(
+    admin_client, auth_headers, fake_render_api, isolated_db
+) -> None:
+    _seed_render_key(admin_client, auth_headers)
+    rotated_key = "rotated-key-before-revert"
+
+    assert (
+        admin_client.put(
+            "/admin/api/settings",
+            json={"values": [{"key": "VELA_API_KEY", "value": rotated_key}]},
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
+
+    replacement_render_key = "rnd-replacement-before-revert"
+    fake_render_api.expected_api_key = replacement_render_key
+    assert (
+        admin_client.put(
+            "/admin/api/render-key",
+            json={"render_api_key": replacement_render_key},
+            headers=auth_headers,
+        ).status_code
+        == 200
+    )
+
+    revert_resp = admin_client.put(
+        "/admin/api/settings",
+        json={"values": [{"key": "VELA_API_KEY", "value": VELA_KEY}]},
+        headers=auth_headers,
+    )
+    assert revert_resp.status_code == 200
+
+    from admin.crypto import decrypt
+
+    with isolated_db.session() as session:
+        db_client = DBClient(session)
+        primary_cipher = db_client.get_system_setting("render_api_key_encrypted")
+        assert primary_cipher is not None
+        assert decrypt(primary_cipher, VELA_KEY) == replacement_render_key
+        assert db_client.get_system_setting("render_api_key_pending_rotation") is None
 
 
 def test_put_settings_blocks_missing_required_env_var_and_strips_whitespace(
