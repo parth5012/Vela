@@ -264,15 +264,22 @@ def _extract_deploy_payload(
 
 
 def _reencrypt_on_vela_key_rotation(
+    session: Session,
     db_client: DBClient,
     items: list[SettingValueItem],
     current_vela_key: str,
 ) -> None:
-    new_vela_key: str | None = None
-    for item in items:
-        if item.key == env_keys.VELA_API_KEY and item.value.strip():
-            new_vela_key = item.value
-    if not new_vela_key or new_vela_key == current_vela_key:
+    new_vela_key = next(
+        (item.value for item in items if item.key == env_keys.VELA_API_KEY and item.value.strip()),
+        None,
+    )
+    if not new_vela_key:
+        return
+    if new_vela_key == current_vela_key:
+        pending_cipher = db_client.get_system_setting(RENDER_API_KEY_PENDING_ROTATION_SETTING)
+        if pending_cipher:
+            db_client.set_system_setting(RENDER_API_KEY_SETTING, pending_cipher)
+            _clear_pending_rotation(session)
         return
     stored_cipher = db_client.get_system_setting(RENDER_API_KEY_SETTING)
     if not stored_cipher:
@@ -348,7 +355,7 @@ def update_admin_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
         except RenderAPIError as exc:
             raise _map_render_error(exc, "updating environment variables") from exc
 
-        _reencrypt_on_vela_key_rotation(db_client, payload.values, current_vela_key)
+        _reencrypt_on_vela_key_rotation(session, db_client, payload.values, current_vela_key)
         updated_keys = [item.key for item in payload.values]
         pending_keys = _append_pending_keys(db_client, updated_keys)
 
