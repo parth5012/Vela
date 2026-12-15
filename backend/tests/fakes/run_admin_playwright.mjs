@@ -71,12 +71,14 @@ async function runRenderFlow(page, baseUrl, apiKey) {
   const googleInput = googleRow.locator("input").first();
   assert.equal(await googleInput.getAttribute("type"), "password", "Secret input must default to type=password");
 
-  const revealBtn = googleRow
-    .locator('button[aria-label*="reveal" i], button[aria-label*="show" i], button:has-text("Show"), button:has-text("Reveal")')
+  const toggleMaskBtn = googleRow
+    .locator(
+      'button[aria-label*="reveal" i], button[aria-label*="show" i], button[aria-label*="hide" i], button:has-text("Show"), button:has-text("Reveal"), button:has-text("Hide")'
+    )
     .first();
-  await revealBtn.click();
+  await toggleMaskBtn.click();
   assert.equal(await googleInput.getAttribute("type"), "text", "Reveal toggle should show secret input");
-  await revealBtn.click();
+  await toggleMaskBtn.click();
   assert.equal(await googleInput.getAttribute("type"), "password", "Second click should re-mask secret input");
 
   const connectBox = page.locator('[data-testid="connect-app-box"], #connect-app-box').first();
