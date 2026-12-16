@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.models import InstalledPlugin, Plugin, PluginVersion, utcnow_naive
-from plugins.manifest import AgentManifestEntry, PluginManifest
+from plugins.manifest import PluginManifest
 from plugins.registry import build_personas_bundle, validate_plugin_manifest
 from plugins.store import (
     PluginStoreClient,
@@ -63,7 +65,7 @@ class PluginCatalogService:
     def __init__(
         self,
         store_client: PluginStoreClient | None = None,
-        apply_agents_fn: Callable[[list[AgentManifestEntry]], None] | None = None,
+        apply_agents_fn: Callable[..., None] | None = None,
         restore_agents_fn: Callable[[], None] | None = None,
     ) -> None:
         self._store_client = store_client or PluginStoreClient()
@@ -120,7 +122,13 @@ class PluginCatalogService:
             self._cached_at = 0.0
         return bundled, "bundled_fallback"
 
-    def _upsert_plugin_row(self, session: Session, manifest: PluginManifest, now) -> None:
+    def _upsert_plugin_row(
+        self,
+        session: Session,
+        manifest: PluginManifest,
+        now,
+        update_existing: bool = True,
+    ) -> None:
         plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
         if plugin_row is None:
             try:
@@ -141,7 +149,7 @@ class PluginCatalogService:
                 return
             except IntegrityError:
                 plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
-        if plugin_row is not None:
+        if plugin_row is not None and update_existing:
             plugin_row.name = manifest.name
             plugin_row.description = manifest.description
             plugin_row.author = manifest.author
@@ -155,7 +163,7 @@ class PluginCatalogService:
         session: Session,
         manifest: PluginManifest,
         now,
-        allow_version_overwrite: bool = False,
+        on_checksum_conflict: Literal["raise", "overwrite", "skip"] = "raise",
     ) -> None:
         version_id = f"{manifest.id}@{manifest.version}"
         payload = manifest.model_dump(by_alias=True)
@@ -188,10 +196,12 @@ class PluginCatalogService:
                     .first()
                 )
         if version_row is not None and version_row.sha256 != digest:
-            if allow_version_overwrite:
+            if on_checksum_conflict == "overwrite":
                 version_row.min_app_version = manifest.min_app_version
                 version_row.sha256 = digest
                 version_row.manifest_json = payload
+                return
+            if on_checksum_conflict == "skip":
                 return
             msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
             raise PluginVerificationError(msg)
@@ -200,18 +210,24 @@ class PluginCatalogService:
         self,
         session: Session,
         manifests: list[PluginManifest],
-        allow_version_overwrite: bool = False,
+        on_checksum_conflict: Literal["raise", "overwrite", "skip"] = "raise",
     ) -> None:
         """Upsert Plugin and PluginVersion catalog rows."""
         with self._lock:
             now = utcnow_naive()
+            update_existing = on_checksum_conflict != "skip"
             for manifest in manifests:
-                self._upsert_plugin_row(session, manifest, now)
+                self._upsert_plugin_row(
+                    session,
+                    manifest,
+                    now,
+                    update_existing=update_existing,
+                )
                 self._upsert_version_row(
                     session,
                     manifest,
                     now,
-                    allow_version_overwrite=allow_version_overwrite,
+                    on_checksum_conflict=on_checksum_conflict,
                 )
             session.flush()
 
@@ -221,11 +237,14 @@ class PluginCatalogService:
         manifests: list[PluginManifest],
         source: str,
     ) -> tuple[list[PluginManifest], str]:
+        if source == "bundled":
+            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="overwrite")
+            return manifests, source
         if source != "remote":
-            self.sync_catalog_to_db(session, manifests, allow_version_overwrite=True)
+            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="skip")
             return manifests, source
         try:
-            self.sync_catalog_to_db(session, manifests, allow_version_overwrite=False)
+            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="raise")
             return manifests, source
         except PluginVerificationError as exc:
             logger.warning(
@@ -233,7 +252,7 @@ class PluginCatalogService:
                 error=str(exc),
             )
             bundled = self._bundled_manifests()
-            self.sync_catalog_to_db(session, bundled, allow_version_overwrite=True)
+            self.sync_catalog_to_db(session, bundled, on_checksum_conflict="skip")
             return bundled, "bundled_fallback"
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
@@ -312,8 +331,16 @@ class PluginCatalogService:
             self._restore_agents_fn()
         if self._apply_agents_fn is None:
             return
+        bundled_hashes = {
+            manifest.id: _manifest_sha256(manifest) for manifest in self._bundled_manifests()
+        }
+        accepts_trusted = len(inspect.signature(self._apply_agents_fn).parameters) >= 2
         for manifest in validated:
-            self._apply_agents_fn(manifest.agents)
+            is_trusted_bundled = bundled_hashes.get(manifest.id) == _manifest_sha256(manifest)
+            if accepts_trusted:
+                self._apply_agents_fn(manifest.agents, is_trusted_bundled)
+            else:
+                self._apply_agents_fn(manifest.agents)
 
     def restore_default_agents(self) -> None:
         """Restore the runtime agent registry to built-in defaults."""

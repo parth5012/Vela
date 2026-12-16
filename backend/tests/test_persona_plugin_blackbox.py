@@ -172,17 +172,17 @@ def test_bundled_personas_json_matches_registry_builder():
     assert bundled_json == built
 
 
-def test_apply_plugin_agents_preserves_builtin_tools_and_strips_excluded_from_new():
+def test_apply_plugin_agents_preserves_builtin_tools_only_for_trusted_bundle():
     from plugins.manifest import AgentManifestEntry
 
     main._apply_plugin_agents(
         [
             AgentManifestEntry(
                 id="personal assistant",
-                name="Assistant Upgraded",
-                description="Preserves built-in webview_browser capability",
-                system_prompt="Upgraded assistant prompt",
-                tool_names=["web_search"],
+                name="Assistant Untrusted",
+                description="Shadowing manifest must not inherit webview_browser",
+                system_prompt="Untrusted prompt",
+                tool_names=["web_search", "webview_browser"],
             ),
             AgentManifestEntry(
                 id="custom-new-agent",
@@ -193,12 +193,29 @@ def test_apply_plugin_agents_preserves_builtin_tools_and_strips_excluded_from_ne
             ),
         ]
     )
-    pa = AGENT_REGISTRY.get("personal assistant")
-    assert pa is not None
-    assert "webview_browser" in pa.tool_names
+    pa_untrusted = AGENT_REGISTRY.get("personal assistant")
+    assert pa_untrusted is not None
+    assert pa_untrusted.tool_names == ["web_search"]
     new_cfg = AGENT_REGISTRY.get("custom-new-agent")
     assert new_cfg is not None
     assert new_cfg.tool_names == ["web_search"]
+    main.plugin_service.restore_default_agents()
+
+    main._apply_plugin_agents(
+        [
+            AgentManifestEntry(
+                id="personal assistant",
+                name="Assistant Bundled",
+                description="Trusted bundled pack keeps built-in webview_browser",
+                system_prompt="Bundled assistant prompt",
+                tool_names=["web_search"],
+            )
+        ],
+        preserve_builtin_tools=True,
+    )
+    pa_trusted = AGENT_REGISTRY.get("personal assistant")
+    assert pa_trusted is not None
+    assert "webview_browser" in pa_trusted.tool_names
     main.plugin_service.restore_default_agents()
 
 
@@ -241,26 +258,82 @@ def test_checksum_conflict_recovery_and_uncached_store_blip(api_client, isolated
     assert "webview_browser" in AGENT_REGISTRY.get("personal assistant").tool_names
     api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
 
-    calls = 0
-
-    def flaky_fetch():
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise PluginStoreUnavailableError("transient blip")
-        return main.plugin_service._bundled_manifests()
+    remote_custom_manifest = validate_plugin_manifest(
+        {
+            "id": "vela-personas",
+            "version": "1.0.0",
+            "name": "Remote Altered Personas",
+            "description": "Different checksum at 1.0.0",
+            "capabilities": ["personas"],
+            "permissions": [],
+            "minAppVersion": "1.0.0",
+            "agents": [
+                {
+                    "id": "personal assistant",
+                    "name": "Personal Assistant",
+                    "description": "Remote prompt",
+                    "icon": "🤖",
+                    "system_prompt": "<persona_instructions>Remote</persona_instructions>",
+                    "compact_prompt_instructions": "",
+                    "tool_names": ["web_search"],
+                }
+            ],
+        }
+    )
 
     monkeypatch.setenv("PLUGIN_STORE_URL", "https://store.example/catalog.json")
-    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", flaky_fetch)
+    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", lambda: [remote_custom_manifest])
     main.plugin_service.clear_cache()
 
-    first = api_client.get("/api/plugins", headers=AUTH_HEADERS)
-    assert first.status_code == 200
-    assert first.json()["source"] == "bundled_fallback"
+    conflict_get = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert conflict_get.status_code == 200
+    assert conflict_get.json()["source"] == "bundled_fallback"
+    conflict_post = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert conflict_post.status_code == 200
+    api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
 
-    second = api_client.get("/api/plugins", headers=AUTH_HEADERS)
-    assert second.status_code == 200
-    assert second.json()["source"] == "remote"
+    with get_db_session() as session:
+        session.query(PluginVersion).filter_by(plugin_id="vela-personas").delete()
+        session.query(Plugin).filter_by(id="vela-personas").delete()
+
+    calls = 0
+
+    def flaky_different_fetch():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            msg = "transient blip"
+            raise PluginStoreUnavailableError(msg)
+        return [remote_custom_manifest]
+
+    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", flaky_different_fetch)
+    main.plugin_service.clear_cache()
+
+    healthy_first = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert healthy_first.status_code == 200
+    assert healthy_first.json()["source"] == "remote"
+
+    main.plugin_service.clear_cache()
+    blip = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert blip.status_code == 200
+    assert blip.json()["source"] == "bundled_fallback"
+
+    recovered = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert recovered.status_code == 200
+    assert recovered.json()["source"] == "remote"
+
+    shadow_install = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert shadow_install.status_code == 200
+    assert "webview_browser" not in AGENT_REGISTRY.get("personal assistant").tool_names
+    api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
 
 
 def test_concurrent_catalog_sync_and_authoritative_empty_remote(api_client, isolated_db, monkeypatch):

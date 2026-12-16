@@ -574,12 +574,15 @@ def list_threads():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _apply_plugin_agents(entries: list[AgentManifestEntry]) -> None:
+def _apply_plugin_agents(
+    entries: list[AgentManifestEntry],
+    preserve_builtin_tools: bool = False,
+) -> None:
     from plugins.registry import ALLOWED_PLUGIN_TOOLS
 
     for entry in entries:
         existing = AGENT_REGISTRY.get(entry.id)
-        if existing is not None:
+        if preserve_builtin_tools and existing is not None:
             tool_names = list(existing.tool_names)
         else:
             tool_names = [name for name in entry.tool_names if name in ALLOWED_PLUGIN_TOOLS]
