@@ -201,8 +201,14 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         return;
       }
       const parsedCatalog = parseCatalogResponse(catalogRaw);
-      const installedList = Array.isArray(installedRaw)
-        ? (installedRaw as InstalledPluginSummary[])
+      const installedList: InstalledPluginSummary[] = Array.isArray(installedRaw)
+        ? installedRaw.flatMap((entry) => {
+            try {
+              return [parseInstalledResponse(entry)];
+            } catch {
+              return [];
+            }
+          })
         : [];
       const localRows = await listInstalledPlugins();
       const localOwnedById = new Map(
@@ -232,8 +238,17 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         set({ loading: false });
         return;
       }
+      const localRows = await listInstalledPlugins();
+      if (mutationGeneration !== startGen) {
+        set({ loading: false });
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Failed to load plugins';
-      set({ loading: false, error: message });
+      set({
+        installed: localRows.map(fromDbRecord),
+        loading: false,
+        error: message,
+      });
     }
   },
 
@@ -247,13 +262,30 @@ export const usePluginStore = create<PluginState>((set, get) => ({
     mutationGeneration += 1;
     set({ busyPluginId: pluginId, error: null });
     try {
+      const currentEntry = get().installed.find((item) => item.plugin_id === pluginId);
+      const localRows = await listInstalledPlugins();
+      const localEntry = localRows.find((row) => row.plugin_id === pluginId);
+      const priorOwnedIds =
+        currentEntry?.owned_agent_ids ??
+        (localEntry ? parseInstalledManifestPayload(localEntry.manifest_json).ownedAgentIds : []);
+      const knownPluginOwnedIds = Array.from(
+        new Set([
+          ...get().installed.flatMap((item) => item.owned_agent_ids ?? []),
+          ...localRows.flatMap((row) => parseInstalledManifestPayload(row.manifest_json).ownedAgentIds),
+        ])
+      );
+
       const raw = await fetchJson(`${creds.baseUrl}/api/plugins/installed`, {
         method: 'POST',
         headers: buildAuthHeaders(creds.apiKey),
         body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
       });
       const installedEntry = parseInstalledResponse(raw);
-      const ownedAgentIds = await installPluginAgents(installedEntry.agents);
+      const ownedAgentIds = await installPluginAgents(
+        installedEntry.agents,
+        priorOwnedIds,
+        knownPluginOwnedIds
+      );
       const now = new Date().toISOString();
       await upsertInstalledPlugin({
         plugin_id: installedEntry.plugin_id,
@@ -309,7 +341,23 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       const localOwnedIds = localRecord
         ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
         : [];
-      const ownedAgentIds = currentInstalled?.owned_agent_ids ?? localOwnedIds;
+      const fallbackRemoteIds = (currentInstalled?.agents ?? []).map((agent) => agent.id);
+      const ownedAgentIds =
+        currentInstalled?.owned_agent_ids ??
+        (localRecord ? localOwnedIds : fallbackRemoteIds);
+
+      const remainingInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
+      const remainingLocal = localRows.filter((row) => row.plugin_id !== pluginId);
+      const protectedSet = new Set<string>();
+      for (const item of remainingInstalled) {
+        for (const agent of item.agents) protectedSet.add(agent.id);
+        for (const ownedId of item.owned_agent_ids ?? []) protectedSet.add(ownedId);
+      }
+      for (const row of remainingLocal) {
+        const parsed = parseInstalledManifestPayload(row.manifest_json);
+        for (const agent of parsed.agents) protectedSet.add(agent.id);
+        for (const ownedId of parsed.ownedAgentIds) protectedSet.add(ownedId);
+      }
 
       await fetchJson(
         `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}`,
@@ -320,14 +368,19 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         true
       );
       await removeInstalledPlugin(pluginId);
-      await restoreAgentsAfterPluginUninstall(ownedAgentIds);
+      await restoreAgentsAfterPluginUninstall(ownedAgentIds, Array.from(protectedSet));
+      for (const survivor of remainingInstalled) {
+        if (survivor.agents.length > 0) {
+          await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+        }
+      }
       try {
         const refreshedPersonas = await fetchJson(`${creds.baseUrl}/chat/personas`, {
           method: 'GET',
           headers: buildAuthHeaders(creds.apiKey),
         });
         if (Array.isArray(refreshedPersonas)) {
-          await overlayRemoteAgents(refreshedPersonas);
+          await overlayRemoteAgents(refreshedPersonas, { preserveCustomNonPreset: true });
         }
       } catch (refreshError) {
         console.warn('[usePluginStore] Persona refresh skipped after uninstall:', refreshError);

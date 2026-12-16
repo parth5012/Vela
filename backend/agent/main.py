@@ -575,14 +575,17 @@ def list_threads():
 
 
 def _apply_plugin_agents(entries: list[AgentManifestEntry]) -> None:
+    from plugins.registry import ALLOWED_PLUGIN_TOOLS
+
     for entry in entries:
         existing = AGENT_REGISTRY.get(entry.id)
         if entry.tool_names:
-            tool_names = list(entry.tool_names)
+            raw_tools = entry.tool_names
         elif existing is not None:
-            tool_names = list(existing.tool_names)
+            raw_tools = existing.tool_names
         else:
-            tool_names = []
+            raw_tools = []
+        tool_names = [name for name in raw_tools if name in ALLOWED_PLUGIN_TOOLS]
         AGENT_REGISTRY.register(
             AgentConfig(
                 identifier=entry.id,
@@ -608,8 +611,15 @@ class PluginInstallRequest(BaseModel):
 
 
 def _publish_committed_plugins() -> None:
-    with get_db_session() as session:
-        plugin_service.sync_installed_agents(session)
+    from sqlalchemy.exc import SQLAlchemyError
+
+    previous_snapshot = AGENT_REGISTRY.capture_snapshot()
+    try:
+        with get_db_session() as session:
+            plugin_service.sync_installed_agents(session)
+    except (SQLAlchemyError, RuntimeError, ValueError, OSError) as exc:
+        AGENT_REGISTRY.restore_snapshot(previous_snapshot)
+        logger.error("Failed to publish committed plugins to runtime registry", error=str(exc))
 
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
@@ -627,8 +637,9 @@ def list_personas():
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
 def list_plugins(refresh: bool = Query(False)):
-    with get_db_session() as session:
-        return plugin_service.list_plugins(session, force_refresh=refresh)
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            return plugin_service.list_plugins(session, force_refresh=refresh)
 
 
 @app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
@@ -690,8 +701,9 @@ def uninstall_plugin_query_route(plugin_id: str = Query(...)):
 
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
 def get_plugin_detail(plugin_id: str):
-    with get_db_session() as session:
-        item = plugin_service.get_plugin(session, plugin_id)
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            item = plugin_service.get_plugin(session, plugin_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Plugin not found")
     return item

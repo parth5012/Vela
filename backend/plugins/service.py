@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.models import InstalledPlugin, Plugin, PluginVersion, utcnow_naive
@@ -70,12 +72,14 @@ class PluginCatalogService:
         self._cached_manifests: list[PluginManifest] | None = None
         self._cached_source: str = "bundled"
         self._cached_at: float = 0.0
+        self._lock = threading.RLock()
 
     def clear_cache(self) -> None:
         """Invalidate the in-memory remote catalog TTL cache."""
-        self._cached_manifests = None
-        self._cached_source = "bundled"
-        self._cached_at = 0.0
+        with self._lock:
+            self._cached_manifests = None
+            self._cached_source = "bundled"
+            self._cached_at = 0.0
 
     def _bundled_manifests(self) -> list[PluginManifest]:
         if BUNDLED_PERSONAS_PATH.is_file():
@@ -91,85 +95,115 @@ class PluginCatalogService:
 
         now = time.monotonic()
         ttl = self._store_client.cache_ttl_seconds
-        if (
-            not force_refresh
-            and self._cached_manifests is not None
-            and self._cached_source == "remote"
-            and (now - self._cached_at) < ttl
-        ):
-            return self._cached_manifests, self._cached_source
+        with self._lock:
+            if (
+                not force_refresh
+                and self._cached_manifests is not None
+                and self._cached_source in ("remote", "bundled_fallback")
+                and (now - self._cached_at) < ttl
+            ):
+                return list(self._cached_manifests), self._cached_source
 
         try:
             remote = self._store_client.fetch_remote_catalog()
-            if remote:
-                self._cached_manifests = remote
+            with self._lock:
+                self._cached_manifests = list(remote)
                 self._cached_source = "remote"
-                self._cached_at = now
-                return remote, "remote"
+                self._cached_at = time.monotonic()
+            return remote, "remote"
         except (PluginStoreUnavailableError, PluginVerificationError) as exc:
             logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
 
-        self._cached_manifests = None
-        self._cached_source = "bundled_fallback"
-        self._cached_at = 0.0
+        with self._lock:
+            self._cached_manifests = list(bundled)
+            self._cached_source = "bundled_fallback"
+            self._cached_at = time.monotonic()
         return bundled, "bundled_fallback"
+
+    def _upsert_plugin_row(self, session: Session, manifest: PluginManifest, now) -> None:
+        plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
+        if plugin_row is None:
+            try:
+                with session.begin_nested():
+                    plugin_row = Plugin(
+                        id=manifest.id,
+                        name=manifest.name,
+                        description=manifest.description,
+                        author=manifest.author,
+                        latest_version=manifest.version,
+                        capabilities=list(manifest.capabilities),
+                        permissions=list(manifest.permissions),
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    session.add(plugin_row)
+                    session.flush()
+                return
+            except IntegrityError:
+                plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
+        if plugin_row is not None:
+            plugin_row.name = manifest.name
+            plugin_row.description = manifest.description
+            plugin_row.author = manifest.author
+            plugin_row.latest_version = manifest.version
+            plugin_row.capabilities = list(manifest.capabilities)
+            plugin_row.permissions = list(manifest.permissions)
+            plugin_row.updated_at = now
+
+    def _upsert_version_row(self, session: Session, manifest: PluginManifest, now) -> None:
+        version_id = f"{manifest.id}@{manifest.version}"
+        payload = manifest.model_dump(by_alias=True)
+        digest = _manifest_sha256(manifest)
+        version_row = (
+            session.query(PluginVersion)
+            .filter_by(plugin_id=manifest.id, version=manifest.version)
+            .first()
+        )
+        if version_row is None:
+            try:
+                with session.begin_nested():
+                    session.add(
+                        PluginVersion(
+                            id=version_id,
+                            plugin_id=manifest.id,
+                            version=manifest.version,
+                            min_app_version=manifest.min_app_version,
+                            sha256=digest,
+                            manifest_json=payload,
+                            created_at=now,
+                        )
+                    )
+                    session.flush()
+                return
+            except IntegrityError:
+                version_row = (
+                    session.query(PluginVersion)
+                    .filter_by(plugin_id=manifest.id, version=manifest.version)
+                    .first()
+                )
+        if version_row is not None and version_row.sha256 != digest:
+            msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
+            raise PluginVerificationError(msg)
 
     def sync_catalog_to_db(self, session: Session, manifests: list[PluginManifest]) -> None:
         """Upsert Plugin and PluginVersion catalog rows."""
-        now = utcnow_naive()
-        for manifest in manifests:
-            plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
-            if plugin_row is None:
-                plugin_row = Plugin(
-                    id=manifest.id,
-                    name=manifest.name,
-                    description=manifest.description,
-                    author=manifest.author,
-                    latest_version=manifest.version,
-                    capabilities=list(manifest.capabilities),
-                    permissions=list(manifest.permissions),
-                    created_at=now,
-                    updated_at=now,
-                )
-                session.add(plugin_row)
-            else:
-                plugin_row.name = manifest.name
-                plugin_row.description = manifest.description
-                plugin_row.author = manifest.author
-                plugin_row.latest_version = manifest.version
-                plugin_row.capabilities = list(manifest.capabilities)
-                plugin_row.permissions = list(manifest.permissions)
-                plugin_row.updated_at = now
-
-            version_id = f"{manifest.id}@{manifest.version}"
-            version_row = (
-                session.query(PluginVersion)
-                .filter_by(plugin_id=manifest.id, version=manifest.version)
-                .first()
-            )
-            payload = manifest.model_dump(by_alias=True)
-            digest = _manifest_sha256(manifest)
-            if version_row is None:
-                session.add(
-                    PluginVersion(
-                        id=version_id,
-                        plugin_id=manifest.id,
-                        version=manifest.version,
-                        min_app_version=manifest.min_app_version,
-                        sha256=digest,
-                        manifest_json=payload,
-                        created_at=now,
-                    )
-                )
-            elif version_row.sha256 != digest:
-                msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
-                raise PluginVerificationError(msg)
-        session.flush()
+        with self._lock:
+            now = utcnow_naive()
+            for manifest in manifests:
+                self._upsert_plugin_row(session, manifest, now)
+                self._upsert_version_row(session, manifest, now)
+            session.flush()
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
         """Return catalog plugins annotated with local installation state."""
         manifests, source = self.get_catalog_manifests(force_refresh=force_refresh)
-        self.sync_catalog_to_db(session, manifests)
+        try:
+            self.sync_catalog_to_db(session, manifests)
+        except PluginVerificationError as exc:
+            logger.warning("Remote catalog sync verification failed; using bundled fallback", error=str(exc))
+            manifests = self._bundled_manifests()
+            source = "bundled_fallback"
+            self.sync_catalog_to_db(session, manifests)
         installed_by_id = {
             row.plugin_id: row for row in session.query(InstalledPlugin).all()
         }
@@ -201,11 +235,15 @@ class PluginCatalogService:
         plugin_id: str,
         version: str | None,
     ) -> PluginManifest:
-        manifests, _ = self.get_catalog_manifests()
+        manifests, source = self.get_catalog_manifests()
         self.sync_catalog_to_db(session, manifests)
         for manifest in manifests:
             if manifest.id == plugin_id and (version is None or manifest.version == version):
                 return manifest
+
+        if source == "remote":
+            msg = f"Plugin '{plugin_id}' not found in catalog"
+            raise PluginNotFoundError(msg)
 
         query = session.query(PluginVersion).filter_by(plugin_id=plugin_id)
         if version is not None:
@@ -218,18 +256,27 @@ class PluginCatalogService:
 
     def sync_installed_agents(self, session: Session) -> None:
         """Restore default agents and overlay all enabled installed plugins."""
-        if self._restore_agents_fn is not None:
-            self._restore_agents_fn()
-        if self._apply_agents_fn is None:
-            return
         rows = (
             session.query(InstalledPlugin)
             .filter_by(enabled=True)
             .order_by(InstalledPlugin.installed_at.asc())
             .all()
         )
+        validated: list[PluginManifest] = []
         for row in rows:
-            manifest = validate_plugin_manifest(row.manifest_json)
+            try:
+                validated.append(validate_plugin_manifest(row.manifest_json))
+            except ValueError as exc:
+                logger.warning(
+                    "Skipping invalid installed plugin manifest during runtime sync",
+                    plugin_id=row.plugin_id,
+                    error=str(exc),
+                )
+        if self._restore_agents_fn is not None:
+            self._restore_agents_fn()
+        if self._apply_agents_fn is None:
+            return
+        for manifest in validated:
             self._apply_agents_fn(manifest.agents)
 
     def restore_default_agents(self) -> None:

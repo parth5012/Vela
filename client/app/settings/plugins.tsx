@@ -11,19 +11,22 @@ import { CatalogPlugin, usePluginStore } from '../../store/usePluginStore';
 
 function PluginDetailCard({
   plugin,
-  busy,
+  loading,
+  disabled,
   onClose,
   onInstall,
   onUninstall,
 }: {
   plugin: CatalogPlugin;
-  busy: boolean;
+  loading: boolean;
+  disabled: boolean;
   onClose: () => void;
   onInstall: (pluginId: string) => void;
   onUninstall: (pluginId: string) => void;
 }) {
   const { colors, sizes } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
+  const displayVersion = plugin.installed ? plugin.installed_version || plugin.version : plugin.version;
   const handlePress = () => {
     if (plugin.installed) {
       onUninstall(plugin.id);
@@ -40,7 +43,7 @@ function PluginDetailCard({
             {plugin.name}
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
-            {`v${plugin.version} · ${plugin.installed ? 'Installed' : 'Available'}`}
+            {`v${displayVersion} · ${plugin.installed ? 'Installed' : 'Available'}`}
           </Text>
         </View>
         <Pressable onPress={onClose} hitSlop={10}>
@@ -69,8 +72,8 @@ function PluginDetailCard({
 
       <PrimaryButton
         label={actionLabel}
-        loading={busy}
-        disabled={busy}
+        loading={loading}
+        disabled={disabled}
         onPress={handlePress}
       />
     </Card>
@@ -173,7 +176,8 @@ export default function PluginsScreen() {
       {selectedPlugin ? (
         <PluginDetailCard
           plugin={selectedPlugin}
-          busy={busyPluginId === selectedPlugin.id}
+          loading={busyPluginId === selectedPlugin.id}
+          disabled={busyPluginId !== null}
           onClose={() => setSelectedId(null)}
           onInstall={triggerInstall}
           onUninstall={triggerUninstall}
@@ -193,7 +197,7 @@ export default function PluginsScreen() {
             <PluginRow
               key={plugin.id}
               plugin={plugin}
-              busy={busyPluginId === plugin.id}
+              busy={busyPluginId !== null}
               onSelect={setSelectedId}
               onInstall={triggerInstall}
               onUninstall={triggerUninstall}
@@ -222,7 +226,7 @@ export default function PluginsScreen() {
               </Text>
               <Pressable
                 testID={`installed-uninstall-${item.plugin_id}`}
-                disabled={busyPluginId === item.plugin_id}
+                disabled={busyPluginId !== null}
                 onPress={() => triggerUninstall(item.plugin_id)}
                 style={[
                   styles.badgeButton,

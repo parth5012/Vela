@@ -43,9 +43,9 @@ class AgentRegistry:
         """Register an agent configuration."""
         self._agents[config.identifier] = config
 
-    def snapshot_defaults(self) -> None:
-        """Capture the current registered agents as the built-in default set."""
-        self._default_snapshot = [
+    def capture_snapshot(self) -> list[AgentConfig]:
+        """Return a deep-copied snapshot of all currently registered agents."""
+        return [
             AgentConfig(
                 identifier=cfg.identifier,
                 display_name=cfg.display_name,
@@ -57,10 +57,8 @@ class AgentRegistry:
             for cfg in self._agents.values()
         ]
 
-    def restore_defaults(self) -> None:
-        """Restore the registry to its built-in default snapshot."""
-        if not self._default_snapshot:
-            return
+    def restore_snapshot(self, snapshot: list[AgentConfig]) -> None:
+        """Restore the registry state from a previously captured snapshot."""
         self._agents = {
             cfg.identifier: AgentConfig(
                 identifier=cfg.identifier,
@@ -70,8 +68,18 @@ class AgentRegistry:
                 compact_prompt_instructions=cfg.compact_prompt_instructions,
                 tool_names=list(cfg.tool_names),
             )
-            for cfg in self._default_snapshot
+            for cfg in snapshot
         }
+
+    def snapshot_defaults(self) -> None:
+        """Capture the current registered agents as the built-in default set."""
+        self._default_snapshot = self.capture_snapshot()
+
+    def restore_defaults(self) -> None:
+        """Restore the registry to its built-in default snapshot."""
+        if not self._default_snapshot:
+            return
+        self.restore_snapshot(self._default_snapshot)
 
     def get(self, identifier: str) -> Optional[AgentConfig]:
         """Look up an agent by identifier. Returns None if not found."""

@@ -97,6 +97,11 @@ def test_manifest_rejects_malformed_duplicate_ids_and_excluded_tools(fixture_man
     with pytest.raises(ValueError, match="at least one allowed tool"):
         validate_plugin_manifest(empty_tools_new_agent)
 
+    empty_tools_preset = copy.deepcopy(fixture_manifest)
+    empty_tools_preset["agents"][0]["tool_names"] = []
+    with pytest.raises(ValueError, match="at least one allowed tool"):
+        validate_plugin_manifest(empty_tools_preset)
+
     overlength_id = copy.deepcopy(fixture_manifest)
     overlength_id["id"] = "p" * 121
     with pytest.raises(ValueError):
@@ -155,3 +160,54 @@ def test_install_applies_agent_configs_and_uninstall_restores_defaults(api_clien
     assert "research-mentor" not in restored_by_id
     assert restored_by_id["teacher"]["name"] == default_teacher_name
     assert AGENT_REGISTRY.get("teacher").prompt_instructions == default_teacher_prompt
+
+
+def test_bundled_personas_json_matches_registry_builder():
+    bundled_json = json.loads(main.plugin_service._bundled_manifests()[0].model_dump_json(by_alias=True))
+    disk_path = Path(main.plugin_service._bundled_manifests.__globals__["BUNDLED_PERSONAS_PATH"])
+    assert disk_path.is_file()
+    on_disk = json.loads(disk_path.read_text(encoding="utf-8"))
+    built = build_personas_bundle().model_dump(by_alias=True)
+    assert on_disk == built
+    assert bundled_json == built
+
+
+def test_apply_plugin_agents_defensively_strips_excluded_tools_even_if_empty():
+    from plugins.manifest import AgentManifestEntry
+
+    main._apply_plugin_agents(
+        [
+            AgentManifestEntry(
+                id="teacher",
+                name="Teacher Direct",
+                description="Direct call without manifest validation",
+                system_prompt="Direct prompt",
+                tool_names=[],
+            )
+        ]
+    )
+    cfg = AGENT_REGISTRY.get("teacher")
+    assert cfg is not None
+    assert "webview_browser" not in cfg.tool_names
+    main.plugin_service.restore_default_agents()
+
+
+def test_concurrent_catalog_sync_and_authoritative_empty_remote(api_client, isolated_db, monkeypatch):
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(api_client.get, "/api/plugins", headers=AUTH_HEADERS) for _ in range(4)]
+        responses = [f.result() for f in futures]
+    assert all(r.status_code == 200 for r in responses)
+
+    monkeypatch.setattr(main.plugin_service, "get_catalog_manifests", lambda force_refresh=False: ([], "remote"))
+    empty_resp = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {"source": "remote", "plugins": []}
+
+    revoked_install = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert revoked_install.status_code == 404

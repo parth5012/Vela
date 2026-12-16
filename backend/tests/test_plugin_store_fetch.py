@@ -279,3 +279,14 @@ def test_store_rejects_duplicate_ids_cross_origin_redirects_and_bad_urls():
             with pytest.raises(PluginVerificationError, match="origin"):
                 client.fetch_remote_catalog()
             assert other_server.requested_paths == []
+
+    oversized_routes = {
+        "/plugins/catalog.json": b"x" * (2 * 1024 * 1024 + 64),
+    }
+    with _FakeStoreServer(oversized_routes) as server:
+        client = PluginStoreClient(
+            store_url=f"{server.base_url}/plugins/catalog.json",
+            public_key_b64=pub_b64,
+        )
+        with pytest.raises(PluginVerificationError, match="exceeds"):
+            client.fetch_remote_catalog()

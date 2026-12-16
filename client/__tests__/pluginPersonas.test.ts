@@ -5,6 +5,7 @@ import { overlayRemoteAgents, getCachedAgents } from '../db/agentRepository';
 import { PRESET_AGENTS } from '../utils/seedAgents';
 import { usePluginStore } from '../store/usePluginStore';
 import { useConfigStore } from '../store/useConfigStore';
+import { useChatStore } from '../store/useChatStore';
 import PluginsScreen from '../app/settings/plugins';
 
 const mockBack = jest.fn();
@@ -279,13 +280,31 @@ describe('PLG-01 personas plugin client contract', () => {
         return makeJsonResponse({ detail: 'Not found' }, false, 404);
       }
       if (url.endsWith('/chat/personas') && method === 'GET') {
-        return makeJsonResponse({ detail: 'offline' }, false, 503);
+        return makeJsonResponse([
+          {
+            id: customId,
+            name: 'Server Tried Overwrite Custom',
+            description: 'Must not overwrite client custom row',
+          },
+        ]);
       }
       return makeJsonResponse({}, false, 404);
     });
 
     await usePluginStore.getState().loadCatalog();
     await usePluginStore.getState().installPlugin('vela-personas');
+
+    useChatStore.setState({
+      threads: [
+        {
+          id: 'thread-plugin-agent',
+          title: 'Mentor Chat',
+          agent: 'research-mentor',
+          messages: [],
+          updatedAt: Date.now(),
+        } as any,
+      ],
+    });
 
     const installedCustom = getCachedAgents().find((a) => a.id === customId)!;
     expect(installedCustom.name).toBe('My Custom Mentor');
@@ -304,9 +323,101 @@ describe('PLG-01 personas plugin client contract', () => {
     expect(getCachedAgents().find((a) => a.id === customId)!.system_prompt).toBe(
       'Keep custom mentor intact'
     );
+    expect(getCachedAgents().find((a) => a.id === customId)!.name).toBe('My Custom Mentor');
+    const repointedThread = useChatStore
+      .getState()
+      .threads.find((t) => t.id === 'thread-plugin-agent')!;
+    expect(repointedThread.agent).not.toBe('research-mentor');
     const expectedTeacher = PRESET_AGENTS.find((a) => a.id === 'teacher')!;
     const restoredTeacher = getCachedAgents().find((a) => a.id === 'teacher')!;
     expect(restoredTeacher.system_prompt).toBe(expectedTeacher.system_prompt);
+  });
+
+  it('retains owned_agent_ids on v1->v2 upgrade and protects shared agents across plugins', async () => {
+    let installVersion = '1.0.0';
+    let packBInstalled = false;
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse(SAMPLE_CATALOG_RESPONSE);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (body.plugin_id === 'pack-a') {
+          return makeJsonResponse({
+            plugin_id: 'pack-a',
+            version: installVersion,
+            enabled: true,
+            agents: [
+              {
+                id: 'shared-scholar',
+                name: installVersion === '1.0.0' ? 'Scholar v1' : 'Scholar v2',
+                system_prompt: `Prompt ${installVersion}`,
+              },
+            ],
+          });
+        }
+        packBInstalled = true;
+        return makeJsonResponse({
+          plugin_id: 'pack-b',
+          version: '1.0.0',
+          enabled: true,
+          agents: [
+            {
+              id: 'shared-scholar',
+              name: 'Scholar B',
+              system_prompt: 'Prompt B',
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/plugins/installed/') && method === 'DELETE') {
+        return makeJsonResponse({ status: 'uninstalled' });
+      }
+      return makeJsonResponse([]);
+    });
+
+    await usePluginStore.getState().installPlugin('pack-a');
+    expect(getCachedAgents().find((a) => a.id === 'shared-scholar')?.name).toBe('Scholar v1');
+
+    installVersion = '2.0.0';
+    await usePluginStore.getState().installPlugin('pack-a', '2.0.0');
+    expect(getCachedAgents().find((a) => a.id === 'shared-scholar')?.name).toBe('Scholar v2');
+    const packAEntry = usePluginStore.getState().installed.find((p) => p.plugin_id === 'pack-a')!;
+    expect(packAEntry.owned_agent_ids).toEqual(['shared-scholar']);
+
+    await usePluginStore.getState().installPlugin('pack-b');
+    expect(packBInstalled).toBe(true);
+
+    await usePluginStore.getState().uninstallPlugin('pack-a');
+    expect(getCachedAgents().some((a) => a.id === 'shared-scholar')).toBe(true);
+
+    await usePluginStore.getState().uninstallPlugin('pack-b');
+    expect(getCachedAgents().some((a) => a.id === 'shared-scholar')).toBe(false);
+  });
+
+  it('hydrates installed plugins from local storage when server fetch fails offline', async () => {
+    const repo = require('../db/pluginRepository');
+    const spy = jest.spyOn(repo, 'listInstalledPlugins').mockResolvedValueOnce([
+      {
+        plugin_id: 'offline-pack',
+        version: '1.0.0',
+        manifest_json: JSON.stringify({ agents: [], owned_agent_ids: ['offline-agent'] }),
+        enabled: true,
+        installed_at: '2026-12-16T00:00:00Z',
+        updated_at: '2026-12-16T00:00:00Z',
+      },
+    ]);
+    mockFetchWithTimeout.mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await usePluginStore.getState().loadCatalog();
+
+    expect(usePluginStore.getState().error).toContain('Network unavailable');
+    expect(usePluginStore.getState().installed.map((p) => p.plugin_id)).toEqual(['offline-pack']);
+    spy.mockRestore();
   });
 
   it('renders Uninstall action for installed-only plugins removed from catalog', async () => {

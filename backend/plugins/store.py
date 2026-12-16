@@ -17,6 +17,8 @@ from plugins.manifest import CatalogEntry, PluginManifest, SignedPluginCatalog
 from plugins.registry import validate_plugin_manifest
 from utils import config, env_keys
 
+MAX_FETCH_BYTES = 2 * 1024 * 1024
+
 
 class PluginVerificationError(ValueError):
     """Raised when catalog signature, manifest checksum, or schema verification fails."""
@@ -63,7 +65,7 @@ def _verify_catalog_signature(raw_catalog: dict, public_key_b64: str) -> SignedP
 
 def _parse_and_verify_manifest(entry: CatalogEntry, raw_bytes: bytes) -> PluginManifest:
     digest = hashlib.sha256(raw_bytes).hexdigest()
-    if digest != entry.sha256:
+    if digest != entry.sha256.lower():
         msg = f"Manifest checksum mismatch for '{entry.id}@{entry.version}'"
         raise PluginVerificationError(msg)
     try:
@@ -128,32 +130,56 @@ class PluginStoreClient:
             msg = f"Redirect or manifest URL '{candidate_url}' must share origin with store"
             raise PluginVerificationError(msg)
 
+    def _read_limited_bytes(self, response: httpx.Response, current_url: str) -> bytes:
+        content_length = response.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared = int(content_length)
+            except ValueError:
+                declared = 0
+            if declared > MAX_FETCH_BYTES:
+                msg = f"Plugin store response for {current_url} exceeds {MAX_FETCH_BYTES} bytes"
+                raise PluginVerificationError(msg)
+        chunks = bytearray()
+        for chunk in response.iter_bytes():
+            chunks.extend(chunk)
+            if len(chunks) > MAX_FETCH_BYTES:
+                msg = f"Plugin store response for {current_url} exceeds {MAX_FETCH_BYTES} bytes"
+                raise PluginVerificationError(msg)
+        return bytes(chunks)
+
+    def _single_hop_get(self, client: httpx.Client, current_url: str) -> tuple[str | None, bytes | None]:
+        try:
+            with client.stream("GET", current_url) as response:
+                if response.is_redirect:
+                    location = response.headers.get("location")
+                    if not location:
+                        msg = f"Redirect missing Location header for {current_url}"
+                        raise PluginStoreUnavailableError(msg)
+                    return location, None
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPError as exc:
+                    msg = f"Plugin store request failed for {current_url}: {exc}"
+                    raise PluginStoreUnavailableError(msg) from exc
+                return None, self._read_limited_bytes(response, current_url)
+        except httpx.HTTPError as exc:
+            msg = f"Plugin store request failed for {current_url}: {exc}"
+            raise PluginStoreUnavailableError(msg) from exc
+
     def _fetch_bytes(self, client: httpx.Client, url: str, store_origin) -> bytes:
         current_url = url
         for _ in range(6):
             self._assert_same_origin(store_origin, current_url)
-            try:
-                response = client.get(current_url)
-            except httpx.HTTPError as exc:
-                msg = f"Plugin store request failed for {current_url}: {exc}"
-                raise PluginStoreUnavailableError(msg) from exc
-            if response.is_redirect:
-                location = response.headers.get("location")
-                if not location:
-                    msg = f"Redirect missing Location header for {current_url}"
-                    raise PluginStoreUnavailableError(msg)
+            location, body = self._single_hop_get(client, current_url)
+            if location is not None:
                 try:
                     current_url = urljoin(current_url, location)
                 except ValueError as exc:
                     msg = f"Malformed redirect URL '{location}': {exc}"
                     raise PluginVerificationError(msg) from exc
                 continue
-            try:
-                response.raise_for_status()
-            except httpx.HTTPError as exc:
-                msg = f"Plugin store request failed for {current_url}: {exc}"
-                raise PluginStoreUnavailableError(msg) from exc
-            return response.content
+            return body if body is not None else b""
         msg = f"Too many redirects fetching plugin store URL {url}"
         raise PluginStoreUnavailableError(msg)
 
