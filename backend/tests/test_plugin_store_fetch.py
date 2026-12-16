@@ -55,17 +55,30 @@ def _build_signed_store_payloads(manifest: dict, private_key: Ed25519PrivateKey)
 
 
 class _FakeStoreServer:
-    def __init__(self, routes: dict[str, bytes]):
+    def __init__(self, routes: dict[str, bytes | tuple[int, dict[str, str], bytes]]):
         self.routes = routes
+        self.requested_paths: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                payload = outer.routes.get(self.path)
-                if payload is None:
+                outer.requested_paths.append(self.path)
+                entry = outer.routes.get(self.path)
+                if entry is None:
                     self.send_response(404)
                     self.end_headers()
                     return
+                if isinstance(entry, tuple):
+                    status_code, headers, payload = entry
+                    self.send_response(status_code)
+                    for key, value in headers.items():
+                        self.send_header(key, value)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    if payload:
+                        self.wfile.write(payload)
+                    return
+                payload = entry
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -196,3 +209,73 @@ def test_client_never_calls_plugin_store_directly():
                 if pattern.search(text):
                     violations.append(f"{file_path.relative_to(CLIENT_DIR)} matched {pattern.pattern}")
     assert not violations, "Client must never call store directly:\n" + "\n".join(violations)
+
+
+def _sign_catalog_payload(catalog_body: dict, private_key: Ed25519PrivateKey) -> bytes:
+    signature = base64.b64encode(private_key.sign(_canonical_catalog_bytes(catalog_body))).decode("ascii")
+    return json.dumps({**catalog_body, "signature": signature}).encode("utf-8")
+
+
+def test_store_rejects_duplicate_ids_cross_origin_redirects_and_bad_urls():
+    manifest = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    priv, pub_b64 = _keypair_b64()
+    manifest_bytes = json.dumps(manifest, sort_keys=True).encode("utf-8")
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+    entry = {
+        "id": manifest["id"],
+        "version": manifest["version"],
+        "name": manifest["name"],
+        "description": manifest["description"],
+        "capabilities": manifest["capabilities"],
+        "permissions": manifest["permissions"],
+        "minAppVersion": manifest["minAppVersion"],
+        "manifest_url": f"manifests/{manifest['id']}/{manifest['version']}.json",
+        "sha256": manifest_sha,
+    }
+    duplicate_catalog = {
+        "version": 1,
+        "generatedAt": "2026-12-15T00:00:00Z",
+        "plugins": [entry, copy.deepcopy(entry)],
+    }
+    duplicate_bytes = _sign_catalog_payload(duplicate_catalog, priv)
+    with _FakeStoreServer({"/plugins/catalog.json": duplicate_bytes}) as server:
+        client = PluginStoreClient(
+            store_url=f"{server.base_url}/plugins/catalog.json",
+            public_key_b64=pub_b64,
+        )
+        with pytest.raises(PluginVerificationError, match="duplicate plugin id"):
+            client.fetch_remote_catalog()
+
+    bad_url_catalog = {
+        "version": 1,
+        "generatedAt": "2026-12-15T00:00:00Z",
+        "plugins": [{**entry, "manifest_url": "http://["}],
+    }
+    bad_url_bytes = _sign_catalog_payload(bad_url_catalog, priv)
+    with _FakeStoreServer({"/plugins/catalog.json": bad_url_bytes}) as server:
+        client = PluginStoreClient(
+            store_url=f"{server.base_url}/plugins/catalog.json",
+            public_key_b64=pub_b64,
+        )
+        with pytest.raises(PluginVerificationError, match="Malformed manifest URL"):
+            client.fetch_remote_catalog()
+
+    valid_catalog_bytes, _ = _build_signed_store_payloads(manifest, priv)
+    with _FakeStoreServer({"/evil-target.json": manifest_bytes}) as other_server:
+        routes = {
+            "/plugins/catalog.json": valid_catalog_bytes,
+            f"/plugins/manifests/{manifest['id']}/{manifest['version']}.json": (
+                302,
+                {"Location": f"{other_server.base_url}/evil-target.json"},
+                b"",
+            ),
+        }
+        with _FakeStoreServer(routes) as server:
+            client = PluginStoreClient(
+                store_url=f"{server.base_url}/plugins/catalog.json",
+                public_key_b64=pub_b64,
+            )
+            with pytest.raises(PluginVerificationError, match="origin"):
+                client.fetch_remote_catalog()
+            assert other_server.requested_paths == []

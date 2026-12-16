@@ -92,6 +92,21 @@ def test_manifest_rejects_malformed_duplicate_ids_and_excluded_tools(fixture_man
     with pytest.raises(ValueError):
         validate_plugin_manifest(malformed)
 
+    empty_tools_new_agent = copy.deepcopy(fixture_manifest)
+    empty_tools_new_agent["agents"][1]["tool_names"] = []
+    with pytest.raises(ValueError, match="at least one allowed tool"):
+        validate_plugin_manifest(empty_tools_new_agent)
+
+    overlength_id = copy.deepcopy(fixture_manifest)
+    overlength_id["id"] = "p" * 121
+    with pytest.raises(ValueError):
+        validate_plugin_manifest(overlength_id)
+
+    overlength_name = copy.deepcopy(fixture_manifest)
+    overlength_name["name"] = "N" * 201
+    with pytest.raises(ValueError):
+        validate_plugin_manifest(overlength_name)
+
 
 def test_install_applies_agent_configs_and_uninstall_restores_defaults(api_client, fixture_manifest, monkeypatch):
     default_teacher = AGENT_REGISTRY.get("teacher")

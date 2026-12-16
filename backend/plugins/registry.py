@@ -53,6 +53,13 @@ IMAGE_CREATOR_BUNDLE_ENTRY = AgentManifestEntry(
 
 
 def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[str]) -> None:
+    if not agent.tool_names:
+        from agent.registry import AGENT_REGISTRY
+
+        if AGENT_REGISTRY.get(agent.id) is None:
+            msg = f"Plugin agent '{agent.id}' must declare at least one allowed tool"
+            raise ValueError(msg)
+        return
     for tool_name in agent.tool_names:
         if tool_name in EXCLUDED_PLUGIN_TOOLS:
             msg = f"Tool '{tool_name}' is excluded from plugin manifests"

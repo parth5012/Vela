@@ -494,8 +494,9 @@ async def lifespan(app: FastAPI):
         logger.warning("Render API key bootstrap failed during startup", error=str(exc))
 
     try:
-        with get_db_session() as session:
-            plugin_service.sync_installed_agents(session)
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                plugin_service.sync_installed_agents(session)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Installed plugin sync failed during startup", error=str(exc))
 
@@ -598,11 +599,17 @@ plugin_service = PluginCatalogService(
     apply_agents_fn=_apply_plugin_agents,
     restore_agents_fn=AGENT_REGISTRY.restore_defaults,
 )
+_plugin_lifecycle_lock = threading.RLock()
 
 
 class PluginInstallRequest(BaseModel):
     plugin_id: str
     version: Optional[str] = None
+
+
+def _publish_committed_plugins() -> None:
+    with get_db_session() as session:
+        plugin_service.sync_installed_agents(session)
 
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
@@ -633,12 +640,16 @@ def list_installed_plugins():
 @app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
 def install_plugin_route(payload: PluginInstallRequest):
     try:
-        with get_db_session() as session:
-            return plugin_service.install_plugin(
-                session,
-                plugin_id=payload.plugin_id,
-                version=payload.version,
-            )
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                installed = plugin_service.install_plugin(
+                    session,
+                    plugin_id=payload.plugin_id,
+                    version=payload.version,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return installed
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -648,8 +659,15 @@ def install_plugin_route(payload: PluginInstallRequest):
 @app.delete("/api/plugins/installed/{plugin_id}", dependencies=[Depends(verify_api_key)])
 def uninstall_plugin_route(plugin_id: str):
     try:
-        with get_db_session() as session:
-            return plugin_service.uninstall_plugin(session, plugin_id)
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -657,8 +675,15 @@ def uninstall_plugin_route(plugin_id: str):
 @app.delete("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
 def uninstall_plugin_query_route(plugin_id: str = Query(...)):
     try:
-        with get_db_session() as session:
-            return plugin_service.uninstall_plugin(session, plugin_id)
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

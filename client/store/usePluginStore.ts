@@ -3,6 +3,7 @@ import { useConfigStore } from './useConfigStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { normalizeBaseUrl } from '../utils/url';
 import {
+  installPluginAgents,
   overlayRemoteAgents,
   restoreAgentsAfterPluginUninstall,
 } from '../db/agentRepository';
@@ -44,6 +45,7 @@ export interface InstalledPluginSummary {
   installed_at?: string | null;
   updated_at?: string | null;
   agents: PluginAgentEntry[];
+  owned_agent_ids?: string[];
 }
 
 interface PluginState {
@@ -60,6 +62,7 @@ interface PluginState {
 }
 
 const REQUEST_TIMEOUT_MS = 15000;
+let mutationGeneration = 0;
 
 function getServerCredentials(): { baseUrl: string; apiKey: string } | null {
   const { apiUrl, apiKey } = useConfigStore.getState();
@@ -95,34 +98,67 @@ function parseCatalogResponse(raw: unknown): {
   return { source: null, plugins: [] };
 }
 
-function parseInstalledAgents(manifestJson: string): PluginAgentEntry[] {
+function parseInstalledManifestPayload(manifestJson: string): {
+  agents: PluginAgentEntry[];
+  ownedAgentIds: string[];
+} {
   try {
     const parsed: unknown = JSON.parse(manifestJson);
-    if (isObjectRecord(parsed) && Array.isArray(parsed.agents)) {
-      return parsed.agents as PluginAgentEntry[];
+    if (isObjectRecord(parsed)) {
+      const agents = Array.isArray(parsed.agents) ? (parsed.agents as PluginAgentEntry[]) : [];
+      const ownedAgentIds = Array.isArray(parsed.owned_agent_ids)
+        ? parsed.owned_agent_ids.filter((id): id is string => typeof id === 'string')
+        : [];
+      return { agents, ownedAgentIds };
     }
   } catch {
-    return [];
+    return { agents: [], ownedAgentIds: [] };
   }
-  return [];
+  return { agents: [], ownedAgentIds: [] };
 }
 
 function fromDbRecord(record: InstalledPluginRecord): InstalledPluginSummary {
+  const { agents, ownedAgentIds } = parseInstalledManifestPayload(record.manifest_json);
   return {
     plugin_id: record.plugin_id,
     version: record.version,
     enabled: record.enabled,
     installed_at: record.installed_at,
     updated_at: record.updated_at,
-    agents: parseInstalledAgents(record.manifest_json),
+    agents,
+    owned_agent_ids: ownedAgentIds,
+  };
+}
+
+function parseInstalledResponse(raw: unknown): InstalledPluginSummary {
+  if (
+    !isObjectRecord(raw) ||
+    typeof raw.plugin_id !== 'string' ||
+    !raw.plugin_id.trim() ||
+    typeof raw.version !== 'string' ||
+    !raw.version.trim()
+  ) {
+    throw new Error('Invalid plugin install response from server');
+  }
+  return {
+    plugin_id: raw.plugin_id,
+    version: raw.version,
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+    installed_at: typeof raw.installed_at === 'string' ? raw.installed_at : null,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
+    agents: Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [],
   };
 }
 
 async function fetchJson(
   url: string,
-  options: RequestInit
+  options: RequestInit,
+  allowNotFound = false
 ): Promise<unknown> {
   const response = await fetchWithTimeout(url, options, REQUEST_TIMEOUT_MS);
+  if (allowNotFound && response.status === 404) {
+    return { status: 'not_found' };
+  }
   if (!response.ok) {
     throw new Error(`Plugin request failed (${response.status})`);
   }
@@ -138,9 +174,12 @@ export const usePluginStore = create<PluginState>((set, get) => ({
   error: null,
 
   loadCatalog: async (refresh = false) => {
+    if (get().loading) return;
+    const startGen = mutationGeneration;
     const creds = getServerCredentials();
     if (!creds) {
       const localRows = await listInstalledPlugins();
+      if (mutationGeneration !== startGen) return;
       set({
         installed: localRows.map(fromDbRecord),
         loading: false,
@@ -157,23 +196,42 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         fetchJson(`${creds.baseUrl}/api/plugins${query}`, { method: 'GET', headers }),
         fetchJson(`${creds.baseUrl}/api/plugins/installed`, { method: 'GET', headers }),
       ]);
+      if (mutationGeneration !== startGen) {
+        set({ loading: false });
+        return;
+      }
       const parsedCatalog = parseCatalogResponse(catalogRaw);
       const installedList = Array.isArray(installedRaw)
         ? (installedRaw as InstalledPluginSummary[])
         : [];
-      const installedIds = new Set(installedList.map((item) => item.plugin_id));
+      const localRows = await listInstalledPlugins();
+      const localOwnedById = new Map(
+        localRows.map((row) => [
+          row.plugin_id,
+          parseInstalledManifestPayload(row.manifest_json).ownedAgentIds,
+        ])
+      );
+      const mergedInstalled = installedList.map((item) => ({
+        ...item,
+        owned_agent_ids: localOwnedById.get(item.plugin_id) ?? item.owned_agent_ids,
+      }));
+      const installedIds = new Set(mergedInstalled.map((item) => item.plugin_id));
       const syncedCatalog = parsedCatalog.plugins.map((item) => ({
         ...item,
         installed: item.installed || installedIds.has(item.id),
       }));
       set({
         catalog: syncedCatalog,
-        installed: installedList,
+        installed: mergedInstalled,
         source: parsedCatalog.source,
         loading: false,
         error: null,
       });
     } catch (err) {
+      if (mutationGeneration !== startGen) {
+        set({ loading: false });
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Failed to load plugins';
       set({ loading: false, error: message });
     }
@@ -186,6 +244,7 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       set({ error: 'Server connection required to install plugins' });
       return;
     }
+    mutationGeneration += 1;
     set({ busyPluginId: pluginId, error: null });
     try {
       const raw = await fetchJson(`${creds.baseUrl}/api/plugins/installed`, {
@@ -193,28 +252,34 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         headers: buildAuthHeaders(creds.apiKey),
         body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
       });
-      const installedEntry = raw as InstalledPluginSummary;
+      const installedEntry = parseInstalledResponse(raw);
+      const ownedAgentIds = await installPluginAgents(installedEntry.agents);
       const now = new Date().toISOString();
       await upsertInstalledPlugin({
         plugin_id: installedEntry.plugin_id,
         version: installedEntry.version,
-        manifest_json: JSON.stringify({ agents: installedEntry.agents ?? [] }),
+        manifest_json: JSON.stringify({
+          agents: installedEntry.agents,
+          owned_agent_ids: ownedAgentIds,
+        }),
         enabled: true,
         installed_at: installedEntry.installed_at ?? now,
         updated_at: installedEntry.updated_at ?? now,
       });
-      if (Array.isArray(installedEntry.agents) && installedEntry.agents.length > 0) {
-        await overlayRemoteAgents(installedEntry.agents);
-      }
+      const storedSummary: InstalledPluginSummary = {
+        ...installedEntry,
+        owned_agent_ids: ownedAgentIds,
+      };
       const nextInstalled = [
         ...get().installed.filter((item) => item.plugin_id !== pluginId),
-        installedEntry,
+        storedSummary,
       ];
       const nextCatalog = get().catalog.map((item) =>
         item.id === pluginId
           ? { ...item, installed: true, installed_version: installedEntry.version }
           : item
       );
+      mutationGeneration += 1;
       set({
         installed: nextInstalled,
         catalog: nextCatalog,
@@ -222,6 +287,7 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         error: null,
       });
     } catch (err) {
+      mutationGeneration += 1;
       const message = err instanceof Error ? err.message : 'Failed to install plugin';
       set({ busyPluginId: null, error: message });
     }
@@ -234,21 +300,27 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       set({ error: 'Server connection required to uninstall plugins' });
       return;
     }
+    mutationGeneration += 1;
     set({ busyPluginId: pluginId, error: null });
     try {
       const currentInstalled = get().installed.find((item) => item.plugin_id === pluginId);
-      const catalogEntry = get().catalog.find((item) => item.id === pluginId);
-      const pluginAgents = currentInstalled?.agents ?? catalogEntry?.agents ?? [];
+      const localRows = await listInstalledPlugins();
+      const localRecord = localRows.find((row) => row.plugin_id === pluginId);
+      const localOwnedIds = localRecord
+        ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
+        : [];
+      const ownedAgentIds = currentInstalled?.owned_agent_ids ?? localOwnedIds;
 
       await fetchJson(
         `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}`,
         {
           method: 'DELETE',
           headers: buildAuthHeaders(creds.apiKey),
-        }
+        },
+        true
       );
       await removeInstalledPlugin(pluginId);
-      await restoreAgentsAfterPluginUninstall(pluginAgents.map((agent) => agent.id));
+      await restoreAgentsAfterPluginUninstall(ownedAgentIds);
       try {
         const refreshedPersonas = await fetchJson(`${creds.baseUrl}/chat/personas`, {
           method: 'GET',
@@ -257,14 +329,15 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         if (Array.isArray(refreshedPersonas)) {
           await overlayRemoteAgents(refreshedPersonas);
         }
-      } catch {
-        set({ busyPluginId: get().busyPluginId });
+      } catch (refreshError) {
+        console.warn('[usePluginStore] Persona refresh skipped after uninstall:', refreshError);
       }
 
       const nextInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
       const nextCatalog = get().catalog.map((item) =>
         item.id === pluginId ? { ...item, installed: false, installed_version: null } : item
       );
+      mutationGeneration += 1;
       set({
         installed: nextInstalled,
         catalog: nextCatalog,
@@ -272,12 +345,14 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         error: null,
       });
     } catch (err) {
+      mutationGeneration += 1;
       const message = err instanceof Error ? err.message : 'Failed to uninstall plugin';
       set({ busyPluginId: null, error: message });
     }
   },
 
   resetForTest: () => {
+    mutationGeneration = 0;
     set({
       catalog: [],
       installed: [],

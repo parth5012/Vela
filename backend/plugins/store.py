@@ -115,14 +115,47 @@ class PluginStoreClient:
         except ValueError:
             return 300
 
-    def _fetch_bytes(self, client: httpx.Client, url: str) -> bytes:
+    def _assert_same_origin(self, store_origin, candidate_url: str) -> None:
         try:
-            response = client.get(url)
-            response.raise_for_status()
+            target_origin = urlparse(candidate_url)
+        except ValueError as exc:
+            msg = f"Malformed plugin store URL '{candidate_url}': {exc}"
+            raise PluginVerificationError(msg) from exc
+        if (
+            target_origin.scheme != store_origin.scheme
+            or target_origin.netloc != store_origin.netloc
+        ):
+            msg = f"Redirect or manifest URL '{candidate_url}' must share origin with store"
+            raise PluginVerificationError(msg)
+
+    def _fetch_bytes(self, client: httpx.Client, url: str, store_origin) -> bytes:
+        current_url = url
+        for _ in range(6):
+            self._assert_same_origin(store_origin, current_url)
+            try:
+                response = client.get(current_url)
+            except httpx.HTTPError as exc:
+                msg = f"Plugin store request failed for {current_url}: {exc}"
+                raise PluginStoreUnavailableError(msg) from exc
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    msg = f"Redirect missing Location header for {current_url}"
+                    raise PluginStoreUnavailableError(msg)
+                try:
+                    current_url = urljoin(current_url, location)
+                except ValueError as exc:
+                    msg = f"Malformed redirect URL '{location}': {exc}"
+                    raise PluginVerificationError(msg) from exc
+                continue
+            try:
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                msg = f"Plugin store request failed for {current_url}: {exc}"
+                raise PluginStoreUnavailableError(msg) from exc
             return response.content
-        except httpx.HTTPError as exc:
-            msg = f"Plugin store request failed for {url}: {exc}"
-            raise PluginStoreUnavailableError(msg) from exc
+        msg = f"Too many redirects fetching plugin store URL {url}"
+        raise PluginStoreUnavailableError(msg)
 
     def fetch_remote_catalog(self) -> list[PluginManifest]:
         """Fetch, signature-check, checksum-check, and validate remote manifests."""
@@ -130,9 +163,14 @@ class PluginStoreClient:
         if not url:
             msg = "PLUGIN_STORE_URL is not configured"
             raise PluginStoreUnavailableError(msg)
+        try:
+            store_origin = urlparse(url)
+        except ValueError as exc:
+            msg = f"Malformed PLUGIN_STORE_URL '{url}': {exc}"
+            raise PluginVerificationError(msg) from exc
 
-        with httpx.Client(timeout=self._timeout_seconds, follow_redirects=True) as http_client:
-            catalog_bytes = self._fetch_bytes(http_client, url)
+        with httpx.Client(timeout=self._timeout_seconds, follow_redirects=False) as http_client:
+            catalog_bytes = self._fetch_bytes(http_client, url, store_origin)
             try:
                 raw_catalog = json.loads(catalog_bytes.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -144,17 +182,13 @@ class PluginStoreClient:
                 raise PluginVerificationError(msg)
 
             catalog = _verify_catalog_signature(raw_catalog, self.public_key_b64)
-            store_origin = urlparse(url)
             manifests: list[PluginManifest] = []
             for entry in catalog.plugins:
-                manifest_url = urljoin(url, entry.manifest_url)
-                target_origin = urlparse(manifest_url)
-                if (
-                    target_origin.scheme != store_origin.scheme
-                    or target_origin.netloc != store_origin.netloc
-                ):
-                    msg = f"Manifest URL '{manifest_url}' must share origin with store"
-                    raise PluginVerificationError(msg)
-                manifest_bytes = self._fetch_bytes(http_client, manifest_url)
+                try:
+                    manifest_url = urljoin(url, entry.manifest_url)
+                except ValueError as exc:
+                    msg = f"Malformed manifest URL '{entry.manifest_url}': {exc}"
+                    raise PluginVerificationError(msg) from exc
+                manifest_bytes = self._fetch_bytes(http_client, manifest_url, store_origin)
                 manifests.append(_parse_and_verify_manifest(entry, manifest_bytes))
             return manifests

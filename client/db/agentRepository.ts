@@ -3,6 +3,7 @@ import { agents, threads, AgentEntity } from './schema';
 import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
+import { PRESET_AGENTS } from '../utils/seedAgents';
 import {
   Agent,
   DEFAULT_AGENTS,
@@ -273,15 +274,55 @@ export async function refreshAgents(): Promise<Agent[]> {
   return cachedAgents;
 }
 
+export async function installPluginAgents(remote: unknown[]): Promise<string[]> {
+  const patches = (Array.isArray(remote) ? remote : [])
+    .map(normalizeRemoteAgent)
+    .filter((patch): patch is AgentPatch => patch !== null);
+  if (patches.length === 0) return [];
+
+  const local = db ? await listAgents() : getCachedAgents();
+  const localById = new Map(local.map((agent) => [agent.id, agent]));
+  const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
+
+  const safePatches: AgentPatch[] = [];
+  const ownedAgentIds: string[] = [];
+  for (const patch of patches) {
+    const existing = localById.get(patch.id);
+    if (existing && !existing.is_preset) {
+      continue;
+    }
+    safePatches.push(patch);
+    if (!existing && !presetIds.has(patch.id)) {
+      ownedAgentIds.push(patch.id);
+    }
+  }
+
+  if (safePatches.length > 0) {
+    await overlayRemoteAgents(safePatches);
+  }
+  return ownedAgentIds;
+}
+
 export async function restoreAgentsAfterPluginUninstall(
-  pluginAgentIds: string[]
+  ownedAgentIds: string[]
 ): Promise<void> {
-  const defaultIds = new Set(DEFAULT_AGENTS.map((agent) => agent.id));
-  const removableIds = pluginAgentIds.filter((id) => !defaultIds.has(id));
+  const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
+  const removableIds = ownedAgentIds.filter((id) => !presetIds.has(id));
   if (!db) {
     const base = cachedAgents && cachedAgents.length > 0 ? cachedAgents : DEFAULT_AGENTS;
     const filtered = base.filter((agent) => !removableIds.includes(agent.id));
-    cachedAgents = mergeRemoteAgents(filtered, DEFAULT_AGENTS);
+    cachedAgents = mergeRemoteAgents(
+      filtered,
+      PRESET_AGENTS.map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        description: preset.description,
+        icon: preset.icon,
+        system_prompt: preset.system_prompt,
+        compact_prompt_instructions: preset.compact_prompt_instructions,
+        is_preset: true,
+      }))
+    );
     notifyAgentsChanged();
     return;
   }
@@ -290,15 +331,18 @@ export async function restoreAgentsAfterPluginUninstall(
       .delete(agents)
       .where(and(inArray(agents.id, removableIds), eq(agents.is_preset, false)));
   }
+  const now = new Date().toISOString();
   await Promise.all(
-    DEFAULT_AGENTS.map((preset) =>
+    PRESET_AGENTS.map((preset) =>
       db
         .update(agents)
         .set({
           name: preset.name,
-          description: preset.description ?? null,
+          description: preset.description,
           icon: preset.icon,
-          updated_at: new Date().toISOString(),
+          system_prompt: preset.system_prompt,
+          compact_prompt_instructions: preset.compact_prompt_instructions,
+          updated_at: now,
         })
         .where(and(eq(agents.id, preset.id), eq(agents.is_preset, true)))
     )

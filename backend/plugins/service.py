@@ -161,10 +161,9 @@ class PluginCatalogService:
                         created_at=now,
                     )
                 )
-            else:
-                version_row.min_app_version = manifest.min_app_version
-                version_row.sha256 = digest
-                version_row.manifest_json = payload
+            elif version_row.sha256 != digest:
+                msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
+                raise PluginVerificationError(msg)
         session.flush()
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
@@ -243,6 +242,7 @@ class PluginCatalogService:
         session: Session,
         plugin_id: str,
         version: str | None = None,
+        sync_runtime: bool = True,
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
         manifest = self._resolve_manifest_for_install(session, plugin_id, version)
@@ -265,10 +265,16 @@ class PluginCatalogService:
             row.enabled = True
             row.updated_at = now
         session.flush()
-        self.sync_installed_agents(session)
+        if sync_runtime:
+            self.sync_installed_agents(session)
         return _serialize_installed(row)
 
-    def uninstall_plugin(self, session: Session, plugin_id: str) -> dict:
+    def uninstall_plugin(
+        self,
+        session: Session,
+        plugin_id: str,
+        sync_runtime: bool = True,
+    ) -> dict:
         """Uninstall a plugin and restore defaults for non-overlaid agents."""
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
         if row is None:
@@ -276,5 +282,6 @@ class PluginCatalogService:
             raise PluginNotFoundError(msg)
         session.delete(row)
         session.flush()
-        self.sync_installed_agents(session)
+        if sync_runtime:
+            self.sync_installed_agents(session)
         return {"status": "uninstalled", "plugin_id": plugin_id}

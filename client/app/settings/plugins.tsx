@@ -210,9 +210,30 @@ export default function PluginsScreen() {
           </Text>
         ) : (
           installed.map((item) => (
-            <Text key={item.plugin_id} style={{ color: colors.text, fontSize: sizes.sub }}>
-              {`${item.plugin_id} (v${item.version})`}
-            </Text>
+            <View
+              key={item.plugin_id}
+              style={[
+                styles.pluginRow,
+                { borderColor: colors.glassBorder, backgroundColor: colors.card },
+              ]}
+            >
+              <Text style={{ color: colors.text, fontSize: sizes.sub, flex: 1 }}>
+                {`${item.plugin_id} (v${item.version})`}
+              </Text>
+              <Pressable
+                testID={`installed-uninstall-${item.plugin_id}`}
+                disabled={busyPluginId === item.plugin_id}
+                onPress={() => triggerUninstall(item.plugin_id)}
+                style={[
+                  styles.badgeButton,
+                  { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+                ]}
+              >
+                <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600' }}>
+                  Uninstall
+                </Text>
+              </Pressable>
+            </View>
           ))
         )}
       </Card>

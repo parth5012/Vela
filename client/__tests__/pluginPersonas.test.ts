@@ -2,6 +2,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { mergeRemoteAgents, Agent } from '../utils/agents';
 import { overlayRemoteAgents, getCachedAgents } from '../db/agentRepository';
+import { PRESET_AGENTS } from '../utils/seedAgents';
 import { usePluginStore } from '../store/usePluginStore';
 import { useConfigStore } from '../store/useConfigStore';
 import PluginsScreen from '../app/settings/plugins';
@@ -223,5 +224,126 @@ describe('PLG-01 personas plugin client contract', () => {
       .join(' ');
     expect(detailDump).toContain('Bundled Agents (2)');
     expect(detailDump).toContain('Research Mentor');
+    await act(async () => {
+      tree!.unmount();
+    });
+  });
+
+  it('preserves pre-existing custom agent on install and cleans up offline/404 uninstall', async () => {
+    const customId = 'custom-mentor';
+    await overlayRemoteAgents([
+      {
+        id: customId,
+        name: 'My Custom Mentor',
+        icon: '🧪',
+        system_prompt: 'Keep custom mentor intact',
+        description: 'User authored agent',
+        is_preset: false,
+      },
+    ]);
+
+    const collidingCatalog = {
+      source: 'bundled',
+      plugins: [
+        {
+          ...SAMPLE_CATALOG_RESPONSE.plugins[0],
+          agents: [
+            ...SAMPLE_CATALOG_RESPONSE.plugins[0].agents,
+            {
+              id: customId,
+              name: 'Plugin Override',
+              system_prompt: 'Overwrite attempt',
+            },
+          ],
+        },
+      ],
+    };
+
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse(collidingCatalog);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'POST') {
+        return makeJsonResponse({
+          plugin_id: 'vela-personas',
+          version: '1.0.0',
+          enabled: true,
+          agents: collidingCatalog.plugins[0].agents,
+        });
+      }
+      if (url.includes('/api/plugins/installed/vela-personas') && method === 'DELETE') {
+        return makeJsonResponse({ detail: 'Not found' }, false, 404);
+      }
+      if (url.endsWith('/chat/personas') && method === 'GET') {
+        return makeJsonResponse({ detail: 'offline' }, false, 503);
+      }
+      return makeJsonResponse({}, false, 404);
+    });
+
+    await usePluginStore.getState().loadCatalog();
+    await usePluginStore.getState().installPlugin('vela-personas');
+
+    const installedCustom = getCachedAgents().find((a) => a.id === customId)!;
+    expect(installedCustom.name).toBe('My Custom Mentor');
+    expect(installedCustom.system_prompt).toBe('Keep custom mentor intact');
+    expect(getCachedAgents().some((a) => a.id === 'research-mentor')).toBe(true);
+
+    const installedEntry = usePluginStore
+      .getState()
+      .installed.find((item) => item.plugin_id === 'vela-personas')!;
+    expect(installedEntry.owned_agent_ids).toEqual(['research-mentor']);
+
+    await usePluginStore.getState().uninstallPlugin('vela-personas');
+
+    expect(usePluginStore.getState().installed).toHaveLength(0);
+    expect(getCachedAgents().some((a) => a.id === 'research-mentor')).toBe(false);
+    expect(getCachedAgents().find((a) => a.id === customId)!.system_prompt).toBe(
+      'Keep custom mentor intact'
+    );
+    const expectedTeacher = PRESET_AGENTS.find((a) => a.id === 'teacher')!;
+    const restoredTeacher = getCachedAgents().find((a) => a.id === 'teacher')!;
+    expect(restoredTeacher.system_prompt).toBe(expectedTeacher.system_prompt);
+  });
+
+  it('renders Uninstall action for installed-only plugins removed from catalog', async () => {
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse({ source: 'bundled', plugins: [] });
+      }
+      if (url.endsWith('/api/plugins/installed') && method === 'GET') {
+        return makeJsonResponse([
+          {
+            plugin_id: 'retired-pack',
+            version: '0.9.0',
+            enabled: true,
+            agents: [],
+          },
+        ]);
+      }
+      if (url.includes('/api/plugins/installed/retired-pack') && method === 'DELETE') {
+        return makeJsonResponse({ status: 'uninstalled', plugin_id: 'retired-pack' });
+      }
+      return makeJsonResponse([]);
+    });
+
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(React.createElement(PluginsScreen));
+    });
+
+    const uninstallButton = tree!.root.findByProps({ testID: 'installed-uninstall-retired-pack' });
+    expect(uninstallButton).toBeDefined();
+    await act(async () => {
+      uninstallButton.props.onPress();
+    });
+    expect(usePluginStore.getState().installed).toHaveLength(0);
+    await act(async () => {
+      tree!.unmount();
+    });
   });
 });
