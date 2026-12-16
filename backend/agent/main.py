@@ -579,13 +579,10 @@ def _apply_plugin_agents(entries: list[AgentManifestEntry]) -> None:
 
     for entry in entries:
         existing = AGENT_REGISTRY.get(entry.id)
-        if entry.tool_names:
-            raw_tools = entry.tool_names
-        elif existing is not None:
-            raw_tools = existing.tool_names
+        if existing is not None:
+            tool_names = list(existing.tool_names)
         else:
-            raw_tools = []
-        tool_names = [name for name in raw_tools if name in ALLOWED_PLUGIN_TOOLS]
+            tool_names = [name for name in entry.tool_names if name in ALLOWED_PLUGIN_TOOLS]
         AGENT_REGISTRY.register(
             AgentConfig(
                 identifier=entry.id,

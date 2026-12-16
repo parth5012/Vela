@@ -172,24 +172,95 @@ def test_bundled_personas_json_matches_registry_builder():
     assert bundled_json == built
 
 
-def test_apply_plugin_agents_defensively_strips_excluded_tools_even_if_empty():
+def test_apply_plugin_agents_preserves_builtin_tools_and_strips_excluded_from_new():
     from plugins.manifest import AgentManifestEntry
 
     main._apply_plugin_agents(
         [
             AgentManifestEntry(
-                id="teacher",
-                name="Teacher Direct",
+                id="personal assistant",
+                name="Assistant Upgraded",
+                description="Preserves built-in webview_browser capability",
+                system_prompt="Upgraded assistant prompt",
+                tool_names=["web_search"],
+            ),
+            AgentManifestEntry(
+                id="custom-new-agent",
+                name="New Agent Direct",
                 description="Direct call without manifest validation",
                 system_prompt="Direct prompt",
-                tool_names=[],
-            )
+                tool_names=["web_search", "webview_browser"],
+            ),
         ]
     )
-    cfg = AGENT_REGISTRY.get("teacher")
-    assert cfg is not None
-    assert "webview_browser" not in cfg.tool_names
+    pa = AGENT_REGISTRY.get("personal assistant")
+    assert pa is not None
+    assert "webview_browser" in pa.tool_names
+    new_cfg = AGENT_REGISTRY.get("custom-new-agent")
+    assert new_cfg is not None
+    assert new_cfg.tool_names == ["web_search"]
     main.plugin_service.restore_default_agents()
+
+
+def test_checksum_conflict_recovery_and_uncached_store_blip(api_client, isolated_db, monkeypatch):
+    from db.models import Plugin, PluginVersion
+    from db.session import get_db_session
+    from plugins.store import PluginStoreUnavailableError
+
+    with get_db_session() as session:
+        session.add(
+            Plugin(
+                id="vela-personas",
+                name="Vela Personas Pack",
+                description="Seeded stale parent",
+                latest_version="1.0.0",
+            )
+        )
+        session.flush()
+        session.add(
+            PluginVersion(
+                id="vela-personas@1.0.0",
+                plugin_id="vela-personas",
+                version="1.0.0",
+                min_app_version="1.0.0",
+                sha256="0" * 64,
+                manifest_json={},
+            )
+        )
+
+    get_resp = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert get_resp.status_code == 200
+    assert any(p["id"] == "vela-personas" for p in get_resp.json()["plugins"])
+
+    install_resp = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert install_resp.status_code == 200
+    assert "webview_browser" in AGENT_REGISTRY.get("personal assistant").tool_names
+    api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
+
+    calls = 0
+
+    def flaky_fetch():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PluginStoreUnavailableError("transient blip")
+        return main.plugin_service._bundled_manifests()
+
+    monkeypatch.setenv("PLUGIN_STORE_URL", "https://store.example/catalog.json")
+    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", flaky_fetch)
+    main.plugin_service.clear_cache()
+
+    first = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert first.status_code == 200
+    assert first.json()["source"] == "bundled_fallback"
+
+    second = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert second.status_code == 200
+    assert second.json()["source"] == "remote"
 
 
 def test_concurrent_catalog_sync_and_authoritative_empty_remote(api_client, isolated_db, monkeypatch):

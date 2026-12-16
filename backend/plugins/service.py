@@ -99,7 +99,7 @@ class PluginCatalogService:
             if (
                 not force_refresh
                 and self._cached_manifests is not None
-                and self._cached_source in ("remote", "bundled_fallback")
+                and self._cached_source == "remote"
                 and (now - self._cached_at) < ttl
             ):
                 return list(self._cached_manifests), self._cached_source
@@ -115,9 +115,9 @@ class PluginCatalogService:
             logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
 
         with self._lock:
-            self._cached_manifests = list(bundled)
+            self._cached_manifests = None
             self._cached_source = "bundled_fallback"
-            self._cached_at = time.monotonic()
+            self._cached_at = 0.0
         return bundled, "bundled_fallback"
 
     def _upsert_plugin_row(self, session: Session, manifest: PluginManifest, now) -> None:
@@ -150,7 +150,13 @@ class PluginCatalogService:
             plugin_row.permissions = list(manifest.permissions)
             plugin_row.updated_at = now
 
-    def _upsert_version_row(self, session: Session, manifest: PluginManifest, now) -> None:
+    def _upsert_version_row(
+        self,
+        session: Session,
+        manifest: PluginManifest,
+        now,
+        allow_version_overwrite: bool = False,
+    ) -> None:
         version_id = f"{manifest.id}@{manifest.version}"
         payload = manifest.model_dump(by_alias=True)
         digest = _manifest_sha256(manifest)
@@ -182,28 +188,58 @@ class PluginCatalogService:
                     .first()
                 )
         if version_row is not None and version_row.sha256 != digest:
+            if allow_version_overwrite:
+                version_row.min_app_version = manifest.min_app_version
+                version_row.sha256 = digest
+                version_row.manifest_json = payload
+                return
             msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
             raise PluginVerificationError(msg)
 
-    def sync_catalog_to_db(self, session: Session, manifests: list[PluginManifest]) -> None:
+    def sync_catalog_to_db(
+        self,
+        session: Session,
+        manifests: list[PluginManifest],
+        allow_version_overwrite: bool = False,
+    ) -> None:
         """Upsert Plugin and PluginVersion catalog rows."""
         with self._lock:
             now = utcnow_naive()
             for manifest in manifests:
                 self._upsert_plugin_row(session, manifest, now)
-                self._upsert_version_row(session, manifest, now)
+                self._upsert_version_row(
+                    session,
+                    manifest,
+                    now,
+                    allow_version_overwrite=allow_version_overwrite,
+                )
             session.flush()
+
+    def _sync_with_bundled_fallback(
+        self,
+        session: Session,
+        manifests: list[PluginManifest],
+        source: str,
+    ) -> tuple[list[PluginManifest], str]:
+        if source != "remote":
+            self.sync_catalog_to_db(session, manifests, allow_version_overwrite=True)
+            return manifests, source
+        try:
+            self.sync_catalog_to_db(session, manifests, allow_version_overwrite=False)
+            return manifests, source
+        except PluginVerificationError as exc:
+            logger.warning(
+                "Remote catalog sync verification failed; using bundled fallback",
+                error=str(exc),
+            )
+            bundled = self._bundled_manifests()
+            self.sync_catalog_to_db(session, bundled, allow_version_overwrite=True)
+            return bundled, "bundled_fallback"
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
         """Return catalog plugins annotated with local installation state."""
         manifests, source = self.get_catalog_manifests(force_refresh=force_refresh)
-        try:
-            self.sync_catalog_to_db(session, manifests)
-        except PluginVerificationError as exc:
-            logger.warning("Remote catalog sync verification failed; using bundled fallback", error=str(exc))
-            manifests = self._bundled_manifests()
-            source = "bundled_fallback"
-            self.sync_catalog_to_db(session, manifests)
+        manifests, source = self._sync_with_bundled_fallback(session, manifests, source)
         installed_by_id = {
             row.plugin_id: row for row in session.query(InstalledPlugin).all()
         }
@@ -236,7 +272,7 @@ class PluginCatalogService:
         version: str | None,
     ) -> PluginManifest:
         manifests, source = self.get_catalog_manifests()
-        self.sync_catalog_to_db(session, manifests)
+        manifests, source = self._sync_with_bundled_fallback(session, manifests, source)
         for manifest in manifests:
             if manifest.id == plugin_id and (version is None or manifest.version == version):
                 return manifest
