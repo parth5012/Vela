@@ -335,6 +335,52 @@ def test_checksum_conflict_recovery_and_uncached_store_blip(api_client, isolated
     assert "webview_browser" not in AGENT_REGISTRY.get("personal assistant").tool_names
     api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
 
+    with get_db_session() as session:
+        session.query(PluginVersion).filter_by(plugin_id="vela-personas").delete()
+        session.query(Plugin).filter_by(id="vela-personas").delete()
+
+    empty_db_calls = 0
+
+    def outage_first_then_remote():
+        nonlocal empty_db_calls
+        empty_db_calls += 1
+        if empty_db_calls == 1:
+            msg = "initial outage"
+            raise PluginStoreUnavailableError(msg)
+        return [remote_custom_manifest]
+
+    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", outage_first_then_remote)
+    main.plugin_service.clear_cache()
+
+    first_outage = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert first_outage.status_code == 200
+    assert first_outage.json()["source"] == "bundled_fallback"
+
+    recovered_after_empty_outage = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert recovered_after_empty_outage.status_code == 200
+    assert recovered_after_empty_outage.json()["source"] == "remote"
+
+    monkeypatch.delenv("PLUGIN_STORE_URL", raising=False)
+    main.plugin_service.clear_cache()
+    bundled_install = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert bundled_install.status_code == 200
+
+    updated_bundle = copy.deepcopy(main.plugin_service._bundled_manifests()[0].model_dump(by_alias=True))
+    updated_bundle["agents"][0]["system_prompt"] = "<persona_instructions>Next release bundle</persona_instructions>"
+    monkeypatch.setattr(
+        main.plugin_service,
+        "_bundled_manifests",
+        lambda: [validate_plugin_manifest(updated_bundle)],
+    )
+    with get_db_session() as session:
+        main.plugin_service.sync_installed_agents(session)
+    assert "webview_browser" in AGENT_REGISTRY.get("personal assistant").tool_names
+    api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
+
 
 def test_concurrent_catalog_sync_and_authoritative_empty_remote(api_client, isolated_db, monkeypatch):
     import concurrent.futures

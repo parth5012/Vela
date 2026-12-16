@@ -231,6 +231,17 @@ class PluginCatalogService:
                 )
             session.flush()
 
+    def _sync_parent_plugins_only(
+        self,
+        session: Session,
+        manifests: list[PluginManifest],
+    ) -> None:
+        with self._lock:
+            now = utcnow_naive()
+            for manifest in manifests:
+                self._upsert_plugin_row(session, manifest, now, update_existing=False)
+            session.flush()
+
     def _sync_with_bundled_fallback(
         self,
         session: Session,
@@ -241,7 +252,7 @@ class PluginCatalogService:
             self.sync_catalog_to_db(session, manifests, on_checksum_conflict="overwrite")
             return manifests, source
         if source != "remote":
-            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="skip")
+            self._sync_parent_plugins_only(session, manifests)
             return manifests, source
         try:
             self.sync_catalog_to_db(session, manifests, on_checksum_conflict="raise")
@@ -252,7 +263,7 @@ class PluginCatalogService:
                 error=str(exc),
             )
             bundled = self._bundled_manifests()
-            self.sync_catalog_to_db(session, bundled, on_checksum_conflict="skip")
+            self._sync_parent_plugins_only(session, bundled)
             return bundled, "bundled_fallback"
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
@@ -289,12 +300,12 @@ class PluginCatalogService:
         session: Session,
         plugin_id: str,
         version: str | None,
-    ) -> PluginManifest:
+    ) -> tuple[PluginManifest, bool]:
         manifests, source = self.get_catalog_manifests()
         manifests, source = self._sync_with_bundled_fallback(session, manifests, source)
         for manifest in manifests:
             if manifest.id == plugin_id and (version is None or manifest.version == version):
-                return manifest
+                return manifest, source != "remote"
 
         if source == "remote":
             msg = f"Plugin '{plugin_id}' not found in catalog"
@@ -307,7 +318,7 @@ class PluginCatalogService:
         if version_row is None:
             msg = f"Plugin '{plugin_id}' not found in catalog"
             raise PluginNotFoundError(msg)
-        return validate_plugin_manifest(version_row.manifest_json)
+        return validate_plugin_manifest(version_row.manifest_json), False
 
     def sync_installed_agents(self, session: Session) -> None:
         """Restore default agents and overlay all enabled installed plugins."""
@@ -317,10 +328,18 @@ class PluginCatalogService:
             .order_by(InstalledPlugin.installed_at.asc())
             .all()
         )
-        validated: list[PluginManifest] = []
+        validated: list[tuple[PluginManifest, bool]] = []
+        bundled_hashes = {
+            manifest.id: _manifest_sha256(manifest) for manifest in self._bundled_manifests()
+        }
         for row in rows:
             try:
-                validated.append(validate_plugin_manifest(row.manifest_json))
+                manifest = validate_plugin_manifest(row.manifest_json)
+                raw = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+                is_trusted = bool(raw.get("_trusted_bundled")) or (
+                    bundled_hashes.get(manifest.id) == _manifest_sha256(manifest)
+                )
+                validated.append((manifest, is_trusted))
             except ValueError as exc:
                 logger.warning(
                     "Skipping invalid installed plugin manifest during runtime sync",
@@ -331,12 +350,8 @@ class PluginCatalogService:
             self._restore_agents_fn()
         if self._apply_agents_fn is None:
             return
-        bundled_hashes = {
-            manifest.id: _manifest_sha256(manifest) for manifest in self._bundled_manifests()
-        }
         accepts_trusted = len(inspect.signature(self._apply_agents_fn).parameters) >= 2
-        for manifest in validated:
-            is_trusted_bundled = bundled_hashes.get(manifest.id) == _manifest_sha256(manifest)
+        for manifest, is_trusted_bundled in validated:
             if accepts_trusted:
                 self._apply_agents_fn(manifest.agents, is_trusted_bundled)
             else:
@@ -355,9 +370,11 @@ class PluginCatalogService:
         sync_runtime: bool = True,
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
-        manifest = self._resolve_manifest_for_install(session, plugin_id, version)
+        manifest, trusted_bundled = self._resolve_manifest_for_install(session, plugin_id, version)
         now = utcnow_naive()
         payload = manifest.model_dump(by_alias=True)
+        if trusted_bundled:
+            payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
         if row is None:
             row = InstalledPlugin(
