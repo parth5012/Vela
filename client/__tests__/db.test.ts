@@ -145,17 +145,18 @@ describe('message_vectors schema (#299)', () => {
     expect(messageVectors.created_at.notNull).toBe(true);
   });
 
-  it('registers migrations through 0009 in the drizzle bundle and journal', () => {
+  it('registers migrations through 0010 in the drizzle bundle and journal', () => {
     const keys = migrationKeys();
     expect(keys).toContain('m0005');
     expect(keys).toContain('m0006');
     expect(keys).toContain('m0007');
     expect(keys).toContain('m0008');
     expect(keys).toContain('m0009');
-    expect(keys[keys.length - 1]).toBe('m0009');
+    expect(keys).toContain('m0010');
+    expect(keys[keys.length - 1]).toBe('m0010');
 
     const tags = migrationTags();
-    expect(tags[tags.length - 1]).toMatch(/^0009_/);
+    expect(tags[tags.length - 1]).toMatch(/^0010_/);
   });
 
   it('creates message_vectors in the 0005 migration SQL', () => {
@@ -213,5 +214,22 @@ describe('migrations apply to a real SQLite database (#299)', () => {
     sqlite.prepare('DELETE FROM messages WHERE id = ?').run('m1');
     const after = sqlite.prepare('SELECT * FROM message_vectors').all();
     expect(after).toHaveLength(0);
+
+    sqlite
+      .prepare(
+        'INSERT INTO installed_plugins (plugin_id, version, manifest_json, enabled, installed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'vela-personas',
+        '1.0.0',
+        JSON.stringify({ agents: [{ id: 'research-mentor', name: 'Research Mentor' }], owned_agent_ids: ['research-mentor'] }),
+        1,
+        '2026-12-16T00:00:00Z',
+        '2026-12-16T00:00:00Z'
+      );
+    const installedRows = sqlite
+      .prepare('SELECT plugin_id, version, enabled FROM installed_plugins WHERE plugin_id = ?')
+      .all('vela-personas') as { plugin_id: string; version: string; enabled: number }[];
+    expect(installedRows).toEqual([{ plugin_id: 'vela-personas', version: '1.0.0', enabled: 1 }]);
   });
 });

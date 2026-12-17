@@ -90,3 +90,11 @@ _Avoid_: threshold, baseline
 **Liquid Decision Model (`d1`)**:
 Zero-token structured decision, classification, scoring, extraction, and grounding model family (`d1.2` and `d1.2-ultra` via Liquid Decisions API; `d1-omni 600M`, `d1 2B`, and `d1-Omni 2B` on-device GGUFs). Returns calibrated probabilities and typed answers (`noul`, `choice`, `score`, `text`, `number`, `date`, `spans`, `box`, `boxes`) via the `liquid_decision` tool and ephemeral session UI (`/decisions`) with zero generated tokens.
 _Avoid_: LFM3 chat model, persistent decision history table
+
+**Plugin Manifest**:
+A declarative JSON bundle (`backend/plugins/manifest.py`) describing installable capabilities such as `agents[]` (`AgentManifestEntry`), validated for unique IDs and allowed tool bindings (excluding `webview_browser`) with zero executable plugin code.
+_Avoid_: plugin script, runtime extension module
+
+**Plugin Store**:
+The curated first-party signed catalog (`SignedPluginCatalog`) hosted at `PLUGIN_STORE_URL` (`cron-system`) and verified by `backend/plugins/store.py` (Ed25519 signature + per-manifest SHA-256 + same-origin check), with a bundled snapshot fallback (`backend/plugins/bundled_personas.json`). The client reads `/api/plugins*` from the Vela backend and never contacts the store directly.
+_Avoid_: third-party marketplace, direct client store fetch

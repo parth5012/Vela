@@ -44,8 +44,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
-from agent.persona import PUBLIC_LIST as PERSONA_LIST
-from agent.registry import AGENT_REGISTRY
+from agent.registry import AGENT_REGISTRY, AgentConfig
 from cron.consolidate import run_daily_briefing, run_self_improvement
 from db.client import DBClient
 from db.database import PostgresDB
@@ -68,6 +67,8 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.manifest import AgentManifestEntry
+from plugins.service import PluginCatalogService, PluginNotFoundError
 from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
@@ -492,6 +493,13 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Render API key bootstrap failed during startup", error=str(exc))
 
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                plugin_service.sync_installed_agents(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Installed plugin sync failed during startup", error=str(exc))
+
     yield
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
@@ -566,9 +574,139 @@ def list_threads():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _apply_plugin_agents(
+    entries: list[AgentManifestEntry],
+    preserve_builtin_tools: bool = False,
+) -> None:
+    from plugins.registry import ALLOWED_PLUGIN_TOOLS
+
+    for entry in entries:
+        existing = AGENT_REGISTRY.get(entry.id)
+        if preserve_builtin_tools and existing is not None:
+            tool_names = list(existing.tool_names)
+        else:
+            tool_names = [name for name in entry.tool_names if name in ALLOWED_PLUGIN_TOOLS]
+        AGENT_REGISTRY.register(
+            AgentConfig(
+                identifier=entry.id,
+                display_name=entry.name,
+                description=entry.description,
+                prompt_instructions=entry.system_prompt,
+                compact_prompt_instructions=entry.compact_prompt_instructions,
+                tool_names=tool_names,
+            )
+        )
+
+
+plugin_service = PluginCatalogService(
+    apply_agents_fn=_apply_plugin_agents,
+    restore_agents_fn=AGENT_REGISTRY.restore_defaults,
+)
+_plugin_lifecycle_lock = threading.RLock()
+
+
+class PluginInstallRequest(BaseModel):
+    plugin_id: str
+    version: Optional[str] = None
+
+
+def _publish_committed_plugins() -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    previous_snapshot = AGENT_REGISTRY.capture_snapshot()
+    try:
+        with get_db_session() as session:
+            plugin_service.sync_installed_agents(session)
+    except (SQLAlchemyError, RuntimeError, ValueError, OSError) as exc:
+        AGENT_REGISTRY.restore_snapshot(previous_snapshot)
+        logger.error("Failed to publish committed plugins to runtime registry", error=str(exc))
+
+
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return PERSONA_LIST
+    return [
+        {
+            "id": cfg.identifier,
+            "name": cfg.display_name,
+            "description": cfg.description,
+            "compact_prompt_instructions": cfg.compact_prompt_instructions,
+        }
+        for cfg in AGENT_REGISTRY.list_agents()
+    ]
+
+
+@app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
+def list_plugins(refresh: bool = Query(False)):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            return plugin_service.list_plugins(session, force_refresh=refresh)
+
+
+@app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def list_installed_plugins():
+    with get_db_session() as session:
+        return plugin_service.list_installed(session)
+
+
+@app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def install_plugin_route(payload: PluginInstallRequest):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                installed = plugin_service.install_plugin(
+                    session,
+                    plugin_id=payload.plugin_id,
+                    version=payload.version,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return installed
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_route(plugin_id: str):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_query_route(plugin_id: str = Query(...)):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def get_plugin_detail(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            item = plugin_service.get_plugin(session, plugin_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return item
 
 
 @app.get("/chat/threads/{thread_id}", dependencies=[Depends(verify_api_key)])
