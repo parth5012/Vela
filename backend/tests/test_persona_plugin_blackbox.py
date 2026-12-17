@@ -360,6 +360,31 @@ def test_checksum_conflict_recovery_and_uncached_store_blip(api_client, isolated
     assert recovered_after_empty_outage.status_code == 200
     assert recovered_after_empty_outage.json()["source"] == "remote"
 
+    with get_db_session() as session:
+        session.query(PluginVersion).filter_by(plugin_id="vela-personas").delete()
+        session.query(Plugin).filter_by(id="vela-personas").delete()
+    monkeypatch.delenv("PLUGIN_STORE_URL", raising=False)
+    main.plugin_service.clear_cache()
+    bundled_before_remote = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert bundled_before_remote.status_code == 200
+    assert bundled_before_remote.json()["source"] == "bundled"
+
+    monkeypatch.setenv("PLUGIN_STORE_URL", "https://store.example/catalog.json")
+    monkeypatch.setattr(main.plugin_service._store_client, "fetch_remote_catalog", lambda: [remote_custom_manifest])
+    main.plugin_service.clear_cache()
+    remote_after_bundled = api_client.get("/api/plugins", headers=AUTH_HEADERS)
+    assert remote_after_bundled.status_code == 200
+    assert remote_after_bundled.json()["source"] == "remote"
+
+    bundled_install = api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": "vela-personas"},
+    )
+    assert bundled_install.status_code == 200
+    assert "webview_browser" not in AGENT_REGISTRY.get("personal assistant").tool_names
+    api_client.delete("/api/plugins/installed/vela-personas", headers=AUTH_HEADERS)
+
     monkeypatch.delenv("PLUGIN_STORE_URL", raising=False)
     main.plugin_service.clear_cache()
     bundled_install = api_client.post(

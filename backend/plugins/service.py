@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -163,7 +161,6 @@ class PluginCatalogService:
         session: Session,
         manifest: PluginManifest,
         now,
-        on_checksum_conflict: Literal["raise", "overwrite", "skip"] = "raise",
     ) -> None:
         version_id = f"{manifest.id}@{manifest.version}"
         payload = manifest.model_dump(by_alias=True)
@@ -196,13 +193,6 @@ class PluginCatalogService:
                     .first()
                 )
         if version_row is not None and version_row.sha256 != digest:
-            if on_checksum_conflict == "overwrite":
-                version_row.min_app_version = manifest.min_app_version
-                version_row.sha256 = digest
-                version_row.manifest_json = payload
-                return
-            if on_checksum_conflict == "skip":
-                return
             msg = f"Immutable plugin version '{version_id}' conflicts with stored checksum"
             raise PluginVerificationError(msg)
 
@@ -210,12 +200,23 @@ class PluginCatalogService:
         self,
         session: Session,
         manifests: list[PluginManifest],
-        on_checksum_conflict: Literal["raise", "overwrite", "skip"] = "raise",
     ) -> None:
-        """Upsert Plugin and PluginVersion catalog rows."""
+        """Upsert Plugin and immutable PluginVersion catalog rows."""
         with self._lock:
             now = utcnow_naive()
-            update_existing = on_checksum_conflict != "skip"
+            for manifest in manifests:
+                self._upsert_plugin_row(session, manifest, now, update_existing=True)
+                self._upsert_version_row(session, manifest, now)
+            session.flush()
+
+    def _sync_parent_plugins_only(
+        self,
+        session: Session,
+        manifests: list[PluginManifest],
+        update_existing: bool = False,
+    ) -> None:
+        with self._lock:
+            now = utcnow_naive()
             for manifest in manifests:
                 self._upsert_plugin_row(
                     session,
@@ -223,23 +224,6 @@ class PluginCatalogService:
                     now,
                     update_existing=update_existing,
                 )
-                self._upsert_version_row(
-                    session,
-                    manifest,
-                    now,
-                    on_checksum_conflict=on_checksum_conflict,
-                )
-            session.flush()
-
-    def _sync_parent_plugins_only(
-        self,
-        session: Session,
-        manifests: list[PluginManifest],
-    ) -> None:
-        with self._lock:
-            now = utcnow_naive()
-            for manifest in manifests:
-                self._upsert_plugin_row(session, manifest, now, update_existing=False)
             session.flush()
 
     def _sync_with_bundled_fallback(
@@ -248,14 +232,15 @@ class PluginCatalogService:
         manifests: list[PluginManifest],
         source: str,
     ) -> tuple[list[PluginManifest], str]:
-        if source == "bundled":
-            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="overwrite")
-            return manifests, source
         if source != "remote":
-            self._sync_parent_plugins_only(session, manifests)
+            self._sync_parent_plugins_only(
+                session,
+                manifests,
+                update_existing=(source == "bundled"),
+            )
             return manifests, source
         try:
-            self.sync_catalog_to_db(session, manifests, on_checksum_conflict="raise")
+            self.sync_catalog_to_db(session, manifests)
             return manifests, source
         except PluginVerificationError as exc:
             logger.warning(
@@ -263,7 +248,7 @@ class PluginCatalogService:
                 error=str(exc),
             )
             bundled = self._bundled_manifests()
-            self._sync_parent_plugins_only(session, bundled)
+            self._sync_parent_plugins_only(session, bundled, update_existing=False)
             return bundled, "bundled_fallback"
 
     def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
@@ -350,12 +335,8 @@ class PluginCatalogService:
             self._restore_agents_fn()
         if self._apply_agents_fn is None:
             return
-        accepts_trusted = len(inspect.signature(self._apply_agents_fn).parameters) >= 2
         for manifest, is_trusted_bundled in validated:
-            if accepts_trusted:
-                self._apply_agents_fn(manifest.agents, is_trusted_bundled)
-            else:
-                self._apply_agents_fn(manifest.agents)
+            self._apply_agents_fn(manifest.agents, is_trusted_bundled)
 
     def restore_default_agents(self) -> None:
         """Restore the runtime agent registry to built-in defaults."""
