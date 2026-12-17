@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.models import InstalledPlugin, Plugin, PluginVersion, utcnow_naive
-from plugins.manifest import PluginManifest
+from plugins.manifest import AgentManifestEntry, PluginManifest
 from plugins.registry import build_personas_bundle, validate_plugin_manifest
 from plugins.store import (
     PluginStoreClient,
@@ -63,7 +63,7 @@ class PluginCatalogService:
     def __init__(
         self,
         store_client: PluginStoreClient | None = None,
-        apply_agents_fn: Callable[..., None] | None = None,
+        apply_agents_fn: Callable[[list[AgentManifestEntry], bool], None] | None = None,
         restore_agents_fn: Callable[[], None] | None = None,
     ) -> None:
         self._store_client = store_client or PluginStoreClient()
@@ -114,10 +114,7 @@ class PluginCatalogService:
         except (PluginStoreUnavailableError, PluginVerificationError) as exc:
             logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
 
-        with self._lock:
-            self._cached_manifests = None
-            self._cached_source = "bundled_fallback"
-            self._cached_at = 0.0
+        self.clear_cache()
         return bundled, "bundled_fallback"
 
     def _upsert_plugin_row(

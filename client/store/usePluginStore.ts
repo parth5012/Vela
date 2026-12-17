@@ -165,6 +165,40 @@ async function fetchJson(
   return response.json();
 }
 
+function collectProtectedAgentIds(
+  remainingInstalled: InstalledPluginSummary[],
+  remainingLocal: InstalledPluginRecord[]
+): string[] {
+  const protectedSet = new Set<string>();
+  for (const item of remainingInstalled) {
+    for (const agent of item.agents) protectedSet.add(agent.id);
+    for (const ownedId of item.owned_agent_ids ?? []) protectedSet.add(ownedId);
+  }
+  for (const row of remainingLocal) {
+    const parsed = parseInstalledManifestPayload(row.manifest_json);
+    for (const agent of parsed.agents) protectedSet.add(agent.id);
+    for (const ownedId of parsed.ownedAgentIds) protectedSet.add(ownedId);
+  }
+  return Array.from(protectedSet);
+}
+
+async function refreshPersonasAfterUninstall(creds: {
+  baseUrl: string;
+  apiKey: string;
+}): Promise<void> {
+  try {
+    const refreshedPersonas = await fetchJson(`${creds.baseUrl}/chat/personas`, {
+      method: 'GET',
+      headers: buildAuthHeaders(creds.apiKey),
+    });
+    if (Array.isArray(refreshedPersonas)) {
+      await overlayRemoteAgents(refreshedPersonas, { preserveCustomNonPreset: true });
+    }
+  } catch (refreshError) {
+    console.warn('[usePluginStore] Persona refresh skipped after uninstall:', refreshError);
+  }
+}
+
 export const usePluginStore = create<PluginState>((set, get) => ({
   catalog: [],
   installed: [],
@@ -348,16 +382,7 @@ export const usePluginStore = create<PluginState>((set, get) => ({
 
       const remainingInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
       const remainingLocal = localRows.filter((row) => row.plugin_id !== pluginId);
-      const protectedSet = new Set<string>();
-      for (const item of remainingInstalled) {
-        for (const agent of item.agents) protectedSet.add(agent.id);
-        for (const ownedId of item.owned_agent_ids ?? []) protectedSet.add(ownedId);
-      }
-      for (const row of remainingLocal) {
-        const parsed = parseInstalledManifestPayload(row.manifest_json);
-        for (const agent of parsed.agents) protectedSet.add(agent.id);
-        for (const ownedId of parsed.ownedAgentIds) protectedSet.add(ownedId);
-      }
+      const protectedAgentIds = collectProtectedAgentIds(remainingInstalled, remainingLocal);
 
       await fetchJson(
         `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}`,
@@ -368,23 +393,13 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         true
       );
       await removeInstalledPlugin(pluginId);
-      await restoreAgentsAfterPluginUninstall(ownedAgentIds, Array.from(protectedSet));
+      await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
       for (const survivor of remainingInstalled) {
         if (survivor.agents.length > 0) {
           await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
         }
       }
-      try {
-        const refreshedPersonas = await fetchJson(`${creds.baseUrl}/chat/personas`, {
-          method: 'GET',
-          headers: buildAuthHeaders(creds.apiKey),
-        });
-        if (Array.isArray(refreshedPersonas)) {
-          await overlayRemoteAgents(refreshedPersonas, { preserveCustomNonPreset: true });
-        }
-      } catch (refreshError) {
-        console.warn('[usePluginStore] Persona refresh skipped after uninstall:', refreshError);
-      }
+      await refreshPersonasAfterUninstall(creds);
 
       const nextInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
       const nextCatalog = get().catalog.map((item) =>

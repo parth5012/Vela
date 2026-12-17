@@ -32,6 +32,17 @@ class AgentConfig:
     ])
 
 
+def _clone_agent_config(cfg: AgentConfig) -> AgentConfig:
+    return AgentConfig(
+        identifier=cfg.identifier,
+        display_name=cfg.display_name,
+        description=cfg.description,
+        prompt_instructions=cfg.prompt_instructions,
+        compact_prompt_instructions=cfg.compact_prompt_instructions,
+        tool_names=list(cfg.tool_names),
+    )
+
+
 class AgentRegistry:
     """Mapping of agent identifiers to their configuration."""
 
@@ -45,31 +56,11 @@ class AgentRegistry:
 
     def capture_snapshot(self) -> list[AgentConfig]:
         """Return a deep-copied snapshot of all currently registered agents."""
-        return [
-            AgentConfig(
-                identifier=cfg.identifier,
-                display_name=cfg.display_name,
-                description=cfg.description,
-                prompt_instructions=cfg.prompt_instructions,
-                compact_prompt_instructions=cfg.compact_prompt_instructions,
-                tool_names=list(cfg.tool_names),
-            )
-            for cfg in self._agents.values()
-        ]
+        return [_clone_agent_config(cfg) for cfg in self._agents.values()]
 
     def restore_snapshot(self, snapshot: list[AgentConfig]) -> None:
         """Restore the registry state from a previously captured snapshot."""
-        self._agents = {
-            cfg.identifier: AgentConfig(
-                identifier=cfg.identifier,
-                display_name=cfg.display_name,
-                description=cfg.description,
-                prompt_instructions=cfg.prompt_instructions,
-                compact_prompt_instructions=cfg.compact_prompt_instructions,
-                tool_names=list(cfg.tool_names),
-            )
-            for cfg in snapshot
-        }
+        self._agents = {cfg.identifier: _clone_agent_config(cfg) for cfg in snapshot}
 
     def snapshot_defaults(self) -> None:
         """Capture the current registered agents as the built-in default set."""
