@@ -29,6 +29,29 @@ DEFAULT_SCOPES = [
 # callback (agent/main.py) and read back here. Do not duplicate this literal.
 GLOBAL_OAUTH_CONVERSATION_ID = "00000000-0000-0000-0000-000000000001"
 
+
+def resolve_google_token_data(db, conversation_id: str | None) -> dict | None:
+    """Resolve Google OAuth token data from the database.
+
+    Reads the global single-tenant Owner row first, then the
+    conversation-specific row when it differs, and finally the legacy
+    'global' key (best-effort copied to the global id). Returns ``None``
+    when no tokens exist.
+    """
+    token_data = db.get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google")
+    if not token_data and conversation_id and conversation_id != GLOBAL_OAUTH_CONVERSATION_ID:
+        token_data = db.get_oauth_tokens(conversation_id, "google")
+    if not token_data:
+        legacy_tokens = db.get_oauth_tokens("global", "google")
+        if legacy_tokens:
+            try:
+                db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", legacy_tokens)
+            except Exception:  # noqa: BLE001, S110
+                pass
+            token_data = legacy_tokens
+    return token_data
+
+
 # Sentinel value returned when no valid credentials exist.
 # Tools check for this and surface the auth-required message to the user.
 AUTH_REQUIRED = {"status": "auth_required", "provider": "google"}
@@ -64,17 +87,7 @@ def ensure_google_auth(
 
     # 1. Read tokens from DB (global single-tenant Owner credentials,
     # fallback to conversation-specific if present, and defensively migrate legacy 'global' key).
-    token_data = db.get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google")
-    if not token_data and conversation_id and conversation_id != GLOBAL_OAUTH_CONVERSATION_ID:
-        token_data = db.get_oauth_tokens(conversation_id, "google")
-    if not token_data:
-        legacy_tokens = db.get_oauth_tokens("global", "google")
-        if legacy_tokens:
-            try:
-                db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", legacy_tokens)
-            except Exception:  # noqa: BLE001
-                pass
-            token_data = legacy_tokens
+    token_data = resolve_google_token_data(db, conversation_id)
     if not token_data:
         logger.info("No OAuth tokens found, auth required", conversation_id=conversation_id)
         return AUTH_REQUIRED

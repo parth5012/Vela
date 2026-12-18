@@ -203,3 +203,14 @@ Each entry:
   - `python3 vela_ci.py bugs` green; `python3 vela_ci.py corpus` green (14/14); `python3 vela_ci.py e2e` green (59/59 specs); `cd client && npm run e2e:coverage` green (20/20 specs).
   - `python3 vela_ci.py ci --stack backend`: `scripts-tests` ok (11/11), `ruff` ok (clean on changed lines), `pytest` 777 passed / 81.17% coverage (only the 2 pre-existing `origin/main` `tests/test_vela_ci.py` failures).
   - `python3 vela_ci.py ci --stack client`: `arch` ok, `eslint` ok, `tsc` ok, `jest` ok (182/182 suites, 2030 passed, 1 skipped); `jest-coverage` 178/179 suites passed (2014 passed, 1 skipped) with 1 pre-existing 5000 ms timeout flake in `__tests__/localAiScreen.test.tsx` under coverage load (passes 13/13 standalone with `--coverage`).
+
+## 2026-12-18 — ontology workaround audit + Phase 1 consolidation (branch `ch/audit-ontological-workarounds`, worktree `ch-fbc27300`)
+- Audit: `.tmp/ontology-audit.md` enumerates 12 ontological fault lines across backend/client (conversation as universal key, alias layers, nullable sum types, sentinels, dual-dialect schema, vector-vs-ILIKE, stream lifecycle flags, naive-UTC time, wire versions, mirrored rules, mock/real conflation, typing escapes). Plan: `.tmp/ontology-refactor-plan.md`.
+- Phase 1, four parallel subagents on non-overlapping files:
+  - U1 `resolve_google_token_data()` in `backend/utils/auth_gate.py`, reused by `backend/utils/google_drive.py` (owner-global OAuth lookup was duplicated).
+  - U2 typed task-progress params in `client/app/task-progress.tsx` (`taskId` > `execution_id` > `executionId`, no `as any`).
+  - U3 canonical `ConnectionMode` in `client/types/connection.ts` + `resolveConnectionMode()`; used by tasks screen, e2e loader, config store, task runner, tool registry, app shell. `client/eslint-suppressions.json` pruned (one stale comment suppression).
+  - U4 `messageIdentityMatch()` in `client/utils/messageIdentity.ts`, used by `client/utils/syncManager.ts` (message double identity `id`/`server_id`).
+- Follow-up: `backend/tests/test_vela_ci.py` aligned with the driver's existing `scripts-tests` step (pre-existing red on the branch).
+- Verification: `python vela_ci.py ci --stack backend` green (3/3 steps); `--stack client` arch/tsc/jest/jest-coverage green and eslint exit 0 after the suppression prune; `corpus` green; `bugs` green. Targeted Jest: standaloneSync, syncManager, tasksScreen, tasksSchema, toolRegistry (29 tests). Review subagent: no blocking findings.
+- Skipped: `ocr-review` (no visual UI change beyond text), `pr` (no PR requested), full `e2e` stack (no interaction change).

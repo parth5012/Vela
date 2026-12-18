@@ -8,7 +8,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
 from utils import config, env_keys
-from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
+from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID, resolve_google_token_data
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
 
@@ -47,17 +47,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
             logger.info("Falling back to database-driven credentials")
 
     # 2. Database lookup: GLOBAL_OAUTH_CONVERSATION_ID first, fallback to conversation_id, then legacy 'global'
-    token_data = db.get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google")
-    if not token_data and conversation_id and conversation_id != GLOBAL_OAUTH_CONVERSATION_ID:
-        token_data = db.get_oauth_tokens(conversation_id, "google")
-    if not token_data:
-        legacy_tokens = db.get_oauth_tokens("global", "google")
-        if legacy_tokens:
-            try:
-                db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", legacy_tokens)
-            except Exception:  # noqa: BLE001
-                pass
-            token_data = legacy_tokens
+    token_data = resolve_google_token_data(db, conversation_id)
     
     if not token_data:
         logger.info("No Google OAuth credentials found for this conversation, checking latest available credentials in database")

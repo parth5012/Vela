@@ -5,6 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import PressableScale from '../components/ui/PressableScale';
 import db, { initializeDatabase } from '../db/client';
 import { tasks, taskRuns, TaskEntity, TaskRunEntity } from '../db/schema';
+import { ConnectionMode, resolveConnectionMode } from '../types/connection';
 import { eq } from 'drizzle-orm';
 import { AuroraScreen, Card, PrimaryButton } from '../components/ui/settingsKit';
 import { useAurora } from '../hooks/useAurora';
@@ -20,7 +21,7 @@ import { generateUuidV4 } from '../utils/uuid';
 
 const RECENT_RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RETENTION_OPTIONS = [10, 20, 50, 100] as const;
-const CONNECTION_MODE_OPTIONS: readonly { value: 'server' | 'local' | 'cloud' | null; label: string }[] = [
+const CONNECTION_MODE_OPTIONS: readonly { value: ConnectionMode | null; label: string }[] = [
   { value: null, label: 'App default' },
   { value: 'server', label: 'Server' },
   { value: 'local', label: 'Local' },
@@ -107,7 +108,7 @@ export default function TasksScreen() {
   const [customCronInput, setCustomCronInput] = useState('0 9 * * 1-5');
   const [formPrompt, setFormPrompt] = useState('');
   const [formAgent, setFormAgent] = useState('personal assistant');
-  const [formConnectionMode, setFormConnectionMode] = useState<'server' | 'local' | 'cloud' | null>(null);
+  const [formConnectionMode, setFormConnectionMode] = useState<ConnectionMode | null>(null);
   // #357: shared DB-backed agent selector — no local copy, no second fetch.
   const agents = useAgents();
 
@@ -655,7 +656,8 @@ export default function TasksScreen() {
                   🤖 {task.linked_agent || 'personal assistant'}
                 </Text>
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
-                  🌐 {task.connection_mode || 'default'}
+                  🌐 {resolveConnectionMode(task.connection_mode, appConnectionMode)}
+                  {task.connection_mode ? '' : ' (app default)'}
                 </Text>
               </View>
 
@@ -936,7 +938,8 @@ export default function TasksScreen() {
                     Agent: <Text style={{ color: colors.text }}>{selectedTask.linked_agent || 'personal assistant'}</Text>
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 13 }}>
-                    Mode: <Text style={{ color: colors.text }}>{selectedTask.connection_mode || `App default (${appConnectionMode})`}</Text>
+                    Mode: <Text style={{ color: colors.text }}>{resolveConnectionMode(selectedTask.connection_mode, appConnectionMode)}</Text>
+                    {selectedTask.connection_mode ? '' : ' (app default)'}
                   </Text>
                 </View>
               </View>
