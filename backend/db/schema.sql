@@ -160,3 +160,14 @@ CREATE TABLE IF NOT EXISTS chat_attachments (
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_thread_id ON chat_attachments(thread_id);
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_message_id ON chat_attachments(message_id);
 
+CREATE TABLE IF NOT EXISTS plugin_starters (
+    plugin_id VARCHAR(100) NOT NULL,
+    card_id VARCHAR(100) NOT NULL,
+    label VARCHAR(255) NOT NULL,
+    text TEXT NOT NULL,
+    agent VARCHAR(100) NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    PRIMARY KEY (plugin_id, card_id)
+);

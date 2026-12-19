@@ -224,3 +224,18 @@ class PendingClientMailbox(Base):
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
+
+class PluginStarter(Base):
+    """One installed starter card, owned by the plugin that declared it."""
+
+    __tablename__ = "plugin_starters"
+
+    plugin_id = Column(String(100), primary_key=True)
+    card_id = Column(String(100), primary_key=True)
+    label = Column(String(255), nullable=False)
+    text = Column(Text, nullable=False)
+    agent = Column(String(100), nullable=False)
+    position = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+

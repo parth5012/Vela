@@ -140,3 +140,17 @@ This file tracks architectural and product tradeoff decisions with context, deci
   7. **Non-Render 503 Gate**: `require_render_env` rejects `/admin/api/*` requests with HTTP `503` whenever `RENDER != "true"`, preserving local `.env` development unchanged.
 - **Consequences**: Users keep full custody of their Render service and Postgres data with a two-field initial deploy and zero client changes. `VELA_API_KEY` reuse means a compromised Android client key also grants `/admin` access (accepted tradeoff for single-tenant simplicity); full operational telemetry (logs, metrics, rollback) remains parked for a future map.
 
+
+### 2026-12-20: Plugin catalog trust by sha256 pinning, not signatures (Map #723, PLG-08-03 #726)
+
+- **Status**: Accepted
+- **Context**: The plugin catalog can be fetched from a remote URL instead of the bundled snapshot, so the backend must decide when remote bytes are trustworthy. The repo already pins artifacts by digest (`corpus/SHA256SUMS`, HuggingFace model manifest `sha256` fields), but has no signing key infrastructure.
+- **Decision**:
+  1. **Remote fetch is opt-in and doubly gated**: only when `VELA_PLUGIN_CATALOG_URL` starts with `https://` AND `VELA_PLUGIN_CATALOG_SHA256` is a 64-hex digest. The fetched bytes are hashed and compared with `hmac.compare_digest`; any mismatch, network error, invalid JSON, or invalid manifest falls back to the last-known-good in-memory catalog, else the bundled snapshot (logged warning, never a request failure).
+  2. **Bundled snapshot is L0**: `backend/plugins/bundled_catalog.json` is validated on first use and is the offline fallback; an invalid bundle is a developer error and raises.
+  3. **TTL cache is L1**: in-memory catalog with `VELA_PLUGIN_CATALOG_TTL_SECONDS` (default 300, clamped 30..86400) and a single-flight `threading.Lock`, mirroring `utils/model_manifest.py`. No L2 persistence.
+- **Deferred**:
+  - Real signature verification (minisign/ed25519) until the cron-system project publishes a signing key; sha256 pinning matches the existing repo trust pattern meanwhile.
+  - `system_settings` L2 last-known-good cache: the bundled snapshot is already durable, and an L2 write on a GET would add side effects and test DB noise.
+  - DB-backed catalog URL configuration (env-only for now).
+- **Consequences**: A compromised remote host cannot inject starters unless it also collides the pinned digest; operators rotate catalogs by updating the pin. Without a signature, trust is still anchored in the deployment's env configuration rather than in a key the catalog publisher controls.
