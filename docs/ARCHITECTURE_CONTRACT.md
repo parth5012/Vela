@@ -124,6 +124,8 @@ The Python backend is an async FastAPI service organized around a LangGraph Supe
    - Evidence: `rg "^(from|import) (tools|skills)" backend/gateway/` yields **0 matches**.
 6. **Self-Service Admin Control Plane (`backend/admin/`)**: Render deployment manifest, Fernet key custody, Render API client, and `/admin` FastAPI router (`admin/router.py`, mounted in `agent/main.py`). Only imports `backend/db/` and `backend/utils/`. **Never imports `agent`, `tools`, `skills`, `gateway`, or `cron`**.
    - Evidence: `rg "^(from|import) (agent|tools|skills|gateway|cron)" backend/admin/` yields **0 matches**.
+7. **Plugin Catalog (`backend/plugins/`)**: Declarative plugin manifests, bundled catalog snapshot, pinned remote catalog fetch, and the `/api/plugins` router (`plugins/router.py`, mounted in `agent/main.py`). Only imports `backend/db/` and `backend/utils/`. **Never imports `agent`, `tools`, `skills`, `gateway`, or `cron`**.
+   - Evidence: `rg "^(from|import) (agent|tools|skills|gateway|cron)" backend/plugins/` yields **0 matches**.
 
 ---
 
@@ -168,3 +170,4 @@ These rules define strict structural prohibitions. Ticket WF-462-03 will transla
 - forbid backend/utils/** -> backend/gateway/**
 - forbid backend/utils/** -> backend/tools/**
 - forbid backend/utils/** -> backend/skills/**
+- forbid backend/plugins/** -> backend/agent/**

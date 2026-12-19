@@ -68,6 +68,7 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.router import plugins_router
 from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
@@ -537,6 +538,7 @@ def verify_api_key(request: Request, credentials: HTTPAuthorizationCredentials =
 
 app.include_router(admin_page_router)
 app.include_router(admin_api_router, dependencies=[Depends(verify_api_key)])
+app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/health", dependencies=[Depends(verify_api_key)])

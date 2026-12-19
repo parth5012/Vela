@@ -40,6 +40,7 @@ SQLITE_SAFE_TABLES = [
     "check_ins",
     "pending_client_mailbox",
     "chat_attachments",
+    "plugin_starters",
 ]
 
 # Create the engine
