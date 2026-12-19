@@ -1,0 +1,19 @@
+{
+  "id": "suggestion-starters",
+  "name": "Suggestion Starters",
+  "version": "1.0.0",
+  "starter_cards": [
+    {
+      "id": "starter-teach-binary-search",
+      "label": "Teach Concept",
+      "text": "Teach the intuition behind binary search with a trace example",
+      "agent": "teacher"
+    },
+    {
+      "id": "starter-world-cup-analysis",
+      "label": "Data Analyst",
+      "text": "Analyze key features of 2026 FIFA World Cup matches",
+      "agent": "analyst"
+    }
+  ]
+}
