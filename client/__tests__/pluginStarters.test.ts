@@ -30,7 +30,13 @@ jest.mock('expo-router', () => {
     router,
     useRouter: () => router,
     useLocalSearchParams: () => ({}),
-    useFocusEffect: (cb: () => void) => cb(),
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      const ReactLib = require('react');
+      ReactLib.useEffect(() => {
+        const cleanup = effect();
+        return typeof cleanup === 'function' ? cleanup : undefined;
+      }, [effect]);
+    },
     Stack: { Screen: () => null },
   };
 });
@@ -183,6 +189,7 @@ describe('suggestion starters plugin', () => {
     const starterAgentIds: string[] = Array.from(
       new Set(starters.map((starter) => starter.agent).filter((id): id is string => Boolean(id))),
     );
+    expect(starterAgentIds).toEqual(expect.arrayContaining(['teacher', 'analyst']));
 
     // Local DB rows mirror the agent ids the installed starters point at,
     // plus one custom agent no server payload knows about.
