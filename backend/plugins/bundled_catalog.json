@@ -1,0 +1,40 @@
+[
+  {
+    "id": "suggestion-starters",
+    "name": "Suggestion Starters",
+    "version": "1.0.0",
+    "starter_cards": [
+      {
+        "id": "starter-teach-binary-search",
+        "label": "👩🏫 Teach Concept",
+        "text": "Teach intuition behind binary search with trace example",
+        "agent": "teacher"
+      },
+      {
+        "id": "starter-world-cup-analysis",
+        "label": "📊 Data Analyst",
+        "text": "Analyze key features of 2026 FIFA World Cup matches",
+        "agent": "analyst"
+      },
+      {
+        "id": "starter-prompt-architect",
+        "label": "✍️ Prompt Architect",
+        "text": "Help draft detailed system prompt for weather assistant bot",
+        "agent": "prompt builder"
+      }
+    ]
+  },
+  {
+    "id": "device-checks",
+    "name": "Device Checks",
+    "version": "0.1.0",
+    "starter_cards": [
+      {
+        "id": "starter-device-check",
+        "label": "Device Check",
+        "text": "Check battery, storage and connectivity",
+        "agent": "personal assistant"
+      }
+    ]
+  }
+]
