@@ -951,10 +951,14 @@ export default function ChatScreen() {
 
   React.useEffect(() => {
     if (connectionMode !== 'server' || !apiUrl || !apiKey) return;
+    const controller = new AbortController();
     usePluginStore
       .getState()
-      .loadFromServer(apiUrl, apiKey)
-      .catch((err) => console.error('[loadPlugins] Failed:', err));
+      .loadFromServer(apiUrl, apiKey, controller.signal)
+      .catch((err) => {
+        if (!controller.signal.aborted) console.error('[loadPlugins] Failed:', err);
+      });
+    return () => controller.abort();
   }, [connectionMode, apiUrl, apiKey]);
 
   const activeMessages = useMemo(() => {

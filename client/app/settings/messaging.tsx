@@ -20,6 +20,8 @@ export default function MessagingScreen() {
   const setSuggestionStarters = useConfigStore((s) => s.setSuggestionStarters);
   const installedStarters = usePluginStore((s) => s.installedStarters);
   const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
+  const apiUrl = useConfigStore((s) => s.apiUrl);
+  const apiKey = useConfigStore((s) => s.apiKey);
   const { colors, sizes, aurora } = useAurora();
   const pluginStarters = mergeStarterSources(suggestionStarters, installedStarters).filter(
     (starter): starter is InstalledStarter => 'pluginId' in starter
@@ -52,6 +54,19 @@ export default function MessagingScreen() {
         text: 'Remove',
         style: 'destructive',
         onPress: () => setSuggestionStarters(suggestionStarters.filter((_, i) => i !== index)),
+      },
+    ]);
+  };
+
+  const handleRemovePlugin = (pluginId: string) => {
+    Alert.alert('Remove plugin starters', `Remove every starter card from "${pluginId}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          void uninstallPlugin(pluginId, { apiUrl, apiKey });
+        },
       },
     ]);
   };
@@ -121,7 +136,12 @@ export default function MessagingScreen() {
                   {starter.agent} · {starter.pluginId}
                 </Text>
               </View>
-              <Pressable onPress={() => uninstallPlugin(starter.pluginId)} hitSlop={10}>
+              <Pressable
+                onPress={() => handleRemovePlugin(starter.pluginId)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${starter.pluginId} starters`}
+              >
                 <Text style={{ color: '#f87171', fontSize: sizes.text }}>✕ Remove</Text>
               </Pressable>
             </View>

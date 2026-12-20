@@ -1,18 +1,35 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AuroraScreen, Card, Label, useAurora } from '../../components/ui/settingsKit';
+import { useConfigStore } from '../../store/useConfigStore';
 import { usePluginStore } from '../../store/usePluginStore';
 
 export default function PluginsScreen() {
   const router = useRouter();
   const { colors, sizes, aurora } = useAurora();
+  const apiUrl = useConfigStore((state) => state.apiUrl);
+  const apiKey = useConfigStore((state) => state.apiKey);
   const catalog = usePluginStore((state) => state.catalog);
   const installedStarters = usePluginStore((state) => state.installedStarters);
   const installPlugin = usePluginStore((state) => state.installPlugin);
   const uninstallPlugin = usePluginStore((state) => state.uninstallPlugin);
 
+  const connection = { apiUrl, apiKey };
   const installedPluginIds = new Set(installedStarters.map((starter) => starter.pluginId));
+
+  const confirmUninstall = (pluginId: string) => {
+    Alert.alert('Remove plugin starters', `Remove every starter card from "${pluginId}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          void uninstallPlugin(pluginId, connection);
+        },
+      },
+    ]);
+  };
 
   return (
     <AuroraScreen
@@ -49,7 +66,12 @@ export default function PluginsScreen() {
                   {starter.agent} · {starter.pluginId}
                 </Text>
               </View>
-              <Pressable onPress={() => uninstallPlugin(starter.pluginId)} hitSlop={10}>
+              <Pressable
+                onPress={() => confirmUninstall(starter.pluginId)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${starter.pluginId} starters`}
+              >
                 <Text style={{ color: '#f87171', fontSize: sizes.text }}>✕ Remove</Text>
               </Pressable>
             </View>
@@ -84,7 +106,13 @@ export default function PluginsScreen() {
                     </Text>
                   </View>
                   <Pressable
-                    onPress={() => (installed ? uninstallPlugin(plugin.id) : installPlugin(plugin))}
+                    onPress={() => {
+                      if (installed) {
+                        confirmUninstall(plugin.id);
+                      } else {
+                        void installPlugin(plugin, connection);
+                      }
+                    }}
                     hitSlop={10}
                     accessibilityRole="button"
                     accessibilityLabel={`${installed ? 'Uninstall' : 'Install'} ${plugin.name}`}
