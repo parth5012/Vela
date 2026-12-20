@@ -529,4 +529,4 @@ def test_store_oauth_token_endpoint(mock_db_client_class):
     mock_db.store_owner_oauth_tokens.assert_called_once()
     call_args = mock_db.store_owner_oauth_tokens.call_args
     assert call_args[0][0] == "google"
-    assert call_args[0][1]["access_token"] == "at-stored"
+    assert call_args[0][1]["access_token"] == payload["access_token"]

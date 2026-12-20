@@ -1645,12 +1645,13 @@ def oauth_callback(code: str, state: str):
     try:
         stored = db.store_owner_oauth_tokens("google", token_record)
         if stored is False:
-            raise RuntimeError("store_owner_oauth_tokens returned False")
+            error_message = "store_owner_oauth_tokens returned False"
+            raise RuntimeError(error_message)
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Failed to store OAuth tokens", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to store OAuth tokens")
+        raise HTTPException(status_code=500, detail="Failed to store OAuth tokens") from e
     logger.info("OAuth tokens stored")
 
     # ── Redirect back to client (mobile flow) ──

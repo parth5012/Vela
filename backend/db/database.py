@@ -74,7 +74,7 @@ class PostgresDB:
                 tokens = client.get_owner_oauth_tokens(provider)
                 self.logger.info("Owner OAuth tokens query result", provider=provider, found=tokens is not None)
                 return tokens
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to retrieve owner OAuth tokens", error=str(e), provider=provider)
             return None
 

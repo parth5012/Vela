@@ -276,7 +276,7 @@ def test_get_google_credentials_reads_owner_row_and_persists_refresh():
         # When construction occurs, return a mock credentials object
         mock_creds = MagicMock()
         mock_creds.expired = True
-        mock_creds.refresh_token = "owner-refresh-token"
+        mock_creds.refresh_token = "owner-refresh-token"  # noqa: S105
         mock_creds.token = "new-access-token"
         mock_creds.expiry = MagicMock()
         mock_creds.expiry.isoformat.return_value = "2026-07-26T13:00:00Z"
