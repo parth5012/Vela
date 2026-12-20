@@ -33,7 +33,7 @@ class Conversation(Base):
     discord_channel_id = Column(BigInteger, unique=True, index=True, nullable=True)
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
-    title = Column(String(255), default="New Chat")
+    title = Column(String(255), default=None)
     agent = Column(String(50), default="personal assistant", nullable=False)
     active_skill = Column(String(50), nullable=True, default=None)
     is_pinned = Column(Boolean, default=False, nullable=False)

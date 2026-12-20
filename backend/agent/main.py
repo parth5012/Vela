@@ -356,7 +356,7 @@ def list_threads():
             return [
                 {
                     "id": t.id,
-                    "title": t.title,
+                    "title": t.title or "New Chat",
                     "agent": t.agent,
                     "is_pinned": t.is_pinned,
                     "created_at": t.created_at.isoformat(),
@@ -445,7 +445,7 @@ def update_thread(thread_id: str, payload: UpdateThreadPayload):
             if payload.is_pinned is not None:
                 conv.is_pinned = payload.is_pinned
                 conv.updated_at = utcnow_naive()
-            return {"status": "success", "title": conv.title, "is_pinned": conv.is_pinned}
+            return {"status": "success", "title": conv.title or "New Chat", "is_pinned": conv.is_pinned}
     except HTTPException:
         raise
     except Exception as e:
@@ -553,7 +553,7 @@ def _init_sse_turn_sync(
     agent: str,
     is_eval: bool,
     initial_message: str,
-) -> tuple[str, str, str, str | None]:
+) -> tuple[str, str | None, str, str | None]:
     """Blocking DB initialization for an SSE turn: find/create conversation and initial experience row.
 
     Offloaded from the async event loop via asyncio.to_thread to avoid blocking streamed replies.
@@ -803,7 +803,7 @@ async def chat_message(payload: MessagePayload):
                 count_response = "A maximum of 10 image attachments per message is supported."
                 full_response = count_response
                 yield f"data: {json.dumps({'type': 'content', 'delta': count_response})}\n\n"
-                yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                 await _persist_once("too_many_attachments")
                 _release_once("too_many_attachments")
                 return
@@ -816,7 +816,7 @@ async def chat_message(payload: MessagePayload):
                     )
                     full_response = consent_response
                     yield f"data: {json.dumps({'type': 'content', 'delta': consent_response})}\n\n"
-                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                     await _persist_once("privacy_consent_required")
                     _release_once("privacy_consent_required")
                     return
@@ -829,7 +829,7 @@ async def chat_message(payload: MessagePayload):
                     )
                     full_response = unsupported_response
                     yield f"data: {json.dumps({'type': 'content', 'delta': unsupported_response})}\n\n"
-                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                     await _persist_once("vision_unsupported")
                     _release_once("vision_unsupported")
                     return
@@ -1068,8 +1068,8 @@ async def chat_message(payload: MessagePayload):
                     if eval_key != normalized_id:
                         _EVAL_THREAD_HISTORY[normalized_id] = _EVAL_THREAD_HISTORY[eval_key]
 
-                # Generate a dynamic title if thread title is 'New Chat'
-                if thread_title == "New Chat":
+                # Generate a dynamic title if thread title is absent
+                if not thread_title or thread_title == "New Chat":
                     if is_eval:
                         new_title = payload.message.strip()[:30] or "Chat"
                     else:
@@ -1083,7 +1083,7 @@ async def chat_message(payload: MessagePayload):
                     title_to_send = thread_title
 
                 # Send final completed event
-                yield f"data: {json.dumps({'type': 'done', 'thread_title': title_to_send, 'agent': thread_agent})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'thread_title': title_to_send or 'New Chat', 'agent': thread_agent})}\n\n"
             else:
                 await turn.persist_once("owner-abort-consumer")
                 turn.release_once("owner-abort-consumer")
