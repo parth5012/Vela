@@ -123,7 +123,7 @@ class CatalogService:
                 msg = "plugin catalog sha256 does not match the pinned digest"
                 raise ValueError(msg)
             return load_catalog(json.loads(payload))
-        except (httpx.HTTPError, OSError, TypeError, ValueError) as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, TypeError, ValueError) as exc:
             logger.warning(
                 "Remote plugin catalog unavailable; using cached or bundled catalog",
                 url=url,

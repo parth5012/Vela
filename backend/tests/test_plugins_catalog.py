@@ -72,7 +72,26 @@ def test_catalog_service_accepts_sha256_pinned_remote_catalog(monkeypatch):
 
 
 def test_catalog_service_falls_back_to_bundled_on_pin_mismatch(monkeypatch):
-    service = _service(monkeypatch, lambda _url: _catalog_payload())
+    calls: list[str] = []
+
+    def _fetch(url: str) -> bytes:
+        calls.append(url)
+        return _catalog_payload()
+
+    service = _service(monkeypatch, _fetch)
+
+    assert set(service.get_catalog().by_id) == _bundled_ids()
+    assert calls == [REMOTE_URL]
+
+
+def test_catalog_service_falls_back_to_bundled_on_invalid_url(monkeypatch):
+    import httpx
+
+    def _invalid_url(_url: str) -> bytes:
+        msg = "invalid url"
+        raise httpx.InvalidURL(msg)
+
+    service = _service(monkeypatch, _invalid_url)
 
     assert set(service.get_catalog().by_id) == _bundled_ids()
 
