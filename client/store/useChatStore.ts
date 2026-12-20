@@ -114,7 +114,6 @@ interface ChatState {
   threads: Thread[];
   activeThreadId: string | null;
   messages: Record<string, Message[]>;
-  streamingThreadIds: Set<string>;
   hasHydrated: boolean;
   createThread: (title: string, id: string, agent?: string) => void;
   selectThread: (id: string | null) => void;
@@ -145,7 +144,6 @@ export const useChatStore = create<ChatState>()(
       threads: [],
       activeThreadId: null,
       messages: {},
-      streamingThreadIds: new Set(),
       hasHydrated: false,
       pendingPrompt: null,
       setPendingPrompt: (pendingPrompt) => set({ pendingPrompt }),
@@ -424,15 +422,6 @@ export const useChatStore = create<ChatState>()(
         } else if (!isStreaming && isActiveStreamPhase(currentPhase)) {
           setSharedStreamPhase(threadId, StreamPhase.Settled);
         }
-        set((state) => {
-          const next = new Set(state.streamingThreadIds);
-          if (isStreaming) {
-            next.add(threadId);
-          } else {
-            next.delete(threadId);
-          }
-          return { streamingThreadIds: next };
-        });
         if (!isStreaming) {
           scheduleMessagePersist(threadId);
         }
@@ -445,7 +434,7 @@ export const useChatStore = create<ChatState>()(
           clearTimeout(persistDebounceTimers[id]);
           delete persistDebounceTimers[id];
         });
-        set({ threads: [], activeThreadId: null, messages: {}, streamingThreadIds: new Set() });
+        set({ threads: [], activeThreadId: null, messages: {} });
         clearChatLocal().catch(() => {});
       },
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),

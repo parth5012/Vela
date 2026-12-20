@@ -40,6 +40,7 @@ import DateDividerPill from '../components/chat/DateDividerPill';
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
 import { runServerStream } from '../utils/serverStream';
 import { streamController } from '../utils/streamController';
+import { isActiveStreamPhase, useThreadStreamPhase } from '../utils/streamPhase';
 import CollapsibleBlock from '../components/chat/CollapsibleBlock';
 import { getCachedParse } from '../utils/parseCache';
 import SourceCard from '../components/chat/SourceCard';
@@ -723,7 +724,6 @@ export default function ChatScreen() {
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
   const messages = useChatStore((state) => state.messages);
-  const isThreadStreaming = useChatStore((state) => state.isThreadStreaming);
   const setStreamingThread = useChatStore((state) => state.setStreamingThread);
   const selectThread = useChatStore((state) => state.selectThread);
   const deleteThread = useChatStore((state) => state.deleteThread);
@@ -948,7 +948,7 @@ export default function ChatScreen() {
   }, [activeThreadId, messages]);
   const lastMsg = activeMessages[activeMessages.length - 1];
 
-  const isCurrentThreadStreaming = activeThreadId ? isThreadStreaming(activeThreadId) : false;
+  const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
 
   // #583: push-to-talk voice input. The transcript lands in the ordinary
   // editable composer before send; no floating overlay.

@@ -214,3 +214,9 @@ Each entry:
 - Follow-up: `backend/tests/test_vela_ci.py` aligned with the driver's existing `scripts-tests` step (pre-existing red on the branch).
 - Verification: `python vela_ci.py ci --stack backend` green (3/3 steps); `--stack client` arch/tsc/jest/jest-coverage green and eslint exit 0 after the suppression prune; `corpus` green; `bugs` green. Targeted Jest: standaloneSync, syncManager, tasksScreen, tasksSchema, toolRegistry (29 tests). Review subagent: no blocking findings.
 - Skipped: `ocr-review` (no visual UI change beyond text), `pr` (no PR requested), full `e2e` stack (no interaction change).
+
+## 2026-12-20 — ontology Phase 2 (branch `ch/audit-ontological-workarounds`)
+- A: one migration authority. Inline lifespan DDL and `scripts/migrate.py` copies moved to `backend/db/migrations.py` (8 idempotent functions). Boot keeps the original error boundaries (oauth PK + BIGINT abort startup, others log); `migrate.py` is strict for all. `ensure_prod_schema` no longer swallows silently.
+- B: Owner-scoped OAuth. New `owner_oauth_tokens` table + non-destructive seed migration (global sentinel → `'global'` → newest google row, legacy rows kept). OAuth callback/token store/status/revoke and auth gate/Drive use Owner scope; the magic conversation UUID survives only in the migration.
+- C: explicit local-engine status. `getLocalEngineStatus()` in `localLlm.ts` is the single source for the Engine Pill and extraction mock state; the UI no longer inspects `NeedleModule` directly.
+- Verification: backend gate green after A and after B (before a JSON-bind hardening edit); 44 OAuth/auth tests + ruff green after the hardening. Client tsc/eslint/design-lint green; full Jest 181/182 suites with one `localAiScreen` contention flake that passes 13/13 standalone (BUGS.toml #2). A concurrent external pytest in the same worktree deleted the shared test DB during one backend run; that run is not evidence.

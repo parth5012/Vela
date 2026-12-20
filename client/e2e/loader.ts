@@ -38,6 +38,7 @@ import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
+import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
 export const E2E_DEFAULT_API_URL = 'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
@@ -298,7 +299,7 @@ export function getChatState(): E2EChatState {
     threadId,
     threadCount: state.threads.length,
     messages: threadMessages.map((message) => ({ role: message.role, content: message.content })),
-    streaming: state.streamingThreadIds.size > 0,
+    streaming: getActiveStreamThreadIds().length > 0,
   };
 }
 
