@@ -45,6 +45,7 @@ export default function PluginsScreen() {
           installedStarters.map((starter, index) => (
             <View
               key={starter.id ?? `starter-${index}`}
+              testID={`plugin-row-${starter.id ?? `starter-${index}`}`}
               style={[
                 styles.row,
                 { borderColor: colors.glassBorder, backgroundColor: 'rgba(0,0,0,0.25)' },
@@ -67,6 +68,7 @@ export default function PluginsScreen() {
               <Pressable
                 onPress={() => confirmUninstall(starter.pluginId)}
                 hitSlop={10}
+                testID={`plugin-remove-${starter.pluginId}`}
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${starter.pluginId} starters`}
               >
@@ -112,6 +114,7 @@ export default function PluginsScreen() {
                       }
                     }}
                     hitSlop={10}
+                    testID={`plugin-toggle-${plugin.id}`}
                     accessibilityRole="button"
                     accessibilityLabel={`${installed ? 'Uninstall' : 'Install'} ${plugin.name}`}
                   >
