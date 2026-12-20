@@ -223,14 +223,34 @@ export function parseContentIncremental(text: string): ContentSegment[] {
   return parseContentIncrementalFast(text);
 }
 
-let cachedPrefixText = '';
-let cachedPrefixSegments: ContentSegment[] = [];
-let cachedStreamLength = 0;
+interface IncrementalCacheEntry {
+  prefixText: string;
+  segments: ContentSegment[];
+  streamLength: number;
+}
+
+const incrementalCaches = new Map<string, IncrementalCacheEntry>();
+const INCREMENTAL_CACHE_LIMIT = 16;
+
+function getIncrementalCacheEntry(text: string): IncrementalCacheEntry {
+  const key = text.slice(0, 16);
+  const found = incrementalCaches.get(key);
+  if (found) {
+    incrementalCaches.delete(key);
+    incrementalCaches.set(key, found);
+    return found;
+  }
+  const entry: IncrementalCacheEntry = { prefixText: '', segments: [], streamLength: 0 };
+  incrementalCaches.set(key, entry);
+  if (incrementalCaches.size > INCREMENTAL_CACHE_LIMIT) {
+    const oldest = incrementalCaches.keys().next().value;
+    if (oldest !== undefined) incrementalCaches.delete(oldest);
+  }
+  return entry;
+}
 
 export function clearIncrementalCache(): void {
-  cachedPrefixText = '';
-  cachedPrefixSegments = [];
-  cachedStreamLength = 0;
+  incrementalCaches.clear();
 }
 
 export function concatSegments(prefix: ContentSegment[], suffix: ContentSegment[]): ContentSegment[] {
@@ -266,33 +286,34 @@ export function concatSegments(prefix: ContentSegment[], suffix: ContentSegment[
 export function parseContentIncrementalFast(text: string): ContentSegment[] {
   if (!text) return [];
 
-  const cLen = cachedPrefixText.length;
+  const entry = getIncrementalCacheEntry(text);
+  const cLen = entry.prefixText.length;
   if (cLen > 0) {
     const isExtending =
-      text.length >= cachedStreamLength &&
-      text.charCodeAt(0) === cachedPrefixText.charCodeAt(0) &&
-      text.charCodeAt(cLen - 1) === cachedPrefixText.charCodeAt(cLen - 1);
+      text.length >= entry.streamLength &&
+      text.charCodeAt(0) === entry.prefixText.charCodeAt(0) &&
+      text.charCodeAt(cLen - 1) === entry.prefixText.charCodeAt(cLen - 1);
 
-    if (!isExtending && !text.startsWith(cachedPrefixText)) {
-      cachedPrefixText = '';
-      cachedPrefixSegments = [];
+    if (!isExtending && !text.startsWith(entry.prefixText)) {
+      entry.prefixText = '';
+      entry.segments = [];
     }
   }
-  cachedStreamLength = text.length;
+  entry.streamLength = text.length;
 
-  const lastBoundary = findLastBlockBoundary(text, cachedPrefixText.length);
+  const lastBoundary = findLastBlockBoundary(text, entry.prefixText.length);
 
   // If text advances past cached prefix and has a stable block boundary
-  if (lastBoundary > cachedPrefixText.length) {
-    const deltaText = text.slice(cachedPrefixText.length, lastBoundary);
+  if (lastBoundary > entry.prefixText.length) {
+    const deltaText = text.slice(entry.prefixText.length, lastBoundary);
     const deltaSegments = parseContentDirect(deltaText);
 
-    cachedPrefixSegments = concatSegments(cachedPrefixSegments, deltaSegments);
-    cachedPrefixText = text.slice(0, lastBoundary);
+    entry.segments = concatSegments(entry.segments, deltaSegments);
+    entry.prefixText = text.slice(0, lastBoundary);
   }
 
   // Parse only the active streaming suffix
-  const suffixText = text.slice(cachedPrefixText.length);
+  const suffixText = text.slice(entry.prefixText.length);
   let suffixSegments: ContentSegment[];
   if (suffixText.length === 0) {
     suffixSegments = [];
@@ -302,7 +323,7 @@ export function parseContentIncrementalFast(text: string): ContentSegment[] {
     suffixSegments = parseContentDirect(suffixText);
   }
 
-  return concatSegments(cachedPrefixSegments, suffixSegments);
+  return concatSegments(entry.segments, suffixSegments);
 }
 
 export function parseContent(text: string): ContentSegment[] {
