@@ -12,6 +12,13 @@ jest.mock('llama.rn', () => ({
   LlamaContext: jest.fn(),
 }));
 
+// The 'ai' module namespace is frozen, so jest.spyOn cannot redefine
+// streamText on it. Mock the module with a plain, spy-able object instead.
+jest.mock('ai', () => {
+  const actual = jest.requireActual('ai');
+  return { ...actual, streamText: jest.fn() };
+});
+
 let streamListener: ((event: any) => void) | null = null;
 
 jest.mock('react-native', () => {
