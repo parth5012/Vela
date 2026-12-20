@@ -115,8 +115,9 @@ def test_catalog_service_falls_back_to_bundled_on_non_catalog_json(monkeypatch):
 
 
 def test_uninstall_removes_starters_after_the_plugin_left_the_catalog(monkeypatch):
-    from agent import main
     from fastapi.testclient import TestClient
+
+    from agent import main
     from plugins import catalog as catalog_module
 
     api_key = "orphan-plugin-key"
