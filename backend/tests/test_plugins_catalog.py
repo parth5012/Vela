@@ -112,3 +112,24 @@ def test_catalog_service_falls_back_to_bundled_on_non_catalog_json(monkeypatch):
     monkeypatch.setenv(env_keys.VELA_PLUGIN_CATALOG_SHA256, sha256(payload).hexdigest())
 
     assert set(service.get_catalog().by_id) == _bundled_ids()
+
+
+def test_uninstall_removes_starters_after_the_plugin_left_the_catalog(monkeypatch):
+    from agent import main
+    from fastapi.testclient import TestClient
+    from plugins import catalog as catalog_module
+
+    api_key = "orphan-plugin-key"
+    monkeypatch.setenv("VELA_API_KEY", api_key)
+    client = TestClient(main.app, headers={"Authorization": f"Bearer {api_key}"})
+    target = client.get("/api/plugins").json()["plugins"][0]
+    assert client.post(f"/api/plugins/{target['id']}/install").status_code == 200
+
+    service = catalog_module.get_catalog_service()
+    remaining = [plugin for plugin in service.get_catalog().plugins if plugin.id != target["id"]]
+    monkeypatch.setattr(service, "get_catalog", lambda: catalog_module.Catalog(remaining))
+
+    response = client.post(f"/api/plugins/{target['id']}/uninstall")
+
+    assert response.status_code == 200
+    assert all(starter["pluginId"] != target["id"] for starter in response.json()["starters"])
