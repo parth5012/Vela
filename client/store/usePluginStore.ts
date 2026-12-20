@@ -6,19 +6,35 @@ import type { PluginManifest, StarterCard } from '../utils/pluginStarters';
 
 export type InstalledStarter = StarterCard & { pluginId: string };
 
+export interface PluginConnection {
+  apiUrl: string;
+  apiKey?: string;
+}
+
 export const PLUGINS_REQUEST_TIMEOUT_MS = 15_000;
 
 export interface PluginState {
   catalog: PluginManifest[];
   installedStarters: InstalledStarter[];
-  installPlugin: (manifest: PluginManifest) => void;
-  uninstallPlugin: (pluginId: string) => void;
+  installPlugin: (manifest: PluginManifest, connection?: PluginConnection) => Promise<void>;
+  uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
   hydrateFromServer: (plugins: unknown, starters: unknown) => void;
-  loadFromServer: (apiUrl: string, apiKey: string) => Promise<void>;
+  loadFromServer: (apiUrl: string, apiKey: string, signal?: AbortSignal) => Promise<void>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object';
+
+function normalizeApiUrl(apiUrl: string | undefined): string {
+  return (apiUrl ?? '').trim().replace(/\/+$/, '');
+}
+
+function requestHeaders(apiKey?: string): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+  };
+}
 
 function normalizeCards(raw: unknown): StarterCard[] {
   if (!Array.isArray(raw)) return [];
@@ -63,62 +79,104 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
   return Array.from(byId.values());
 }
 
+// Latest sync response wins; an out-of-order reply must not clobber a newer one.
+let starterSyncGeneration = 0;
+
 export const usePluginStore = create<PluginState>()(
   persist(
-    (set, get) => ({
-      catalog: [],
-      installedStarters: [],
-      installPlugin: (manifest) =>
-        set((state) => {
-          if (!manifest?.id || !Array.isArray(manifest.starter_cards)) return state;
-          const byId = new Map<string, InstalledStarter>();
-          for (const starter of state.installedStarters) {
-            if (starter.pluginId !== manifest.id && starter.id) byId.set(starter.id, starter);
+    (set, get) => {
+      const syncStarterAction = async (
+        pluginId: string,
+        action: 'install' | 'uninstall',
+        connection?: PluginConnection
+      ): Promise<void> => {
+        const apiUrl = normalizeApiUrl(connection?.apiUrl);
+        if (!apiUrl) return;
+        const generation = ++starterSyncGeneration;
+        try {
+          const response = await fetchWithTimeout(
+            `${apiUrl}/api/plugins/${encodeURIComponent(pluginId)}/${action}`,
+            {
+              method: 'POST',
+              headers: requestHeaders(connection?.apiKey),
+            },
+            PLUGINS_REQUEST_TIMEOUT_MS
+          );
+          if (!response.ok) {
+            throw new Error(`Plugin ${action} failed: HTTP ${response.status}`);
           }
-          for (const card of manifest.starter_cards) {
-            if (!card?.id) continue;
-            byId.set(card.id, {
-              id: card.id,
-              label: card.label,
-              text: card.text,
-              agent: card.agent,
-              pluginId: manifest.id,
+          const payload = await response.json();
+          if (generation !== starterSyncGeneration) return;
+          const record = isRecord(payload) ? payload : {};
+          if (Array.isArray(record.starters)) {
+            set({ installedStarters: normalizeInstalledStarters(record.starters) });
+          }
+        } catch (err) {
+          console.error(`[usePluginStore] Failed to ${action} plugin ${pluginId}:`, err);
+        }
+      };
+
+      return {
+        catalog: [],
+        installedStarters: [],
+        installPlugin: async (manifest, connection) => {
+          if (manifest?.id && Array.isArray(manifest.starter_cards)) {
+            set((state) => {
+              const byId = new Map<string, InstalledStarter>();
+              for (const starter of state.installedStarters) {
+                if (starter.pluginId !== manifest.id && starter.id) byId.set(starter.id, starter);
+              }
+              for (const card of manifest.starter_cards) {
+                if (!card?.id) continue;
+                byId.set(card.id, {
+                  id: card.id,
+                  label: card.label,
+                  text: card.text,
+                  agent: card.agent,
+                  pluginId: manifest.id,
+                });
+              }
+              return { installedStarters: Array.from(byId.values()) };
             });
           }
-          return { installedStarters: Array.from(byId.values()) };
-        }),
-      uninstallPlugin: (pluginId) =>
-        set((state) => ({
-          installedStarters: state.installedStarters.filter(
-            (starter) => starter.pluginId !== pluginId
-          ),
-        })),
-      hydrateFromServer: (plugins, starters) =>
-        set({
-          catalog: normalizeCatalog(plugins),
-          installedStarters: normalizeInstalledStarters(starters),
-        }),
-      loadFromServer: async (apiUrl, apiKey) => {
-        if (!apiUrl) return;
-        const response = await fetchWithTimeout(
-          `${apiUrl.replace(/\/+$/, '')}/api/plugins`,
-          {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+          if (!manifest?.id) return;
+          await syncStarterAction(manifest.id, 'install', connection);
+        },
+        uninstallPlugin: async (pluginId, connection) => {
+          set((state) => ({
+            installedStarters: state.installedStarters.filter(
+              (starter) => starter.pluginId !== pluginId
+            ),
+          }));
+          await syncStarterAction(pluginId, 'uninstall', connection);
+        },
+        hydrateFromServer: (plugins, starters) =>
+          set({
+            catalog: normalizeCatalog(plugins),
+            installedStarters: normalizeInstalledStarters(starters),
+          }),
+        loadFromServer: async (apiUrl, apiKey, signal) => {
+          const base = normalizeApiUrl(apiUrl);
+          if (!base) return;
+          const response = await fetchWithTimeout(
+            `${base}/api/plugins`,
+            {
+              method: 'GET',
+              headers: requestHeaders(apiKey),
+              ...(signal ? { signal } : {}),
             },
-          },
-          PLUGINS_REQUEST_TIMEOUT_MS
-        );
-        if (!response.ok) {
-          throw new Error(`Plugin catalog request failed: HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        const record = isRecord(payload) ? payload : {};
-        get().hydrateFromServer(record.plugins, record.starters);
-      },
-    }),
+            PLUGINS_REQUEST_TIMEOUT_MS
+          );
+          if (!response.ok) {
+            throw new Error(`Plugin catalog request failed: HTTP ${response.status}`);
+          }
+          const payload = await response.json();
+          if (signal?.aborted) return;
+          const record = isRecord(payload) ? payload : {};
+          get().hydrateFromServer(record.plugins, record.starters);
+        },
+      };
+    },
     {
       name: 'vela-plugin-starters',
       storage: createJSONStorage(() => AsyncStorage),
