@@ -27,6 +27,8 @@ import { useActiveStreamStore } from '../store/useActiveStreamStore';
 import { healXmlTags } from '../utils/xmlHealer';
 import { useConfigStore } from '../store/useConfigStore';
 import type { ConnectionMode, SuggestionStarter } from '../store/useConfigStore';
+import { usePluginStore } from '../store/usePluginStore';
+import { mergeStarterSources } from '../utils/pluginStarters';
 import { useChatStore } from '../store/useChatStore';
 import type { Message, Thread } from '../types/chat';
 import { isToolMarked, markToolExecuted } from '../db/chatRepository';
@@ -661,6 +663,11 @@ export default function ChatScreen() {
   const defaultAgent = useConfigStore((state) => state.defaultAgent);
   const setDefaultAgent = useConfigStore((state) => state.setDefaultAgent);
   const suggestionStarters = useConfigStore((state) => state.suggestionStarters);
+  const installedStarters = usePluginStore((state) => state.installedStarters);
+  const welcomeStarters = useMemo(
+    () => mergeStarterSources(suggestionStarters, installedStarters),
+    [suggestionStarters, installedStarters]
+  );
 
   // Local and cloud mode states
   const connectionMode = useConfigStore((state) => state.connectionMode);
@@ -940,6 +947,14 @@ export default function ChatScreen() {
     return () => {
       cancelled = true;
     };
+  }, [connectionMode, apiUrl, apiKey]);
+
+  React.useEffect(() => {
+    if (connectionMode !== 'server' || !apiUrl || !apiKey) return;
+    usePluginStore
+      .getState()
+      .loadFromServer(apiUrl, apiKey)
+      .catch((err) => console.error('[loadPlugins] Failed:', err));
   }, [connectionMode, apiUrl, apiKey]);
 
   const activeMessages = useMemo(() => {
@@ -2260,7 +2275,7 @@ export default function ChatScreen() {
             sizes={sizes}
             aurora={aurora}
             onPressAsk={focusComposer}
-            starters={suggestionStarters}
+            starters={welcomeStarters}
             onSelectStarter={(item) => handleSendWelcome(item.text, item.agent)}
             agents={agents}
             currentAgentId={currentAgentId}
