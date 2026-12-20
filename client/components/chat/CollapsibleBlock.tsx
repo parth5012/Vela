@@ -39,6 +39,7 @@ export default function CollapsibleBlock({
   // on the native driver. Reduced motion keeps the fade only — no position
   // change.
   const [collapsed, setCollapsed] = useState(isClosed);
+  const [contentMounted, setContentMounted] = useState(!isClosed);
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const reduceMotion = useReducedMotion();
   const expandedness = useRef(new Animated.Value(isClosed ? 0 : 1)).current;
@@ -50,6 +51,7 @@ export default function CollapsibleBlock({
     expandedness.setValue(toExpanded ? 1 : 0);
     contentOpacity.setValue(toExpanded ? 1 : 0);
     setCollapsed(!toExpanded);
+    setContentMounted(toExpanded);
   };
 
   const animateTo = (toExpanded: boolean, onDone?: () => void) => {
@@ -75,13 +77,19 @@ export default function CollapsibleBlock({
   // Single dispatch shared by the streaming isClosed transitions and manual
   // toggles: large blocks snap via setValue, small blocks animate.
   const syncCollapse = (targetExpanded: boolean) => {
+    if (targetExpanded) {
+      setContentMounted(true);
+    }
     if (isLarge) {
       settle(targetExpanded);
     } else if (targetExpanded) {
       setCollapsed(false); // clip opens to its (static) measured height; content slides in
       animateTo(true);
     } else {
-      animateTo(false, () => setCollapsed(true));
+      animateTo(false, () => {
+        setCollapsed(true);
+        setContentMounted(false);
+      });
     }
   };
 
@@ -282,7 +290,7 @@ export default function CollapsibleBlock({
               },
             ]}
           >
-            {children}
+            {contentMounted ? children : null}
           </View>
         </Animated.View>
       </View>

@@ -14,6 +14,7 @@ export interface MetricStats {
 export type PerfSummary = Record<string, MetricStats>;
 
 const RING_BUFFER_SIZE = 1024;
+const MAX_METRIC_VALUES = 4096;
 
 class PerfTracker {
   // Pre-allocated typed arrays for zero-allocation telemetry during streaming
@@ -88,6 +89,9 @@ class PerfTracker {
     if (!entry) {
       entry = { unit, values: [] };
       this.recordedMetrics.set(metric, entry);
+    }
+    if (entry.values.length >= MAX_METRIC_VALUES) {
+      entry.values = entry.values.slice(-MAX_METRIC_VALUES / 2);
     }
     entry.values.push(value);
   }
