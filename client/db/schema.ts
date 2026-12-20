@@ -80,6 +80,7 @@ export const tasks = sqliteTable('tasks', {
   last_run: integer('last_run'),
   next_run: integer('next_run'),
   created_at: integer('created_at').notNull(),
+  updated_at: integer('updated_at').notNull(),
 });
 
 export const taskRuns = sqliteTable('task_runs', {

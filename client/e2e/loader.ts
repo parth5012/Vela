@@ -378,6 +378,7 @@ export async function seedTasks(
       last_run: 1704099600000,
       next_run: 1704186000000,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
     {
       id: 'task-e2e-002',
@@ -391,6 +392,7 @@ export async function seedTasks(
       last_run: null,
       next_run: null,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
     {
       id: 'task-e2e-003',
@@ -404,6 +406,7 @@ export async function seedTasks(
       last_run: 1704110400000,
       next_run: 1704196800000,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
   ];
 
@@ -420,6 +423,7 @@ export async function seedTasks(
         last_run: t.last_run ?? null,
         next_run: t.next_run ?? null,
         created_at: t.created_at ?? Date.now(),
+        updated_at: t.updated_at ?? t.created_at ?? Date.now(),
       }))
     : defaultTasks;
 
@@ -451,6 +455,7 @@ export async function seedExecution(task: Partial<TaskEntity> = {}, execution: a
     task_prompt: task.task_prompt || 'Run migration steps.',
     connection_mode: (task.connection_mode as any) || 'server',
     created_at: task.created_at || Date.now(),
+    updated_at: task.updated_at || task.created_at || Date.now(),
   });
   await db.insert(taskExecutions).values({
     id: execution.id || 'exec-demo-001',

@@ -41,6 +41,7 @@ const mockTasks: TaskEntity[] = [
     last_run: now - 3_600_000,
     next_run: now + 86_400_000,
     created_at: 1690000000,
+    updated_at: 1690000000,
   },
   {
     id: 'task-preset-2',
@@ -54,6 +55,7 @@ const mockTasks: TaskEntity[] = [
     last_run: 1700000000,
     next_run: null,
     created_at: 1690000000,
+    updated_at: 1690000000,
   },
 ];
 
