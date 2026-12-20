@@ -75,7 +75,7 @@ def test_parser_rejects_unknown_stack(gate):
 def test_backend_steps_run_pytest_in_backend(gate):
     steps = gate.build_steps("backend")
     names = [step.name for step in steps]
-    assert names == ["pytest", "ruff"]
+    assert names == ["pytest", "scripts-tests", "ruff"]
     pytest_step = steps[0]
     assert pytest_step.cwd == REPO_ROOT / "backend"
     assert pytest_step.cmd[:3] == ["uv", "run", "pytest"]
@@ -199,8 +199,9 @@ def test_filter_findings_ignores_pre_existing_debt(gate):
 
 
 def test_ruff_step_delegates_to_the_driver(gate):
-    (pytest_step, ruff_step) = gate.build_steps("backend")
+    (pytest_step, scripts_step, ruff_step) = gate.build_steps("backend")
     assert pytest_step.name == "pytest"
+    assert scripts_step.name == "scripts-tests"
     assert ruff_step.name == "ruff"
     assert ruff_step.cmd[1] == str(gate.ROOT / "vela_ci.py")
     assert ruff_step.cmd[-2:] == ["--base", gate.DEFAULT_RUFF_BASE]

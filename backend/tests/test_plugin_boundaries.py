@@ -52,3 +52,12 @@ def test_plugins_layer_does_not_import_forbidden_layers():
             if any(imp == prefix or imp.startswith(f"{prefix}.") for prefix in forbidden):
                 violations.append(f"{rel.as_posix()} imports forbidden '{imp}'")
     assert not violations, "Plugin layer dependency violations:\n" + "\n".join(violations)
+
+
+def test_allowed_plugin_tools_matches_registered_backend_tools():
+    """Static plugin tool allowlist stays in lockstep with backend tools minus excluded tools."""
+    from plugins.registry import ALLOWED_PLUGIN_TOOLS, EXCLUDED_PLUGIN_TOOLS
+    from tools import tools_list
+
+    expected = frozenset(t.name for t in tools_list if t.name not in EXCLUDED_PLUGIN_TOOLS)
+    assert ALLOWED_PLUGIN_TOOLS == expected

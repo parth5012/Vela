@@ -2,14 +2,47 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from plugins.manifest import AgentManifestEntry, PluginManifest
-from tools import tools_list
+
+BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
 
 EXCLUDED_PLUGIN_TOOLS: frozenset[str] = frozenset({"webview_browser"})
 ALLOWED_PLUGIN_TOOLS: frozenset[str] = frozenset(
-    tool.name for tool in tools_list if tool.name not in EXCLUDED_PLUGIN_TOOLS
+    {
+        "calendar_create_event",
+        "calendar_list_events",
+        "delete_user_memory",
+        "device_app_clear_data",
+        "device_app_force_stop",
+        "device_app_install",
+        "device_app_permission_grant",
+        "device_app_permission_revoke",
+        "device_app_set_state",
+        "device_app_uninstall",
+        "device_info",
+        "device_open_app",
+        "device_press_key",
+        "device_screen_read",
+        "device_screenshot",
+        "device_scroll",
+        "device_set_volume",
+        "device_setting_put",
+        "device_swipe",
+        "device_tap",
+        "device_type",
+        "gmail_read_emails",
+        "gmail_send_email",
+        "liquid_decision",
+        "run_python_code",
+        "save_briefing_watch_item",
+        "save_user_memory",
+        "send_status_message",
+        "web_search",
+    }
 )
 
 PRESET_AGENT_ICONS: dict[str, str] = {
@@ -81,17 +114,28 @@ def validate_plugin_manifest(
     return manifest
 
 
-def build_personas_bundle(version: str = "1.0.0") -> PluginManifest:
-    """Build the bundled personas plugin manifest from AGENT_REGISTRY and presets."""
-    from agent.registry import AGENT_PROMPTS, AGENT_REGISTRY
+def build_personas_bundle(
+    version: str = "1.0.0",
+    agents: Iterable[Any] | None = None,
+    prompts: dict[str, str] | None = None,
+) -> PluginManifest:
+    """Build the bundled personas plugin manifest from bundled seed data or explicit agent configs."""
+    import json
 
+    if agents is None:
+        raw = json.loads(BUNDLED_PERSONAS_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    prompt_map = prompts or {}
     entries: list[AgentManifestEntry] = []
     seen_ids: set[str] = set()
-    for config in AGENT_REGISTRY.list_agents():
+    for config in agents:
         filtered_tools = [
             name for name in config.tool_names if name not in EXCLUDED_PLUGIN_TOOLS
         ]
-        prompt_text = AGENT_PROMPTS.get(config.identifier, config.prompt_instructions)
+        prompt_text = prompt_map.get(config.identifier, config.prompt_instructions)
         entries.append(
             AgentManifestEntry(
                 id=config.identifier,

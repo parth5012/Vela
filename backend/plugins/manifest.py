@@ -1,8 +1,14 @@
-"""Declarative manifest and signed catalog schemas for Vela plugins."""
+"""Declarative manifest, starter card, and signed catalog schemas for Vela plugins."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+BUNDLED_CATALOG_PATH = Path(__file__).resolve().parent / "bundled_catalog.json"
 
 
 class AgentManifestEntry(BaseModel):
@@ -29,7 +35,7 @@ class AgentManifestEntry(BaseModel):
 
 
 class PluginManifest(BaseModel):
-    """Validated declarative plugin manifest."""
+    """Validated declarative persona plugin manifest."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -98,3 +104,74 @@ class SignedPluginCatalog(BaseModel):
                 raise ValueError(msg)
             seen_ids.add(entry.id)
         return entries
+
+
+class StarterCard(BaseModel):
+    """One suggestion starter contributed by a plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    text: str
+    agent: str
+
+    @field_validator("id", "label", "text", "agent")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            msg = "starter card fields must be non-empty strings"
+            raise ValueError(msg)
+        return value
+
+
+class StarterPluginManifest(BaseModel):
+    """A plugin identity plus the starter cards it owns."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    version: str
+    starter_cards: list[StarterCard]
+
+    @field_validator("id", "name", "version")
+    @classmethod
+    def _non_empty_identity(cls, value: str) -> str:
+        if not value.strip():
+            msg = "plugin identity fields must be non-empty strings"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _unique_card_ids(self) -> StarterPluginManifest:
+        card_ids = [card.id for card in self.starter_cards]
+        if len(card_ids) != len(set(card_ids)):
+            msg = "starter card ids must be unique within a plugin"
+            raise ValueError(msg)
+        return self
+
+
+def load_manifest(raw: dict[str, Any] | str) -> StarterPluginManifest:
+    """Validate one starter plugin manifest from a mapping or a raw JSON string."""
+    data: Any = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            msg = "plugin manifest is not valid JSON"
+            raise ValueError(msg) from exc
+    if not isinstance(data, dict):
+        msg = "plugin manifest must be a JSON object"
+        raise TypeError(msg)
+    return StarterPluginManifest.model_validate(data)
+
+
+def load_bundled_catalog(path: Path | None = None) -> list[StarterPluginManifest]:
+    """Load and validate every starter plugin in the bundled catalog snapshot."""
+    catalog_path = path if path is not None else BUNDLED_CATALOG_PATH
+    data = json.loads(catalog_path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        msg = "bundled catalog must be a JSON list of plugin manifests"
+        raise TypeError(msg)
+    return [load_manifest(entry) for entry in data]

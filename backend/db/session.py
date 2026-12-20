@@ -43,6 +43,7 @@ SQLITE_SAFE_TABLES = [
     "plugins",
     "plugin_versions",
     "installed_plugins",
+    "plugin_starters",
 ]
 
 # Create the engine

@@ -1,7 +1,10 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useConfigStore } from './useConfigStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { normalizeBaseUrl } from '../utils/url';
+import type { PluginManifest as StarterManifest, StarterCard } from '../utils/pluginStarters';
 import {
   installPluginAgents,
   overlayRemoteAgents,
@@ -13,6 +16,15 @@ import {
   removeInstalledPlugin,
   InstalledPluginRecord,
 } from '../db/pluginRepository';
+
+export type InstalledStarter = StarterCard & { pluginId: string };
+
+export interface PluginConnection {
+  apiUrl: string;
+  apiKey?: string;
+}
+
+export const PLUGINS_REQUEST_TIMEOUT_MS = 15_000;
 
 export interface PluginAgentEntry {
   id: string;
@@ -48,21 +60,52 @@ export interface InstalledPluginSummary {
   owned_agent_ids?: string[];
 }
 
-interface PluginState {
+export interface PluginState {
   catalog: CatalogPlugin[];
   installed: InstalledPluginSummary[];
+  starterCatalog: StarterManifest[];
+  installedStarters: InstalledStarter[];
   source: string | null;
   loading: boolean;
   busyPluginId: string | null;
   error: string | null;
   loadCatalog: (refresh?: boolean) => Promise<void>;
-  installPlugin: (pluginId: string, version?: string) => Promise<void>;
-  uninstallPlugin: (pluginId: string) => Promise<void>;
+  installPlugin: (
+    pluginOrManifest: string | StarterManifest,
+    versionOrConnection?: string | PluginConnection
+  ) => Promise<void>;
+  uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
+  hydrateFromServer: (plugins: unknown, starters: unknown) => void;
+  loadFromServer: (apiUrl: string, apiKey: string, signal?: AbortSignal) => Promise<void>;
+  reset: () => void;
   resetForTest: () => void;
 }
 
-const REQUEST_TIMEOUT_MS = 15000;
 let mutationGeneration = 0;
+let starterMutationSequence = 0;
+let starterSyncQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueStarterSync<T>(task: () => Promise<T>): Promise<T> {
+  const run = starterSyncQueue.then(task, task);
+  starterSyncQueue = run.catch(() => undefined);
+  return run;
+}
+
+let pluginHydrationDone = false;
+let markPluginHydrationDone: () => void = () => {};
+const pluginHydration = new Promise<void>((resolve) => {
+  markPluginHydrationDone = () => {
+    pluginHydrationDone = true;
+    resolve();
+  };
+});
+
+async function whenPluginStoreHydrated(): Promise<void> {
+  if (!pluginHydrationDone) await pluginHydration;
+}
+
+const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
 
 function getServerCredentials(): { baseUrl: string; apiKey: string } | null {
   const { apiUrl, apiKey } = useConfigStore.getState();
@@ -78,24 +121,95 @@ function buildAuthHeaders(apiKey: string): Record<string, string> {
   };
 }
 
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function normalizeApiUrl(apiUrl: string | undefined): string {
+  return (apiUrl ?? '').trim().replace(/\/+$/, '');
+}
+
+function starterRequestHeaders(apiKey?: string): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+  };
+}
+
+function normalizeCards(raw: unknown): StarterCard[] {
+  if (!Array.isArray(raw)) return [];
+  const cards: StarterCard[] = [];
+  for (const entry of raw) {
+    if (!isObjectRecord(entry)) continue;
+    const { id, label, text, agent } = entry;
+    if (typeof id !== 'string' || !id) continue;
+    if (typeof label !== 'string' || typeof text !== 'string' || typeof agent !== 'string') continue;
+    cards.push({ id, label, text, agent });
+  }
+  return cards;
+}
+
+function normalizeStarterCatalog(raw: unknown): StarterManifest[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, StarterManifest>();
+  for (const entry of raw) {
+    if (!isObjectRecord(entry) || !Array.isArray(entry.starter_cards)) continue;
+    if (entry.starter_cards.length === 0 || Array.isArray(entry.agents)) continue;
+    const { id, name, version, starter_cards } = entry;
+    if (typeof id !== 'string' || !id) continue;
+    byId.set(id, {
+      id,
+      name: typeof name === 'string' && name ? name : id,
+      version: typeof version === 'string' ? version : '',
+      starter_cards: normalizeCards(starter_cards),
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, InstalledStarter>();
+  for (const entry of raw) {
+    if (!isObjectRecord(entry)) continue;
+    const { id, label, text, agent, pluginId } = entry;
+    if (typeof id !== 'string' || !id || typeof pluginId !== 'string' || !pluginId) continue;
+    if (typeof label !== 'string' || typeof text !== 'string' || typeof agent !== 'string') continue;
+    byId.set(id, { id, label, text, agent, pluginId });
+  }
+  return Array.from(byId.values());
 }
 
 function parseCatalogResponse(raw: unknown): {
   source: string | null;
   plugins: CatalogPlugin[];
+  starterCatalog: StarterManifest[];
+  hasStartersPayload: boolean;
+  starters: InstalledStarter[];
 } {
   if (Array.isArray(raw)) {
-    return { source: null, plugins: raw as CatalogPlugin[] };
+    return {
+      source: null,
+      plugins: raw.filter((entry) => isObjectRecord(entry) && Array.isArray(entry.agents)) as CatalogPlugin[],
+      starterCatalog: normalizeStarterCatalog(raw),
+      hasStartersPayload: false,
+      starters: [],
+    };
   }
   if (isObjectRecord(raw) && Array.isArray(raw.plugins)) {
     return {
       source: typeof raw.source === 'string' ? raw.source : null,
-      plugins: raw.plugins as CatalogPlugin[],
+      plugins: raw.plugins.filter(
+        (entry) => isObjectRecord(entry) && Array.isArray(entry.agents)
+      ) as CatalogPlugin[],
+      starterCatalog: normalizeStarterCatalog(raw.plugins),
+      hasStartersPayload: Array.isArray(raw.starters),
+      starters: normalizeInstalledStarters(raw.starters),
     };
   }
-  return { source: null, plugins: [] };
+  return {
+    source: null,
+    plugins: [],
+    starterCatalog: [],
+    hasStartersPayload: false,
+    starters: [],
+  };
 }
 
 function parseInstalledManifestPayload(manifestJson: string): {
@@ -155,7 +269,7 @@ async function fetchJson(
   options: RequestInit,
   allowNotFound = false
 ): Promise<unknown> {
-  const response = await fetchWithTimeout(url, options, REQUEST_TIMEOUT_MS);
+  const response = await fetchWithTimeout(url, options, PLUGINS_REQUEST_TIMEOUT_MS);
   if (allowNotFound && response.status === 404) {
     return { status: 'not_found' };
   }
@@ -199,235 +313,394 @@ async function refreshPersonasAfterUninstall(creds: {
   }
 }
 
-export const usePluginStore = create<PluginState>((set, get) => ({
-  catalog: [],
-  installed: [],
-  source: null,
-  loading: false,
-  busyPluginId: null,
-  error: null,
+type StoreSet = (
+  partial: Partial<PluginState> | ((state: PluginState) => Partial<PluginState>)
+) => void;
+type StoreGet = () => PluginState;
 
-  loadCatalog: async (refresh = false) => {
-    if (get().loading) return;
-    const startGen = mutationGeneration;
-    const creds = getServerCredentials();
-    if (!creds) {
-      const localRows = await listInstalledPlugins();
-      if (mutationGeneration !== startGen) return;
-      set({
-        installed: localRows.map(fromDbRecord),
-        loading: false,
-        error: null,
-      });
-      return;
-    }
-
-    set({ loading: true, error: null });
-    try {
-      const headers = buildAuthHeaders(creds.apiKey);
-      const query = refresh ? '?refresh=true' : '';
-      const [catalogRaw, installedRaw] = await Promise.all([
-        fetchJson(`${creds.baseUrl}/api/plugins${query}`, { method: 'GET', headers }),
-        fetchJson(`${creds.baseUrl}/api/plugins/installed`, { method: 'GET', headers }),
-      ]);
-      if (mutationGeneration !== startGen) {
-        set({ loading: false });
-        return;
-      }
-      const parsedCatalog = parseCatalogResponse(catalogRaw);
-      const installedList: InstalledPluginSummary[] = Array.isArray(installedRaw)
-        ? installedRaw.flatMap((entry) => {
-            try {
-              return [parseInstalledResponse(entry)];
-            } catch {
-              return [];
-            }
-          })
-        : [];
-      const localRows = await listInstalledPlugins();
-      const localOwnedById = new Map(
-        localRows.map((row) => [
-          row.plugin_id,
-          parseInstalledManifestPayload(row.manifest_json).ownedAgentIds,
-        ])
-      );
-      const mergedInstalled = installedList.map((item) => ({
-        ...item,
-        owned_agent_ids: localOwnedById.get(item.plugin_id) ?? item.owned_agent_ids,
-      }));
-      const installedIds = new Set(mergedInstalled.map((item) => item.plugin_id));
-      const syncedCatalog = parsedCatalog.plugins.map((item) => ({
-        ...item,
-        installed: item.installed || installedIds.has(item.id),
-      }));
-      set({
-        catalog: syncedCatalog,
-        installed: mergedInstalled,
-        source: parsedCatalog.source,
-        loading: false,
-        error: null,
-      });
-    } catch (err) {
-      if (mutationGeneration !== startGen) {
-        set({ loading: false });
-        return;
-      }
-      const localRows = await listInstalledPlugins();
-      if (mutationGeneration !== startGen) {
-        set({ loading: false });
-        return;
-      }
-      const message = err instanceof Error ? err.message : 'Failed to load plugins';
-      set({
-        installed: localRows.map(fromDbRecord),
-        loading: false,
-        error: message,
-      });
-    }
-  },
-
-  installPlugin: async (pluginId: string, version?: string) => {
-    if (get().busyPluginId) return;
-    const creds = getServerCredentials();
-    if (!creds) {
-      set({ error: 'Server connection required to install plugins' });
-      return;
-    }
-    mutationGeneration += 1;
-    set({ busyPluginId: pluginId, error: null });
-    try {
-      const currentEntry = get().installed.find((item) => item.plugin_id === pluginId);
-      const localRows = await listInstalledPlugins();
-      const localEntry = localRows.find((row) => row.plugin_id === pluginId);
-      const priorOwnedIds =
-        currentEntry?.owned_agent_ids ??
-        (localEntry ? parseInstalledManifestPayload(localEntry.manifest_json).ownedAgentIds : []);
-      const knownPluginOwnedIds = Array.from(
-        new Set([
-          ...get().installed.flatMap((item) => item.owned_agent_ids ?? []),
-          ...localRows.flatMap((row) => parseInstalledManifestPayload(row.manifest_json).ownedAgentIds),
-        ])
-      );
-
-      const raw = await fetchJson(`${creds.baseUrl}/api/plugins/installed`, {
+async function syncStarterAction(
+  set: StoreSet,
+  pluginId: string,
+  action: 'install' | 'uninstall',
+  connection?: PluginConnection
+): Promise<void> {
+  const apiUrl = normalizeApiUrl(connection?.apiUrl);
+  if (!apiUrl) return;
+  try {
+    const response = await fetchWithTimeout(
+      `${apiUrl}/api/plugins/${encodeURIComponent(pluginId)}/${action}`,
+      {
         method: 'POST',
-        headers: buildAuthHeaders(creds.apiKey),
-        body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
-      });
-      const installedEntry = parseInstalledResponse(raw);
-      const ownedAgentIds = await installPluginAgents(
-        installedEntry.agents,
-        priorOwnedIds,
-        knownPluginOwnedIds
-      );
-      const now = new Date().toISOString();
-      await upsertInstalledPlugin({
-        plugin_id: installedEntry.plugin_id,
-        version: installedEntry.version,
-        manifest_json: JSON.stringify({
-          agents: installedEntry.agents,
-          owned_agent_ids: ownedAgentIds,
-        }),
-        enabled: true,
-        installed_at: installedEntry.installed_at ?? now,
-        updated_at: installedEntry.updated_at ?? now,
-      });
-      const storedSummary: InstalledPluginSummary = {
-        ...installedEntry,
-        owned_agent_ids: ownedAgentIds,
-      };
-      const nextInstalled = [
-        ...get().installed.filter((item) => item.plugin_id !== pluginId),
-        storedSummary,
-      ];
-      const nextCatalog = get().catalog.map((item) =>
-        item.id === pluginId
-          ? { ...item, installed: true, installed_version: installedEntry.version }
-          : item
-      );
-      mutationGeneration += 1;
-      set({
-        installed: nextInstalled,
-        catalog: nextCatalog,
-        busyPluginId: null,
-        error: null,
-      });
-    } catch (err) {
-      mutationGeneration += 1;
-      const message = err instanceof Error ? err.message : 'Failed to install plugin';
-      set({ busyPluginId: null, error: message });
+        headers: starterRequestHeaders(connection?.apiKey),
+      },
+      PLUGINS_REQUEST_TIMEOUT_MS
+    );
+    if (!response.ok) {
+      throw new Error(`Plugin ${action} failed: HTTP ${response.status}`);
     }
-  },
+    const payload = await response.json();
+    const record = isObjectRecord(payload) ? payload : {};
+    if (Array.isArray(record.starters)) {
+      set({ installedStarters: normalizeInstalledStarters(record.starters) });
+    }
+  } catch (err) {
+    console.error(`[usePluginStore] Failed to ${action} plugin ${pluginId}:`, err);
+  }
+}
 
-  uninstallPlugin: async (pluginId: string) => {
-    if (get().busyPluginId) return;
-    const creds = getServerCredentials();
-    if (!creds) {
-      set({ error: 'Server connection required to uninstall plugins' });
+async function runLoadCatalog(set: StoreSet, get: StoreGet, refresh: boolean): Promise<void> {
+  if (get().loading) return;
+  const startGen = mutationGeneration;
+  const starterStartSeq = starterMutationSequence;
+  const creds = getServerCredentials();
+  if (!creds) {
+    const localRows = await listInstalledPlugins();
+    if (mutationGeneration !== startGen) return;
+    set({ installed: localRows.map(fromDbRecord), loading: false, error: null });
+    return;
+  }
+
+  set({ loading: true, error: null });
+  try {
+    const headers = buildAuthHeaders(creds.apiKey);
+    const query = refresh ? '?refresh=true' : '';
+    const [catalogRaw, installedRaw] = await Promise.all([
+      fetchJson(`${creds.baseUrl}/api/plugins${query}`, { method: 'GET', headers }),
+      fetchJson(`${creds.baseUrl}/api/plugins/installed`, { method: 'GET', headers }),
+    ]);
+    if (mutationGeneration !== startGen) {
+      set({ loading: false });
       return;
     }
-    mutationGeneration += 1;
-    set({ busyPluginId: pluginId, error: null });
-    try {
-      const currentInstalled = get().installed.find((item) => item.plugin_id === pluginId);
-      const localRows = await listInstalledPlugins();
-      const localRecord = localRows.find((row) => row.plugin_id === pluginId);
-      const localOwnedIds = localRecord
-        ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
-        : [];
-      const fallbackRemoteIds = (currentInstalled?.agents ?? []).map((agent) => agent.id);
-      const ownedAgentIds =
-        currentInstalled?.owned_agent_ids ??
-        (localRecord ? localOwnedIds : fallbackRemoteIds);
-
-      const remainingInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
-      const remainingLocal = localRows.filter((row) => row.plugin_id !== pluginId);
-      const protectedAgentIds = collectProtectedAgentIds(remainingInstalled, remainingLocal);
-
-      await fetchJson(
-        `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}`,
-        {
-          method: 'DELETE',
-          headers: buildAuthHeaders(creds.apiKey),
-        },
-        true
-      );
-      await removeInstalledPlugin(pluginId);
-      await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
-      for (const survivor of remainingInstalled) {
-        if (survivor.agents.length > 0) {
-          await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
-        }
-      }
-      await refreshPersonasAfterUninstall(creds);
-
-      const nextInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
-      const nextCatalog = get().catalog.map((item) =>
-        item.id === pluginId ? { ...item, installed: false, installed_version: null } : item
-      );
-      mutationGeneration += 1;
-      set({
-        installed: nextInstalled,
-        catalog: nextCatalog,
-        busyPluginId: null,
-        error: null,
-      });
-    } catch (err) {
-      mutationGeneration += 1;
-      const message = err instanceof Error ? err.message : 'Failed to uninstall plugin';
-      set({ busyPluginId: null, error: message });
+    const parsedCatalog = parseCatalogResponse(catalogRaw);
+    const installedList: InstalledPluginSummary[] = Array.isArray(installedRaw)
+      ? installedRaw.flatMap((entry) => {
+          try {
+            return [parseInstalledResponse(entry)];
+          } catch {
+            return [];
+          }
+        })
+      : [];
+    const localRows = await listInstalledPlugins();
+    const localOwnedById = new Map(
+      localRows.map((row) => [
+        row.plugin_id,
+        parseInstalledManifestPayload(row.manifest_json).ownedAgentIds,
+      ])
+    );
+    const mergedInstalled = installedList.map((item) => ({
+      ...item,
+      owned_agent_ids: localOwnedById.get(item.plugin_id) ?? item.owned_agent_ids,
+    }));
+    const installedIds = new Set(mergedInstalled.map((item) => item.plugin_id));
+    const syncedCatalog = parsedCatalog.plugins.map((item) => ({
+      ...item,
+      installed: item.installed || installedIds.has(item.id),
+    }));
+    const starterPatch: Partial<PluginState> =
+      parsedCatalog.starterCatalog.length > 0 ? { starterCatalog: parsedCatalog.starterCatalog } : {};
+    if (parsedCatalog.hasStartersPayload && starterStartSeq === starterMutationSequence) {
+      starterPatch.installedStarters = parsedCatalog.starters;
     }
-  },
-
-  resetForTest: () => {
-    mutationGeneration = 0;
     set({
-      catalog: [],
-      installed: [],
-      source: null,
+      catalog: syncedCatalog,
+      installed: mergedInstalled,
+      source: parsedCatalog.source,
       loading: false,
+      error: null,
+      ...starterPatch,
+    });
+  } catch (err) {
+    if (mutationGeneration !== startGen) {
+      set({ loading: false });
+      return;
+    }
+    const localRows = await listInstalledPlugins();
+    if (mutationGeneration !== startGen) {
+      set({ loading: false });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Failed to load plugins';
+    set({ installed: localRows.map(fromDbRecord), loading: false, error: message });
+  }
+}
+
+async function runInstallPersonaPlugin(
+  set: StoreSet,
+  get: StoreGet,
+  pluginId: string,
+  version?: string
+): Promise<void> {
+  if (get().busyPluginId) return;
+  const creds = getServerCredentials();
+  if (!creds) {
+    set({ error: 'Server connection required to install plugins' });
+    return;
+  }
+  mutationGeneration += 1;
+  set({ busyPluginId: pluginId, error: null });
+  try {
+    const currentEntry = get().installed.find((item) => item.plugin_id === pluginId);
+    const localRows = await listInstalledPlugins();
+    const localEntry = localRows.find((row) => row.plugin_id === pluginId);
+    const priorOwnedIds =
+      currentEntry?.owned_agent_ids ??
+      (localEntry ? parseInstalledManifestPayload(localEntry.manifest_json).ownedAgentIds : []);
+    const knownPluginOwnedIds = Array.from(
+      new Set([
+        ...get().installed.flatMap((item) => item.owned_agent_ids ?? []),
+        ...localRows.flatMap((row) => parseInstalledManifestPayload(row.manifest_json).ownedAgentIds),
+      ])
+    );
+
+    const raw = await fetchJson(`${creds.baseUrl}/api/plugins/installed`, {
+      method: 'POST',
+      headers: buildAuthHeaders(creds.apiKey),
+      body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
+    });
+    const installedEntry = parseInstalledResponse(raw);
+    const ownedAgentIds = await installPluginAgents(
+      installedEntry.agents,
+      priorOwnedIds,
+      knownPluginOwnedIds
+    );
+    const now = new Date().toISOString();
+    await upsertInstalledPlugin({
+      plugin_id: installedEntry.plugin_id,
+      version: installedEntry.version,
+      manifest_json: JSON.stringify({
+        agents: installedEntry.agents,
+        owned_agent_ids: ownedAgentIds,
+      }),
+      enabled: true,
+      installed_at: installedEntry.installed_at ?? now,
+      updated_at: installedEntry.updated_at ?? now,
+    });
+    const storedSummary: InstalledPluginSummary = {
+      ...installedEntry,
+      owned_agent_ids: ownedAgentIds,
+    };
+    const nextInstalled = [
+      ...get().installed.filter((item) => item.plugin_id !== pluginId),
+      storedSummary,
+    ];
+    const nextCatalog = get().catalog.map((item) =>
+      item.id === pluginId
+        ? { ...item, installed: true, installed_version: installedEntry.version }
+        : item
+    );
+    mutationGeneration += 1;
+    set({
+      installed: nextInstalled,
+      catalog: nextCatalog,
       busyPluginId: null,
       error: null,
     });
-  },
-}));
+  } catch (err) {
+    mutationGeneration += 1;
+    const message = err instanceof Error ? err.message : 'Failed to install plugin';
+    set({ busyPluginId: null, error: message });
+  }
+}
+
+async function runUninstallPersonaPlugin(
+  set: StoreSet,
+  get: StoreGet,
+  pluginId: string
+): Promise<void> {
+  if (get().busyPluginId) return;
+  const creds = getServerCredentials();
+  if (!creds) {
+    set({ error: 'Server connection required to uninstall plugins' });
+    return;
+  }
+  mutationGeneration += 1;
+  set({ busyPluginId: pluginId, error: null });
+  try {
+    const currentInstalled = get().installed.find((item) => item.plugin_id === pluginId);
+    const localRows = await listInstalledPlugins();
+    const localRecord = localRows.find((row) => row.plugin_id === pluginId);
+    const localOwnedIds = localRecord
+      ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
+      : [];
+    const fallbackRemoteIds = (currentInstalled?.agents ?? []).map((agent) => agent.id);
+    const ownedAgentIds =
+      currentInstalled?.owned_agent_ids ?? (localRecord ? localOwnedIds : fallbackRemoteIds);
+
+    const remainingInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
+    const remainingLocal = localRows.filter((row) => row.plugin_id !== pluginId);
+    const protectedAgentIds = collectProtectedAgentIds(remainingInstalled, remainingLocal);
+
+    await fetchJson(
+      `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}`,
+      {
+        method: 'DELETE',
+        headers: buildAuthHeaders(creds.apiKey),
+      },
+      true
+    );
+    await removeInstalledPlugin(pluginId);
+    await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
+    for (const survivor of remainingInstalled) {
+      if (survivor.agents.length > 0) {
+        await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+      }
+    }
+    await refreshPersonasAfterUninstall(creds);
+
+    const nextInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
+    const nextCatalog = get().catalog.map((item) =>
+      item.id === pluginId ? { ...item, installed: false, installed_version: null } : item
+    );
+    mutationGeneration += 1;
+    set({
+      installed: nextInstalled,
+      catalog: nextCatalog,
+      busyPluginId: null,
+      error: null,
+    });
+  } catch (err) {
+    mutationGeneration += 1;
+    const message = err instanceof Error ? err.message : 'Failed to uninstall plugin';
+    set({ busyPluginId: null, error: message });
+  }
+}
+
+async function runInstallStarterPlugin(
+  set: StoreSet,
+  manifest: StarterManifest,
+  connection?: PluginConnection
+): Promise<void> {
+  if (!manifest?.id) return;
+  starterMutationSequence++;
+  if (Array.isArray(manifest.starter_cards)) {
+    set((state) => {
+      const byId = new Map<string, InstalledStarter>();
+      for (const starter of state.installedStarters) {
+        if (starter.pluginId !== manifest.id && starter.id) byId.set(starter.id, starter);
+      }
+      for (const card of manifest.starter_cards) {
+        if (!card?.id) continue;
+        byId.set(card.id, {
+          id: card.id,
+          label: card.label,
+          text: card.text,
+          agent: card.agent,
+          pluginId: manifest.id,
+        });
+      }
+      return { installedStarters: Array.from(byId.values()) };
+    });
+  }
+  if (!normalizeApiUrl(connection?.apiUrl)) return;
+  await enqueueStarterSync(() => syncStarterAction(set, manifest.id, 'install', connection));
+}
+
+async function runUninstallStarterPlugin(
+  set: StoreSet,
+  pluginId: string,
+  connection?: PluginConnection
+): Promise<void> {
+  starterMutationSequence++;
+  set((state) => ({
+    installedStarters: state.installedStarters.filter((starter) => starter.pluginId !== pluginId),
+  }));
+  if (!normalizeApiUrl(connection?.apiUrl)) return;
+  await enqueueStarterSync(() => syncStarterAction(set, pluginId, 'uninstall', connection));
+}
+
+async function runLoadStartersFromServer(
+  get: StoreGet,
+  apiUrl: string,
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const base = normalizeApiUrl(apiUrl);
+  if (!base) return;
+  await whenPluginStoreHydrated();
+  const sequence = starterMutationSequence;
+  await enqueueStarterSync(async () => {
+    const response = await fetchWithTimeout(
+      `${base}/api/plugins`,
+      {
+        method: 'GET',
+        headers: starterRequestHeaders(apiKey),
+        ...(signal ? { signal } : {}),
+      },
+      PLUGINS_REQUEST_TIMEOUT_MS
+    );
+    if (!response.ok) {
+      throw new Error(`Plugin catalog request failed: HTTP ${response.status}`);
+    }
+    const payload = await response.json();
+    if (signal?.aborted) return;
+    if (sequence !== starterMutationSequence) return;
+    const record = isObjectRecord(payload) ? payload : {};
+    get().hydrateFromServer(record.plugins, record.starters);
+  });
+}
+
+const INITIAL_RESET_STATE = {
+  catalog: [] as CatalogPlugin[],
+  installed: [] as InstalledPluginSummary[],
+  starterCatalog: [] as StarterManifest[],
+  installedStarters: [] as InstalledStarter[],
+  source: null as string | null,
+  loading: false,
+  busyPluginId: null as string | null,
+  error: null as string | null,
+};
+
+export const usePluginStore = create<PluginState>()(
+  persist(
+    (set, get) => ({
+      ...INITIAL_RESET_STATE,
+      loadCatalog: (refresh = false) => runLoadCatalog(set, get, refresh),
+      installPlugin: (pluginOrManifest, versionOrConnection) => {
+        if (typeof pluginOrManifest === 'string') {
+          const version = typeof versionOrConnection === 'string' ? versionOrConnection : undefined;
+          return runInstallPersonaPlugin(set, get, pluginOrManifest, version);
+        }
+        const connection =
+          typeof versionOrConnection === 'object' && versionOrConnection !== null
+            ? versionOrConnection
+            : undefined;
+        return runInstallStarterPlugin(set, pluginOrManifest, connection);
+      },
+      uninstallPlugin: (pluginId, connection) => {
+        const isInstalledStarter = get().installedStarters.some(
+          (starter) => starter.pluginId === pluginId
+        );
+        const isStarterPack = get().starterCatalog.some((pack) => pack.id === pluginId);
+        if (connection !== undefined || isInstalledStarter || isStarterPack) {
+          return runUninstallStarterPlugin(set, pluginId, connection);
+        }
+        return runUninstallPersonaPlugin(set, get, pluginId);
+      },
+      hydrateFromServer: (plugins, starters) =>
+        set({
+          starterCatalog: normalizeStarterCatalog(plugins),
+          installedStarters: normalizeInstalledStarters(starters),
+        }),
+      loadFromServer: (apiUrl, apiKey, signal) =>
+        runLoadStartersFromServer(get, apiUrl, apiKey, signal),
+      reset: () => {
+        mutationGeneration = 0;
+        starterMutationSequence++;
+        set(INITIAL_RESET_STATE);
+      },
+      resetForTest: () => {
+        mutationGeneration = 0;
+        starterMutationSequence++;
+        set(INITIAL_RESET_STATE);
+      },
+    }),
+    {
+      name: 'vela-plugin-starters',
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({ installedStarters: state.installedStarters }),
+      onRehydrateStorage: () => () => markPluginHydrationDone(),
+    }
+  )
+);

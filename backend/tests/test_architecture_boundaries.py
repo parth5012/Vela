@@ -83,6 +83,13 @@ def test_gateway_boundary():
     assert not violations, "Architecture contract violations in gateway:\n" + "\n".join(violations)
 
 
+def test_plugins_boundary():
+    """backend/plugins/** must not import agent, tools, skills, gateway, or cron."""
+    forbidden = ("agent", "tools", "skills", "gateway", "cron")
+    violations = check_directory_forbidden_prefixes("plugins", forbidden)
+    assert not violations, "Architecture contract violations in plugins:\n" + "\n".join(violations)
+
+
 def test_no_backend_to_client_imports():
     """backend/** must not import client (the frontend react native codebase)."""
     # Specifically check if any file imports from the root client directory

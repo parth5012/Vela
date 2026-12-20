@@ -1,1 +1,1 @@
-"""Declarative plugin manifest and catalog runtime package."""
+"""Declarative plugin catalog, manifest schema, validation, and lifecycle service."""

@@ -19,6 +19,7 @@ from db.models import (
     OAuthToken,
     PendingClientMailbox,
     Plugin,
+    PluginStarter,
     PluginVersion,
     SkillsRegistry,
     SyncMessage,
@@ -86,6 +87,7 @@ def _do_reset(session: Session) -> None:
         InstalledPlugin,
         PluginVersion,
         Plugin,
+        PluginStarter,
     ]
     for model in tables_to_clear:
         with suppress(Exception):

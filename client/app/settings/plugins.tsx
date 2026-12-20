@@ -7,7 +7,16 @@ import {
   PrimaryButton,
   useAurora,
 } from '../../components/ui/settingsKit';
-import { CatalogPlugin, usePluginStore } from '../../store/usePluginStore';
+import { useConfigStore } from '../../store/useConfigStore';
+import {
+  CatalogPlugin,
+  InstalledPluginSummary,
+  InstalledStarter,
+  PluginConnection,
+  usePluginStore,
+} from '../../store/usePluginStore';
+import type { PluginManifest as StarterManifest } from '../../utils/pluginStarters';
+import { confirmDestructive } from '../../utils/confirmDestructive';
 
 function PluginDetailCard({
   plugin,
@@ -26,19 +35,14 @@ function PluginDetailCard({
 }) {
   const { colors, sizes } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
-  const displayVersion = plugin.installed ? plugin.installed_version || plugin.version : plugin.version;
-  const handlePress = () => {
-    if (plugin.installed) {
-      onUninstall(plugin.id);
-    } else {
-      onInstall(plugin.id);
-    }
-  };
+  const displayVersion = plugin.installed
+    ? plugin.installed_version || plugin.version
+    : plugin.version;
 
   return (
     <Card>
       <View style={styles.detailHeader}>
-        <View style={{ flex: 1 }}>
+        <View style={styles.rowBody}>
           <Text style={[styles.title, { color: colors.text, fontSize: sizes.title }]}>
             {plugin.name}
           </Text>
@@ -74,7 +78,7 @@ function PluginDetailCard({
         label={actionLabel}
         loading={loading}
         disabled={disabled}
-        onPress={handlePress}
+        onPress={() => (plugin.installed ? onUninstall(plugin.id) : onInstall(plugin.id))}
       />
     </Card>
   );
@@ -100,7 +104,7 @@ function PluginRow({
       onPress={() => onSelect(plugin.id)}
       style={[styles.pluginRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
     >
-      <View style={{ flex: 1, marginRight: 10 }}>
+      <View style={styles.rowBody}>
         <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
           {plugin.name}
         </Text>
@@ -137,10 +141,207 @@ function PluginRow({
   );
 }
 
+function InstalledPersonasCard({
+  installed,
+  busyPluginId,
+  onUninstall,
+}: {
+  installed: InstalledPluginSummary[];
+  busyPluginId: string | null;
+  onUninstall: (pluginId: string) => void;
+}) {
+  const { colors, sizes } = useAurora();
+  return (
+    <Card>
+      <Label>{`Installed (${installed.length})`}</Label>
+      {installed.length === 0 ? (
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+          No plugins installed yet.
+        </Text>
+      ) : (
+        installed.map((item) => (
+          <View
+            key={item.plugin_id}
+            style={[
+              styles.pluginRow,
+              { borderColor: colors.glassBorder, backgroundColor: colors.card },
+            ]}
+          >
+            <Text style={{ color: colors.text, fontSize: sizes.sub, flex: 1 }}>
+              {`${item.plugin_id} (v${item.version})`}
+            </Text>
+            <Pressable
+              testID={`installed-uninstall-${item.plugin_id}`}
+              disabled={busyPluginId !== null}
+              onPress={() => onUninstall(item.plugin_id)}
+              style={[
+                styles.badgeButton,
+                { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+              ]}
+            >
+              <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600' }}>
+                Uninstall
+              </Text>
+            </Pressable>
+          </View>
+        ))
+      )}
+    </Card>
+  );
+}
+
+function InstalledStartersCard({
+  installedStarters,
+  onConfirmUninstall,
+}: {
+  installedStarters: InstalledStarter[];
+  onConfirmUninstall: (pluginId: string) => void;
+}) {
+  const { colors, sizes } = useAurora();
+  return (
+    <Card>
+      <Label>Installed Starters ({installedStarters.length})</Label>
+      {installedStarters.length === 0 ? (
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+          No plugin starters installed.
+        </Text>
+      ) : (
+        installedStarters.map((starter, index) => (
+          <View
+            key={starter.id ?? `starter-${index}`}
+            testID={`plugin-row-${starter.id ?? `starter-${index}`}`}
+            style={[styles.pluginRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
+          >
+            <View style={styles.rowBody}>
+              <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
+                {starter.label}
+              </Text>
+              <Text
+                style={{ color: colors.textMuted, fontSize: sizes.sub - 1, marginTop: 2 }}
+                numberOfLines={2}
+              >
+                {starter.text}
+              </Text>
+              <Text style={{ color: colors.textDark, fontSize: sizes.sub - 1, marginTop: 2 }}>
+                {starter.agent} · {starter.pluginId}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => onConfirmUninstall(starter.pluginId)}
+              hitSlop={10}
+              testID={`plugin-remove-${starter.pluginId}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${starter.pluginId} starters`}
+            >
+              <Text style={{ color: colors.text, fontSize: sizes.text }}>Remove</Text>
+            </Pressable>
+          </View>
+        ))
+      )}
+    </Card>
+  );
+}
+
+function StarterCatalogCard({
+  starterCatalog,
+  installedPluginIds,
+  connection,
+  onInstallStarter,
+  onConfirmUninstall,
+}: {
+  starterCatalog: StarterManifest[];
+  installedPluginIds: Set<string>;
+  connection: PluginConnection;
+  onInstallStarter: (plugin: StarterManifest, conn: PluginConnection) => void;
+  onConfirmUninstall: (pluginId: string) => void;
+}) {
+  const { colors, sizes, aurora } = useAurora();
+  return (
+    <Card>
+      <Label>Starter Packs{starterCatalog.length > 0 ? ` (${starterCatalog.length})` : ''}</Label>
+      {starterCatalog.length === 0 ? (
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+          No starter packs in the catalog yet.
+        </Text>
+      ) : (
+        starterCatalog.map((plugin, index) => {
+          const isInstalled = installedPluginIds.has(plugin.id);
+          return (
+            <View
+              key={plugin.id}
+              style={[
+                styles.catalogBlock,
+                index > 0 && { borderTopWidth: 1, borderTopColor: colors.glassBorder },
+              ]}
+            >
+              <View style={styles.catalogHeader}>
+                <View style={styles.rowBody}>
+                  <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
+                    {plugin.name}
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, marginTop: 2 }}>
+                    {`v${plugin.version} · ${plugin.starter_cards.length} starters`}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() =>
+                    isInstalled ? onConfirmUninstall(plugin.id) : onInstallStarter(plugin, connection)
+                  }
+                  hitSlop={10}
+                  testID={`plugin-toggle-${plugin.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${isInstalled ? 'Uninstall' : 'Install'} ${plugin.name}`}
+                >
+                  <Text
+                    style={{
+                      color: isInstalled ? colors.textMuted : aurora.acc1,
+                      fontSize: sizes.text,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {isInstalled ? 'Uninstall' : 'Install'}
+                  </Text>
+                </Pressable>
+              </View>
+              {plugin.starter_cards.map((card, cardIndex) => (
+                <View
+                  key={card.id ?? `${plugin.id}-${cardIndex}`}
+                  style={[styles.starterRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
+                >
+                  <Text style={{ color: colors.text, fontSize: sizes.text - 1, fontWeight: '600' }}>
+                    {card.label}
+                  </Text>
+                  <Text
+                    style={{ color: colors.textMuted, fontSize: sizes.sub - 1, marginTop: 2 }}
+                    numberOfLines={2}
+                  >
+                    {card.text}
+                  </Text>
+                  {card.agent ? (
+                    <View style={[styles.agentBadge, { borderColor: colors.glassBorder }]}>
+                      <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 2 }}>
+                        {card.agent}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          );
+        })
+      )}
+    </Card>
+  );
+}
+
 export default function PluginsScreen() {
   const { colors, sizes } = useAurora();
+  const apiUrl = useConfigStore((state) => state.apiUrl);
+  const apiKey = useConfigStore((state) => state.apiKey);
   const catalog = usePluginStore((s) => s.catalog);
   const installed = usePluginStore((s) => s.installed);
+  const starterCatalog = usePluginStore((s) => s.starterCatalog);
+  const installedStarters = usePluginStore((s) => s.installedStarters);
   const loading = usePluginStore((s) => s.loading);
   const busyPluginId = usePluginStore((s) => s.busyPluginId);
   const error = usePluginStore((s) => s.error);
@@ -153,23 +354,28 @@ export default function PluginsScreen() {
     loadCatalog().catch(() => undefined);
   }, [loadCatalog]);
 
+  const connection: PluginConnection = { apiUrl, apiKey };
+  const installedStarterPluginIds = new Set(installedStarters.map((s) => s.pluginId));
   const selectedPlugin = catalog.find((item) => item.id === selectedId) ?? null;
 
-  const triggerInstall = (id: string) => {
-    installPlugin(id).catch(() => undefined);
-  };
-  const triggerUninstall = (id: string) => {
-    uninstallPlugin(id).catch(() => undefined);
+  const confirmStarterUninstall = (pluginId: string) => {
+    confirmDestructive(
+      'Remove plugin starters',
+      `Remove every starter card from "${pluginId}"?`,
+      () => {
+        void uninstallPlugin(pluginId, connection);
+      }
+    );
   };
 
   return (
     <AuroraScreen
       title="Plugins"
-      subtitle="Browse and install declarative plugin packs from your connected server."
+      subtitle="Browse and install persona packs and suggestion starter plugins."
     >
       {error ? (
         <Card>
-          <Text style={{ color: '#dc2626', fontSize: sizes.sub }}>{error}</Text>
+          <Text style={{ color: colors.text, fontSize: sizes.sub }}>{error}</Text>
         </Card>
       ) : null}
 
@@ -179,8 +385,8 @@ export default function PluginsScreen() {
           loading={busyPluginId === selectedPlugin.id}
           disabled={busyPluginId !== null}
           onClose={() => setSelectedId(null)}
-          onInstall={triggerInstall}
-          onUninstall={triggerUninstall}
+          onInstall={(id) => void installPlugin(id).catch(() => undefined)}
+          onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
         />
       ) : null}
 
@@ -199,48 +405,31 @@ export default function PluginsScreen() {
               plugin={plugin}
               busy={busyPluginId !== null}
               onSelect={setSelectedId}
-              onInstall={triggerInstall}
-              onUninstall={triggerUninstall}
+              onInstall={(id) => void installPlugin(id).catch(() => undefined)}
+              onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
             />
           ))
         )}
       </Card>
 
-      <Card>
-        <Label>{`Installed (${installed.length})`}</Label>
-        {installed.length === 0 ? (
-          <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
-            No plugins installed yet.
-          </Text>
-        ) : (
-          installed.map((item) => (
-            <View
-              key={item.plugin_id}
-              style={[
-                styles.pluginRow,
-                { borderColor: colors.glassBorder, backgroundColor: colors.card },
-              ]}
-            >
-              <Text style={{ color: colors.text, fontSize: sizes.sub, flex: 1 }}>
-                {`${item.plugin_id} (v${item.version})`}
-              </Text>
-              <Pressable
-                testID={`installed-uninstall-${item.plugin_id}`}
-                disabled={busyPluginId !== null}
-                onPress={() => triggerUninstall(item.plugin_id)}
-                style={[
-                  styles.badgeButton,
-                  { borderColor: colors.glassBorder, backgroundColor: colors.glass },
-                ]}
-              >
-                <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600' }}>
-                  Uninstall
-                </Text>
-              </Pressable>
-            </View>
-          ))
-        )}
-      </Card>
+      <InstalledPersonasCard
+        installed={installed}
+        busyPluginId={busyPluginId}
+        onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
+      />
+
+      <InstalledStartersCard
+        installedStarters={installedStarters}
+        onConfirmUninstall={confirmStarterUninstall}
+      />
+
+      <StarterCatalogCard
+        starterCatalog={starterCatalog}
+        installedPluginIds={installedStarterPluginIds}
+        connection={connection}
+        onInstallStarter={(plugin, conn) => void installPlugin(plugin, conn)}
+        onConfirmUninstall={confirmStarterUninstall}
+      />
     </AuroraScreen>
   );
 }
@@ -248,29 +437,57 @@ export default function PluginsScreen() {
 const styles = StyleSheet.create({
   detailHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    marginBottom: 8,
   },
   title: {
     fontWeight: '700',
   },
+  rowBody: {
+    flex: 1,
+    marginRight: 10,
+  },
   pluginRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
     borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 8,
   },
   agentRow: {
-    padding: 10,
-    borderRadius: 10,
     borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 6,
   },
   badgeButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
     borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  catalogBlock: {
+    paddingVertical: 12,
+  },
+  catalogHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  starterRow: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 6,
+  },
+  agentBadge: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginTop: 6,
   },
 });

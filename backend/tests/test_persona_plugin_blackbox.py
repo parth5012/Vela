@@ -163,11 +163,16 @@ def test_install_applies_agent_configs_and_uninstall_restores_defaults(api_clien
 
 
 def test_bundled_personas_json_matches_registry_builder():
+    from agent.registry import AGENT_PROMPTS
+
     bundled_json = json.loads(main.plugin_service._bundled_manifests()[0].model_dump_json(by_alias=True))
     disk_path = Path(main.plugin_service._bundled_manifests.__globals__["BUNDLED_PERSONAS_PATH"])
     assert disk_path.is_file()
     on_disk = json.loads(disk_path.read_text(encoding="utf-8"))
-    built = build_personas_bundle().model_dump(by_alias=True)
+    built = build_personas_bundle(
+        agents=AGENT_REGISTRY.list_agents(),
+        prompts=AGENT_PROMPTS,
+    ).model_dump(by_alias=True)
     assert on_disk == built
     assert bundled_json == built
 
@@ -418,7 +423,9 @@ def test_concurrent_catalog_sync_and_authoritative_empty_remote(api_client, isol
     monkeypatch.setattr(main.plugin_service, "get_catalog_manifests", lambda force_refresh=False: ([], "remote"))
     empty_resp = api_client.get("/api/plugins", headers=AUTH_HEADERS)
     assert empty_resp.status_code == 200
-    assert empty_resp.json() == {"source": "remote", "plugins": []}
+    empty_payload = empty_resp.json()
+    assert empty_payload["source"] == "remote"
+    assert [p for p in empty_payload["plugins"] if p.get("agents")] == []
 
     revoked_install = api_client.post(
         "/api/plugins/installed",

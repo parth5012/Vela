@@ -67,8 +67,10 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.catalog import get_catalog_service
 from plugins.manifest import AgentManifestEntry
-from plugins.service import PluginCatalogService, PluginNotFoundError
+from plugins.router import plugins_router
+from plugins.service import PluginCatalogService, PluginNotFoundError, list_installed_starters
 from utils import config, env_keys
 from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
@@ -637,9 +639,16 @@ def list_personas():
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
 def list_plugins(refresh: bool = Query(False)):
+    starter_catalog = get_catalog_service().get_catalog()
     with _plugin_lifecycle_lock:
         with get_db_session() as session:
-            return plugin_service.list_plugins(session, force_refresh=refresh)
+            starters = list_installed_starters(session)
+            persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
+    return {
+        "source": persona_catalog["source"],
+        "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
+        "starters": starters,
+    }
 
 
 @app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
@@ -697,6 +706,9 @@ def uninstall_plugin_query_route(plugin_id: str = Query(...)):
             return result
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
