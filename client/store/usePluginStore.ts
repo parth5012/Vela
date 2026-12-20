@@ -79,8 +79,33 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
   return Array.from(byId.values());
 }
 
-// Latest sync response wins; an out-of-order reply must not clobber a newer one.
-let starterSyncGeneration = 0;
+// Bumped synchronously by every starter mutation; an in-flight GET snapshot
+// older than the latest mutation must not hydrate over it.
+let starterMutationSequence = 0;
+
+// One chain for every server sync (GET and POST), so full-snapshot responses
+// apply in request order instead of completion order.
+let starterSyncQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueStarterSync<T>(task: () => Promise<T>): Promise<T> {
+  const run = starterSyncQueue.then(task, task);
+  starterSyncQueue = run.catch(() => undefined);
+  return run;
+}
+
+let pluginHydrationDone = false;
+let markPluginHydrationDone: () => void = () => {};
+const pluginHydration = new Promise<void>((resolve) => {
+  markPluginHydrationDone = () => {
+    pluginHydrationDone = true;
+    resolve();
+  };
+});
+
+/** Persisted starters must be restored before server data replaces them. */
+async function whenPluginStoreHydrated(): Promise<void> {
+  if (!pluginHydrationDone) await pluginHydration;
+}
 
 export const usePluginStore = create<PluginState>()(
   persist(
@@ -92,7 +117,6 @@ export const usePluginStore = create<PluginState>()(
       ): Promise<void> => {
         const apiUrl = normalizeApiUrl(connection?.apiUrl);
         if (!apiUrl) return;
-        const generation = ++starterSyncGeneration;
         try {
           const response = await fetchWithTimeout(
             `${apiUrl}/api/plugins/${encodeURIComponent(pluginId)}/${action}`,
@@ -106,7 +130,6 @@ export const usePluginStore = create<PluginState>()(
             throw new Error(`Plugin ${action} failed: HTTP ${response.status}`);
           }
           const payload = await response.json();
-          if (generation !== starterSyncGeneration) return;
           const record = isRecord(payload) ? payload : {};
           if (Array.isArray(record.starters)) {
             set({ installedStarters: normalizeInstalledStarters(record.starters) });
@@ -120,7 +143,9 @@ export const usePluginStore = create<PluginState>()(
         catalog: [],
         installedStarters: [],
         installPlugin: async (manifest, connection) => {
-          if (manifest?.id && Array.isArray(manifest.starter_cards)) {
+          if (!manifest?.id) return;
+          starterMutationSequence++;
+          if (Array.isArray(manifest.starter_cards)) {
             set((state) => {
               const byId = new Map<string, InstalledStarter>();
               for (const starter of state.installedStarters) {
@@ -139,16 +164,18 @@ export const usePluginStore = create<PluginState>()(
               return { installedStarters: Array.from(byId.values()) };
             });
           }
-          if (!manifest?.id) return;
-          await syncStarterAction(manifest.id, 'install', connection);
+          if (!normalizeApiUrl(connection?.apiUrl)) return;
+          await enqueueStarterSync(() => syncStarterAction(manifest.id, 'install', connection));
         },
         uninstallPlugin: async (pluginId, connection) => {
+          starterMutationSequence++;
           set((state) => ({
             installedStarters: state.installedStarters.filter(
               (starter) => starter.pluginId !== pluginId
             ),
           }));
-          await syncStarterAction(pluginId, 'uninstall', connection);
+          if (!normalizeApiUrl(connection?.apiUrl)) return;
+          await enqueueStarterSync(() => syncStarterAction(pluginId, 'uninstall', connection));
         },
         hydrateFromServer: (plugins, starters) =>
           set({
@@ -158,22 +185,27 @@ export const usePluginStore = create<PluginState>()(
         loadFromServer: async (apiUrl, apiKey, signal) => {
           const base = normalizeApiUrl(apiUrl);
           if (!base) return;
-          const response = await fetchWithTimeout(
-            `${base}/api/plugins`,
-            {
-              method: 'GET',
-              headers: requestHeaders(apiKey),
-              ...(signal ? { signal } : {}),
-            },
-            PLUGINS_REQUEST_TIMEOUT_MS
-          );
-          if (!response.ok) {
-            throw new Error(`Plugin catalog request failed: HTTP ${response.status}`);
-          }
-          const payload = await response.json();
-          if (signal?.aborted) return;
-          const record = isRecord(payload) ? payload : {};
-          get().hydrateFromServer(record.plugins, record.starters);
+          await whenPluginStoreHydrated();
+          const sequence = starterMutationSequence;
+          await enqueueStarterSync(async () => {
+            const response = await fetchWithTimeout(
+              `${base}/api/plugins`,
+              {
+                method: 'GET',
+                headers: requestHeaders(apiKey),
+                ...(signal ? { signal } : {}),
+              },
+              PLUGINS_REQUEST_TIMEOUT_MS
+            );
+            if (!response.ok) {
+              throw new Error(`Plugin catalog request failed: HTTP ${response.status}`);
+            }
+            const payload = await response.json();
+            if (signal?.aborted) return;
+            if (sequence !== starterMutationSequence) return;
+            const record = isRecord(payload) ? payload : {};
+            get().hydrateFromServer(record.plugins, record.starters);
+          });
         },
       };
     },
@@ -181,6 +213,7 @@ export const usePluginStore = create<PluginState>()(
       name: 'vela-plugin-starters',
       storage: createJSONStorage(() => AsyncStorage),
       partialize: (state) => ({ installedStarters: state.installedStarters }),
+      onRehydrateStorage: () => () => markPluginHydrationDone(),
     }
   )
 );

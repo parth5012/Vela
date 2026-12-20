@@ -14,6 +14,7 @@ import { useAgents } from '../../hooks/useAgents';
 import { usePluginStore } from '../../store/usePluginStore';
 import type { InstalledStarter } from '../../store/usePluginStore';
 import { mergeStarterSources } from '../../utils/pluginStarters';
+import { confirmDestructive } from '../../utils/confirmDestructive';
 
 export default function MessagingScreen() {
   const suggestionStarters = useConfigStore((s) => s.suggestionStarters);
@@ -59,16 +60,13 @@ export default function MessagingScreen() {
   };
 
   const handleRemovePlugin = (pluginId: string) => {
-    Alert.alert('Remove plugin starters', `Remove every starter card from "${pluginId}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          void uninstallPlugin(pluginId, { apiUrl, apiKey });
-        },
-      },
-    ]);
+    confirmDestructive(
+      'Remove plugin starters',
+      `Remove every starter card from "${pluginId}"?`,
+      () => {
+        void uninstallPlugin(pluginId, { apiUrl, apiKey });
+      }
+    );
   };
 
   return (

@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, Alert } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AuroraScreen, Card, Label, useAurora } from '../../components/ui/settingsKit';
 import { useConfigStore } from '../../store/useConfigStore';
 import { usePluginStore } from '../../store/usePluginStore';
+import { confirmDestructive } from '../../utils/confirmDestructive';
 
 export default function PluginsScreen() {
   const router = useRouter();
@@ -19,16 +20,13 @@ export default function PluginsScreen() {
   const installedPluginIds = new Set(installedStarters.map((starter) => starter.pluginId));
 
   const confirmUninstall = (pluginId: string) => {
-    Alert.alert('Remove plugin starters', `Remove every starter card from "${pluginId}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          void uninstallPlugin(pluginId, connection);
-        },
-      },
-    ]);
+    confirmDestructive(
+      'Remove plugin starters',
+      `Remove every starter card from "${pluginId}"?`,
+      () => {
+        void uninstallPlugin(pluginId, connection);
+      }
+    );
   };
 
   return (
