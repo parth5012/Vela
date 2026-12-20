@@ -43,6 +43,13 @@ SQLITE_SAFE_TABLES = [
     "plugin_starters",
 ]
 
+HOT_PATH_INDEX_DDL = (
+    "CREATE INDEX IF NOT EXISTS ix_experiences_conversation_created ON experiences (conversation_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_experiences_unconsolidated ON experiences (created_at) WHERE consolidated = false",
+    "CREATE INDEX IF NOT EXISTS ix_sync_messages_conversation_id ON sync_messages (conversation_id)",
+    "CREATE INDEX IF NOT EXISTS ix_conversations_source ON conversations (source)",
+)
+
 # Create the engine
 if DATABASE_URL.startswith("sqlite"):
     from sqlalchemy.pool import NullPool
@@ -53,6 +60,11 @@ if DATABASE_URL.startswith("sqlite"):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(engine, "begin")
+    def do_begin(conn):
+        conn.exec_driver_sql("BEGIN")
 
     from db.models import Base
     sqlite_tables = [
@@ -108,6 +120,12 @@ def ensure_prod_schema(db_engine=None):
                 if name in _Base.metadata.tables
             ]
             _Base.metadata.create_all(bind=eng, tables=_tables)
+        for ddl in HOT_PATH_INDEX_DDL:
+            try:
+                with eng.begin() as conn:
+                    conn.execute(_text(ddl))
+            except Exception:
+                pass
     except Exception:
         pass
 

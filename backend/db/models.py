@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import JSON, DateTime, Integer, String, Float, Boolean, Column, ForeignKey, BigInteger, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Integer, String, Float, Boolean, Column, ForeignKey, BigInteger, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import declarative_base, validates
 from utils.ulid import generate_ulid
 from pgvector.sqlalchemy import Vector
@@ -75,6 +75,10 @@ class MemoryVector(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    __table_args__ = (
+        Index("ix_experiences_conversation_created", "conversation_id", "created_at"),
+        Index("ix_experiences_unconsolidated", "created_at", postgresql_where=text("consolidated = false"), sqlite_where=text("consolidated = false")),
+    )
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
     user_query = Column(String, nullable=False)

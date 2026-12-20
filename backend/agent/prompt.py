@@ -10,6 +10,8 @@ from db.session import get_db_session
 from utils import config, env_keys
 from utils.llm import get_embeddings
 
+MAX_HISTORY_CHARS = 2000
+
 MAIN_PROMPT = """[Metadata]
     Active Conversation ID: {db_conv_id}
     Chat ID: {chat_id}
@@ -139,7 +141,7 @@ def build_recent_messages(state: AgentState) -> str:
                 )
                 exps.reverse()
                 for exp in exps:
-                    history_str += f"Human: {exp.user_query}\nAI: {exp.agent_response}\n"
+                    history_str += f"Human: {(exp.user_query or '')[:MAX_HISTORY_CHARS]}\nAI: {(exp.agent_response or '')[:MAX_HISTORY_CHARS]}\n"
         except Exception:
             pass
 
@@ -169,14 +171,15 @@ def _fetch_agent_and_rules(db_conv_id: str, default_agent_id: str) -> tuple[str,
 
 
 async def build_system_prompt(state: AgentState) -> str:
-    context = await asyncio.to_thread(build_context, state)
-    recent_messages = await asyncio.to_thread(build_recent_messages, state)
     db_conv_id = state.get("db_conv_id", "")
     chat_id = state.get("telegram_chat_id", 0)
 
-    # Retrieve the active agent and dynamic rules from DB off the event loop
     agent_id = state.get("agent") or "personal assistant"
-    agent_id, dynamic_rules_section = await asyncio.to_thread(_fetch_agent_and_rules, db_conv_id, agent_id)
+    context, recent_messages, (agent_id, dynamic_rules_section) = await asyncio.gather(
+        asyncio.to_thread(build_context, state),
+        asyncio.to_thread(build_recent_messages, state),
+        asyncio.to_thread(_fetch_agent_and_rules, db_conv_id, agent_id),
+    )
 
     # Look up agent instructions from the formal registry
     agent_config = AGENT_REGISTRY.get(agent_id)

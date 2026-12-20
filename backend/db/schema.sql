@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS experiences (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_experiences_conversation_id ON experiences(conversation_id);
+CREATE INDEX IF NOT EXISTS ix_experiences_conversation_created ON experiences(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_experiences_unconsolidated ON experiences(created_at) WHERE consolidated = false;
 
 CREATE TABLE IF NOT EXISTS system_prompt_fragments (
     key VARCHAR(100) PRIMARY KEY,
@@ -101,6 +103,7 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS agent VARCHAR(50) DEFAULT 'pe
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS active_skill VARCHAR(50) DEFAULT NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'telegram' NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_conversations_source ON conversations(source);
 
 CREATE TABLE IF NOT EXISTS sync_messages (
     id VARCHAR(50) PRIMARY KEY,
@@ -110,6 +113,7 @@ CREATE TABLE IF NOT EXISTS sync_messages (
     provider VARCHAR(50) NOT NULL,
     created_at BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_sync_messages_conversation_id ON sync_messages(conversation_id);
 
 CREATE TABLE IF NOT EXISTS system_settings (
     key VARCHAR(100) PRIMARY KEY,

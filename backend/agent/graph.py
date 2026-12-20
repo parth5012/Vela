@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 
@@ -166,6 +167,7 @@ def _normalize_content(content) -> str:
 async def chatbot_node(state: AgentState) -> dict:
     api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     response_msg = None
+    system_prompt = state.get("system_prompt")
     
     # Extract the user's human message from history
     user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
@@ -212,7 +214,8 @@ async def chatbot_node(state: AgentState) -> dict:
             allowed_tools = [t for t in tools_list if t.name in allowed_tool_names]
 
             llm = get_llm().bind_tools(allowed_tools or tools_list)
-            system_prompt = await build_system_prompt(state)
+            if not system_prompt:
+                system_prompt = await build_system_prompt(state)
             chunks = []
             async for chunk in llm.astream(
                 [SystemMessage(content=system_prompt), *state["messages"]]
@@ -256,41 +259,50 @@ async def chatbot_node(state: AgentState) -> dict:
     experience_id = state.get("experience_id")
     if db_conv_id and db_conv_id != "conv-123":
         try:
-            with get_db_session() as session:
-                from db.client import DBClient
-                client = DBClient(session)
-                content = response_msg.content
-                content_str = _normalize_content(content)
-                if experience_id:
-                    exp = session.query(Experience).filter_by(id=experience_id).first()
-                    if exp is not None:
-                        if not is_tool_call:
-                            exp.agent_response = content_str
-                    else:
-                        # Owned row missing — recreate it so the turn isn't lost.
-                        new_exp = client.save_experience(
-                            conversation_id=db_conv_id,
-                            user_query=user_message,
-                            agent_response=content_str,
-                        )
-                        experience_id = new_exp.id
-                else:
-                    # Turn start: every turn (including tool-call turns) gets
-                    # its own row; tool-call invocations store a placeholder
-                    # that the final invocation (or SSE stream end) fills in.
-                    new_exp = client.save_experience(
-                        conversation_id=db_conv_id,
-                        user_query=user_message,
-                        agent_response="" if is_tool_call else content_str,
-                    )
-                    experience_id = new_exp.id
+            experience_id = await asyncio.to_thread(
+                _persist_chatbot_turn_sync,
+                db_conv_id,
+                experience_id,
+                response_msg,
+                user_message,
+                is_tool_call,
+            )
         except Exception as e:
             logger.error("Failed to persist experience turn", error=str(e))
 
     result = {"messages": [response_msg], "next_node": END}
     if experience_id:
         result["experience_id"] = experience_id
+    if system_prompt:
+        result["system_prompt"] = system_prompt
     return result
+
+
+def _persist_chatbot_turn_sync(db_conv_id, experience_id, response_msg, user_message, is_tool_call):
+    with get_db_session() as session:
+        from db.client import DBClient
+        client = DBClient(session)
+        content_str = _normalize_content(response_msg.content)
+        if experience_id:
+            exp = session.query(Experience).filter_by(id=experience_id).first()
+            if exp is not None:
+                if not is_tool_call:
+                    exp.agent_response = content_str
+            else:
+                new_exp = client.save_experience(
+                    conversation_id=db_conv_id,
+                    user_query=user_message,
+                    agent_response=content_str,
+                )
+                experience_id = new_exp.id
+        else:
+            new_exp = client.save_experience(
+                conversation_id=db_conv_id,
+                user_query=user_message,
+                agent_response="" if is_tool_call else content_str,
+            )
+            experience_id = new_exp.id
+    return experience_id
 
 def get_tool_node():
     """Returns the ToolNode for the workflow, wrapping with dry-run/mock interceptor in eval mode."""
