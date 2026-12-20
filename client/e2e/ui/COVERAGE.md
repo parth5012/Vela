@@ -43,3 +43,17 @@ This document maps all 20 Vela client-surface features from `docs/e2e-verificati
 | Liquid Decision Models (`d1`) (#683) | `backend/utils/liquid_decisions.py`, `backend/tools/liquid_decision.py`, `client/utils/providers/liquidDecisions.ts`, `client/utils/liquidDecisionTool.ts`, `client/components/chat/LiquidDecisionCard.tsx`, `client/app/decisions.tsx` | Backend pytest (`test_liquid_decisions.py`, `test_liquid_decision_tool.py`, `test_sse_spec.py`) + Client Jest (`liquidDecisionsProvider.test.ts`, `liquidDecisionTool.test.tsx`, `liquidDecisionUI.test.tsx`, `liquidDecisionIntegration.test.tsx`, `localLlm.test.ts`, `cloudProvidersScreen.test.tsx`, `localAiScreen.test.tsx`) |
 | Self-Service Render Deploy & `/admin` Dashboard (#713) | `backend/admin/` (`bootstrap.py`, `crypto.py`, `env_manifest.json`, `manifest.py`, `render_api.py`, `router.py`, `static/admin.html`), `render.yaml` | Backend blackbox & Playwright E2E (`backend/tests/test_admin_page_blackbox.py`, `backend/tests/test_render_admin_blackbox.py`, `backend/tests/test_render_crypto.py`, `backend/tests/test_env_manifest.py`) |
 | Suggestion Starters Plugin (#723) | `client/app/settings/plugins.tsx`, `client/app/settings/messaging.tsx`, `client/store/usePluginStore.ts`, `client/utils/pluginStarters.ts` | Unit & contract tests (`client/__tests__/pluginStarters.test.ts`), CI pass |
+
+
+## Edge-case specs (added 2026-12-20)
+
+Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.py e2e`:
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Chat edge cases | `client/e2e/ui/specs/chat-edge.spec.ts` | Whitespace-only input is blocked; a double-tapped send dispatches exactly one turn; Stop aborts a delayed stream and the thread stays usable; a reload mid-stream restores history with no stuck spinner. |
+| Hostile model output | `client/e2e/ui/specs/hostile-content.spec.ts` | `<script>` in a reply never executes; `javascript:` links never become executable anchors. |
+| Input extremes | `client/e2e/ui/specs/input-extremes.spec.ts` | A 7k+ character message and emoji ZWJ / RTL text round-trip exactly through composer, store, and SQLite. |
+| Navigation fallbacks | `client/e2e/ui/specs/deep-link-fallback.spec.ts` | An unknown route renders the unmatched-route page; a push deep link to a missing thread never leaves a blank screen. |
+| First-run empty states | `client/e2e/ui/specs/first-run-empty.spec.ts` | Tasks, journal, and gallery each explain the empty state and offer a primary action. |
+| Layout extremes | `client/e2e/ui/specs/layout-extremes.spec.ts` | At 360x640 with the largest font the composer and send control stay on screen; settings rows stay reachable. |

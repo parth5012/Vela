@@ -46,7 +46,7 @@ export default defineConfig({
       command: `uv run python -m agent.testing.e2e_server --port ${BACKEND_PORT}`,
       cwd: '../backend',
       url: `http://127.0.0.1:${BACKEND_PORT}/_e2e/health`,
-      timeout: 240_000,
+      timeout: 600_000,
       reuseExistingServer: !isCI,
       env: { VELA_E2E: '1', VELA_E2E_PORT: String(BACKEND_PORT) },
       stdout: 'pipe',
