@@ -8,7 +8,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
 from utils import config, env_keys
-from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID, resolve_google_token_data
+from utils.auth_gate import resolve_google_token_data
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
 
@@ -46,16 +46,9 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
             # Fall back to database if global fails
             logger.info("Falling back to database-driven credentials")
 
-    # 2. Database lookup: GLOBAL_OAUTH_CONVERSATION_ID first, fallback to conversation_id, then legacy 'global'
-    token_data = resolve_google_token_data(db, conversation_id)
+    # 2. Database lookup: Owner-scoped Google credentials.
+    token_data = resolve_google_token_data(db)
     
-    if not token_data:
-        logger.info("No Google OAuth credentials found for this conversation, checking latest available credentials in database")
-        try:
-            token_data = db.get_latest_oauth_tokens("google")
-        except AttributeError:
-            token_data = None
-            
     if not token_data:
         logger.warning("No Google OAuth credentials found in database", conversation_id=conversation_id)
         return None
@@ -84,21 +77,21 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
             logger.info("Google access token expired, refreshing...", conversation_id=conversation_id)
             creds.refresh(Request())
             
-            # Save updated credentials back to database at GLOBAL_OAUTH_CONVERSATION_ID
+            # Save updated credentials back to the Owner-scoped row
             updated_expiry = to_naive_utc(creds.expiry) if creds.expiry else None
-            existing_global = db.get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google") or token_data or {}
+            existing_owner = db.get_owner_oauth_tokens("google") or token_data or {}
             updated_token_data = {
-                **existing_global,
+                **existing_owner,
                 "access_token": creds.token,
                 "refresh_token": creds.refresh_token,
                 "token_uri": creds.token_uri,
                 "client_id": creds.client_id,
-                "scopes": existing_global.get("scopes") or creds.scopes,
+                "scopes": existing_owner.get("scopes") or creds.scopes,
                 "expiry": updated_expiry.isoformat() if updated_expiry else None,
             }
             updated_token_data.pop("client_secret", None)
-            db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", updated_token_data)
-            logger.info("Successfully refreshed and stored updated Google OAuth tokens", conversation_id=GLOBAL_OAUTH_CONVERSATION_ID)
+            db.store_owner_oauth_tokens("google", updated_token_data)
+            logger.info("Successfully refreshed and stored updated Google OAuth tokens")
             
         return creds
     except Exception as e:

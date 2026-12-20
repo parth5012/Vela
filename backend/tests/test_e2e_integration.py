@@ -86,7 +86,7 @@ class TestAuthGateIntegration:
         from utils.auth_gate import ensure_google_auth, AUTH_REQUIRED
 
         mock_db = MagicMock()
-        mock_db.get_oauth_tokens.return_value = None
+        mock_db.get_owner_oauth_tokens.return_value = None
 
         result = ensure_google_auth("e2e-conv-no-tokens", mock_db)
         assert result is AUTH_REQUIRED
@@ -102,7 +102,7 @@ class TestAuthGateIntegration:
             "expiry": "2024-01-01T00:00:00Z",
         }
         mock_db = MagicMock()
-        mock_db.get_oauth_tokens.return_value = token_data
+        mock_db.get_owner_oauth_tokens.return_value = token_data
 
         mock_creds = MagicMock()
         mock_creds.expired = True
@@ -120,7 +120,7 @@ class TestAuthGateIntegration:
         assert result is not AUTH_REQUIRED
         assert result is mock_creds
         mock_creds.refresh.assert_called_once()
-        mock_db.store_oauth_tokens.assert_called_once()
+        mock_db.store_owner_oauth_tokens.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

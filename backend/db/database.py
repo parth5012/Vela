@@ -52,6 +52,32 @@ class PostgresDB:
             self.logger.error("Failed to retrieve OAuth tokens", error=str(e), conversation_id=conversation_id, provider=provider)
             return None
 
+    def store_owner_oauth_tokens(self, provider: str, token_data: dict) -> bool:
+        """Persist Owner-scoped OAuth tokens. Returns True on success, raises on failure."""
+        self.logger.info("Storing owner OAuth tokens via SQLAlchemy", provider=provider)
+        try:
+            with get_db_session() as session:
+                client = DBClient(session)
+                client.store_owner_oauth_tokens(provider, token_data)
+                self.logger.info("Successfully saved owner OAuth tokens", provider=provider)
+                return True
+        except Exception as e:
+            self.logger.error("Failed to store owner OAuth tokens", error=str(e), provider=provider)
+            raise
+
+    def get_owner_oauth_tokens(self, provider: str) -> dict | None:
+        """Read Owner-scoped OAuth token data. Returns None on absence or error."""
+        self.logger.info("Retrieving owner OAuth tokens via SQLAlchemy", provider=provider)
+        try:
+            with get_db_session() as session:
+                client = DBClient(session)
+                tokens = client.get_owner_oauth_tokens(provider)
+                self.logger.info("Owner OAuth tokens query result", provider=provider, found=tokens is not None)
+                return tokens
+        except Exception as e:
+            self.logger.error("Failed to retrieve owner OAuth tokens", error=str(e), provider=provider)
+            return None
+
     def get_latest_oauth_tokens(self, provider: str) -> dict | None:
         self.logger.info("Retrieving latest OAuth tokens SQLAlchemy", provider=provider)
         try:

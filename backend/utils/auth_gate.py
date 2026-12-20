@@ -1,9 +1,9 @@
 """Authentication gate for Google Workspace tools.
 
 Provides a single reusable helper that any credentialed Google tool
-(Gmail, Calendar, Drive) calls before executing. It checks the
-conversation's OAuth tokens, refreshes them if expired, and signals
-when the user needs to authenticate via the Vela client app.
+(Gmail, Calendar, Drive) calls before executing. It checks the Owner's
+OAuth tokens, refreshes them if expired, and signals when the user needs
+to authenticate via the Vela client app.
 """
 import os
 from datetime import datetime
@@ -24,32 +24,14 @@ DEFAULT_SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
 ]
 
-# Global Conversation ID for single-tenant Owner OAuth credentials.
-# Single shared constant: tokens are written under this ID by the OAuth
-# callback (agent/main.py) and read back here. Do not duplicate this literal.
-GLOBAL_OAUTH_CONVERSATION_ID = "00000000-0000-0000-0000-000000000001"
+def resolve_google_token_data(db) -> dict | None:
+    """Resolve Google OAuth token data from the Owner-scoped store.
 
-
-def resolve_google_token_data(db, conversation_id: str | None) -> dict | None:
-    """Resolve Google OAuth token data from the database.
-
-    Reads the global single-tenant Owner row first, then the
-    conversation-specific row when it differs, and finally the legacy
-    'global' key (best-effort copied to the global id). Returns ``None``
-    when no tokens exist.
+    Google Workspace credentials belong to the single Owner, not to a
+    Conversation, so lookups no longer take a conversation id. Legacy rows
+    are copied once into ``owner_oauth_tokens`` by db/migrations.py.
     """
-    token_data = db.get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google")
-    if not token_data and conversation_id and conversation_id != GLOBAL_OAUTH_CONVERSATION_ID:
-        token_data = db.get_oauth_tokens(conversation_id, "google")
-    if not token_data:
-        legacy_tokens = db.get_oauth_tokens("global", "google")
-        if legacy_tokens:
-            try:
-                db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", legacy_tokens)
-            except Exception:  # noqa: BLE001, S110
-                pass
-            token_data = legacy_tokens
-    return token_data
+    return db.get_owner_oauth_tokens("google")
 
 
 # Sentinel value returned when no valid credentials exist.
@@ -71,12 +53,13 @@ def ensure_google_auth(
     """Verify or refresh Google OAuth credentials for a conversation.
 
     Args:
-        conversation_id: The conversation UUID.
-        db: Database client with ``get_oauth_tokens`` / ``store_oauth_tokens``.
+        conversation_id: The conversation UUID (used for logging only).
+        db: Database client with ``get_owner_oauth_tokens`` /
+            ``store_owner_oauth_tokens``.
         scopes: Optional Google API scopes (defaults to Gmail + Calendar + Drive).
 
     Returns:
-        *   ``google.oauth2.credentials.Credentials`` when the conversation has
+        *   ``google.oauth2.credentials.Credentials`` when the Owner has
             valid (or freshly-refreshed) tokens.
         *   ``{"status": "auth_required", "provider": "google"}`` when no
             tokens are available — the caller should tell the user to
@@ -85,9 +68,8 @@ def ensure_google_auth(
     resolved_scopes = scopes or DEFAULT_SCOPES
     logger.info("Running auth gate", conversation_id=conversation_id)
 
-    # 1. Read tokens from DB (global single-tenant Owner credentials,
-    # fallback to conversation-specific if present, and defensively migrate legacy 'global' key).
-    token_data = resolve_google_token_data(db, conversation_id)
+    # 1. Read Owner-scoped tokens (single-tenant Workspace credentials).
+    token_data = resolve_google_token_data(db)
     if not token_data:
         logger.info("No OAuth tokens found, auth required", conversation_id=conversation_id)
         return AUTH_REQUIRED
@@ -117,7 +99,7 @@ def ensure_google_auth(
         if creds.expired and creds.refresh_token:
             logger.info("Access token expired, refreshing", conversation_id=conversation_id)
             creds.refresh(Request())
-            _persist_tokens(db, GLOBAL_OAUTH_CONVERSATION_ID, creds, resolved_scopes)
+            _persist_tokens(db, creds, resolved_scopes)
             logger.info("Refreshed tokens persisted", conversation_id=conversation_id)
 
         return creds
@@ -135,9 +117,9 @@ def _parse_expiry(expiry_str: str | None) -> datetime | None:
     return to_naive_utc(expiry_str)
 
 
-def _persist_tokens(db, conversation_id: str, creds: Credentials, scopes: list[str]) -> None:
-    """Write refreshed credentials back to the database, merging with existing metadata."""
-    existing = db.get_oauth_tokens(conversation_id, "google") or {}
+def _persist_tokens(db, creds: Credentials, scopes: list[str]) -> None:
+    """Write refreshed credentials back to the Owner row, merging existing metadata."""
+    existing = db.get_owner_oauth_tokens("google") or {}
     expiry_naive = to_naive_utc(creds.expiry) if creds.expiry else None
     updated = {
         **existing,
@@ -147,7 +129,7 @@ def _persist_tokens(db, conversation_id: str, creds: Credentials, scopes: list[s
         "scopes": creds.scopes or scopes,
     }
     updated.pop("client_secret", None)
-    db.store_oauth_tokens(conversation_id, "google", updated)
+    db.store_owner_oauth_tokens("google", updated)
 
 
 def get_authenticated_service(

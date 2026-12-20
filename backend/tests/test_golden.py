@@ -304,7 +304,7 @@ def test_auth_gate_negative_check_missing_redirect_assertion_fails(isolated_db):
     identity/equality assertions below fail.
     """
     from db.database import PostgresDB
-    from utils.auth_gate import AUTH_REQUIRED, GLOBAL_OAUTH_CONVERSATION_ID, ensure_google_auth
+    from utils.auth_gate import AUTH_REQUIRED, ensure_google_auth
 
     cases = {c["id"]: c for c in load_golden_cases()}
     auth_case = cases["auth_001"]
@@ -312,7 +312,7 @@ def test_auth_gate_negative_check_missing_redirect_assertion_fails(isolated_db):
 
     # Isolated DB is empty, so the gate has no tokens to refresh (fail-closed).
     db = PostgresDB()
-    result = ensure_google_auth(GLOBAL_OAUTH_CONVERSATION_ID, db)
+    result = ensure_google_auth("conv-golden-auth", db)
 
     assert result is AUTH_REQUIRED, (
         "Auth gate failed to assert required redirect behavior: expected AUTH_REQUIRED "

@@ -56,7 +56,7 @@ notes = "Added POST /oauth/google/authorize/start with Bearer auth issuing singl
 [BUG-backend-182]
 title = "Unify OAuth token storage key — restore Gmail/Calendar connectivity (finding-012)"
 status = "fixed"
-failing_test = "backend/tests/test_auth_gate.py::test_google_drive_resolves_global_oauth_conversation_tokens"
+failing_test = "backend/tests/test_auth_gate.py::test_google_drive_resolves_owner_oauth_tokens"
 repro_steps = [
   "Store OAuth tokens under GLOBAL_OAUTH_CONVERSATION_ID in DB",
   "Attempt Google Drive authentication via get_google_credentials with a specific conversation ID",

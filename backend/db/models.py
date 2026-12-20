@@ -54,6 +54,21 @@ class OAuthToken(Base):
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
 
+class OwnerOAuthToken(Base):
+    """Owner-scoped OAuth credentials: one row per provider, no conversation.
+
+    Google Workspace is a single-tenant Owner credential, so it must not be
+    attached to a Conversation. Legacy rows live in ``oauth_tokens`` until a
+    one-time migration copies them here (see db/migrations.py).
+    """
+
+    __tablename__ = "owner_oauth_tokens"
+    provider = Column(String(50), primary_key=True)
+    token = Column("token_data", JSON, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
+
+
 class MemoryVector(Base):
     __tablename__ = "memory_vectors"
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
