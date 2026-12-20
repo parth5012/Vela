@@ -18,7 +18,7 @@ This document maps all 20 Vela client-surface features from `docs/e2e-verificati
 | 8 | Tasks | `client/e2e/ui/specs/tasks.spec.ts` | Task listing, status filters, creation, custom 5-field cron validation `(UTC)`, `ACTIVE`/`PAUSED` badges, `⏭` next-run metadata, and detail modal retention controls backed by the E2E in-browser SQLite shim. | None (web SQLite shim) |
 | 9 | Task Progress | `client/e2e/ui/specs/task-progress.spec.ts` | Step-by-step task execution progress visualization, status indicators, and themed states. | None (web SQLite shim) |
 | 10 | In-App Browser | `client/e2e/ui/specs/browser.spec.ts` | Browser screen navigation, URL bar handling, webview active visibility, and cross-screen overlay concealment. | None (web-visible state) |
-| 11 | Settings Hub | `client/e2e/ui/specs/settings.spec.ts` | Navigation to and from the settings hub and all primary sub-screen routes. | None (web-native) |
+| 11 | Settings Hub | `client/e2e/ui/specs/settings.spec.ts` | Navigation to and from the settings hub and all primary sub-screen routes; Plugins sub-screen install → welcome-screen starter send → uninstall round-trip with backend `/api/plugins` truth and `window.confirm` handling. | None (web-native) |
 | 12 | Theme & Appearance | `client/e2e/ui/specs/appearance.spec.ts` | Atmosphere themes, accent colors, and font selection persistence and DOM class updates. | None (web-native) |
 | 13 | Agent Config | `client/e2e/ui/specs/agent-config.spec.ts` | Model pills selection, custom persona tuning, and temperature slider/input adjustment. | None (web-native) |
 | 14 | Google OAuth | `client/e2e/ui/specs/oauth.spec.ts` | Google Workspace card connection status, token stubbing, scope pills, and disconnect flow. | None (web-native) |
