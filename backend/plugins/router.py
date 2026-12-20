@@ -9,7 +9,12 @@ from fastapi import APIRouter, HTTPException
 from db.session import get_db_session
 from plugins.catalog import get_catalog_service, get_plugin
 from plugins.manifest import PluginManifest
-from plugins.service import install_plugin, list_installed_starters, uninstall_plugin
+from plugins.service import (
+    has_installed_starters,
+    install_plugin,
+    list_installed_starters,
+    uninstall_plugin,
+)
 
 plugins_router = APIRouter(prefix="/api/plugins", tags=["plugins"])
 
@@ -37,5 +42,6 @@ def install(plugin_id: str) -> dict[str, Any]:
 
 @plugins_router.post("/{plugin_id}/uninstall")
 def uninstall(plugin_id: str) -> dict[str, Any]:
-    _require_plugin(plugin_id)
+    if get_plugin(plugin_id) is None and not has_installed_starters(plugin_id):
+        raise HTTPException(status_code=404, detail=f"Unknown plugin: {plugin_id}")
     return {"starters": uninstall_plugin(plugin_id)}

@@ -68,3 +68,14 @@ def uninstall_plugin(plugin_id: str) -> list[dict[str, Any]]:
         )
         session.flush()
         return list_installed_starters(session)
+
+
+def has_installed_starters(plugin_id: str) -> bool:
+    """Return whether any starter card is still owned by the plugin id."""
+    with get_db_session() as session:
+        return (
+            session.query(PluginStarter.card_id)
+            .filter(PluginStarter.plugin_id == plugin_id)
+            .first()
+            is not None
+        )
