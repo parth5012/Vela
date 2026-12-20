@@ -57,3 +57,9 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Navigation fallbacks | `client/e2e/ui/specs/deep-link-fallback.spec.ts` | An unknown route renders the unmatched-route page; a push deep link to a missing thread never leaves a blank screen. |
 | First-run empty states | `client/e2e/ui/specs/first-run-empty.spec.ts` | Tasks, journal, and gallery each explain the empty state and offer a primary action. |
 | Layout extremes | `client/e2e/ui/specs/layout-extremes.spec.ts` | At 360x640 with the largest font the composer and send control stay on screen; settings rows stay reachable. |
+| Notification settings | `client/e2e/ui/specs/notifications-settings.spec.ts` | Quiet-hours toggle reveals the time window; a channel switch flips its checked state. |
+| Shizuku setup | `client/e2e/ui/specs/shizuku.spec.ts` | The Shizuku guide renders a status and an action without crashing (native binding stays an ADB-harness item). |
+| Device-agent permissions | `client/e2e/ui/specs/device-agent-permissions.spec.ts` | Changing a capability tier from Blocked persists in the config store. |
+| Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
+| Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
+| Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
