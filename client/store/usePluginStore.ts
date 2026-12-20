@@ -20,6 +20,7 @@ export interface PluginState {
   uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
   hydrateFromServer: (plugins: unknown, starters: unknown) => void;
   loadFromServer: (apiUrl: string, apiKey: string, signal?: AbortSignal) => Promise<void>;
+  reset: () => void;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -79,12 +80,8 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
   return Array.from(byId.values());
 }
 
-// Bumped synchronously by every starter mutation; an in-flight GET snapshot
-// older than the latest mutation must not hydrate over it.
 let starterMutationSequence = 0;
 
-// One chain for every server sync (GET and POST), so full-snapshot responses
-// apply in request order instead of completion order.
 let starterSyncQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueStarterSync<T>(task: () => Promise<T>): Promise<T> {
@@ -102,7 +99,6 @@ const pluginHydration = new Promise<void>((resolve) => {
   };
 });
 
-/** Persisted starters must be restored before server data replaces them. */
 async function whenPluginStoreHydrated(): Promise<void> {
   if (!pluginHydrationDone) await pluginHydration;
 }
@@ -182,6 +178,10 @@ export const usePluginStore = create<PluginState>()(
             catalog: normalizeCatalog(plugins),
             installedStarters: normalizeInstalledStarters(starters),
           }),
+        reset: () => {
+          starterMutationSequence++;
+          set({ catalog: [], installedStarters: [] });
+        },
         loadFromServer: async (apiUrl, apiKey, signal) => {
           const base = normalizeApiUrl(apiUrl);
           if (!base) return;

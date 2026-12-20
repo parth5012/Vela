@@ -33,6 +33,7 @@ import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogl
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
+import { usePluginStore } from '../store/usePluginStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
 import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
 import type { ThemeName } from '../utils/theme';
@@ -684,6 +685,7 @@ export async function resetWorld(): Promise<void> {
   });
   useSafetyStore.getState().cancelPending('E2E state reset', 'e2e_reset');
   useOfflineStore.getState().reset();
+  usePluginStore.getState().reset();
   useConfigStore.getState().clearConfig();
 
   await resetE2EDatabase();
