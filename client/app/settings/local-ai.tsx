@@ -8,6 +8,7 @@ import {
   localModelStorageKey,
   getChatLocalModels,
   getDecisionLocalModels,
+  getLocalEngineStatus,
   isLocalDecisionRuntimeSupported,
 } from '../../utils/localLlm';
 import {
@@ -51,7 +52,6 @@ import {
 import { DeviceCapabilityCard } from '../../components/ui/DeviceCapabilityCard';
 import { RecommendationBanner } from '../../components/ui/RecommendationBanner';
 import { detectCpuArchitecture } from '../../utils/modelGate';
-import NeedleModule from '../../modules/needle';
 import * as Clipboard from 'expo-clipboard';
 import {
   OnDeviceBenchmarkHarness,
@@ -92,7 +92,7 @@ const GPU_QUANT_OPTIONS = [
  * Progress lives inline under filename when isActiveDownloading (View h8 radius4 bg rgba(255,255,255,0.08) + fill aurora.acc1 width `${progress}%`) plus global Card fallback when isDownloading.
  * Spec #174: per-row inline bar + 'Downloading {name} {progress}%' textMuted sub-1 600 + right-aligned '{progress}%' aurora.acc1 700; row Pressable minHeight 48, accessibilityLabel 'Downloading {model} {progress}%' vs '{name} {status}, Downloaded/Not downloaded', no native ProgressBar, 48dp targets, AA contrast.
  * Cancel: inline 'Cancel download {name}' Pressable + global Card Cancel button; pauseAsync + delete partial + progress null (mirrors cancelCustomModelDownload). Delete: confirm Alert + remove file/keys (DangerButton).
- * Wayfinder #230 — Needle engine pill: NeedleModule.hasNativeLibrary() true → 'Accelerated' (#10b981), false → 'Mock Fallback' (#fb923c) block-with-warning, never silent mock.
+ * Wayfinder #230 — Needle engine pill: getLocalEngineStatus().native true → 'Accelerated' (#10b981), false → 'Mock Fallback' (#fb923c) block-with-warning, never silent mock.
  */
 export default function LocalAiScreen() {
   const connectionMode = useConfigStore((s) => s.connectionMode);
@@ -207,15 +207,9 @@ export default function LocalAiScreen() {
   const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkSuiteReport | null>(null);
   const [benchmarkStatus, setBenchmarkStatus] = useState<string | null>(null);
 
-  // Wayfinder #230: Needle engine runtime state. Synchronous boolean, safe on
-  // web/Jest where the native module is absent (hasNativeLibrary() → false).
-  const [needleHasNative] = useState(() => {
-    try {
-      return NeedleModule.hasNativeLibrary();
-    } catch {
-      return false;
-    }
-  });
+  // Wayfinder #230: Needle engine runtime state from the engine module's
+  // single status representation (web/Jest report the mock stub).
+  const [engineStatus] = useState(() => getLocalEngineStatus());
 
   useEffect(() => {
     if (detectedRamBytes === null) {
@@ -626,7 +620,7 @@ export default function LocalAiScreen() {
     handleDeleteModel,
     handleExportModel,
     handleImportModel,
-  } = useModelDownload({ customModels, needleHasNative, isMounted });
+  } = useModelDownload({ customModels, needleHasNative: engineStatus.nativeLibrary, isMounted });
 
   useEffect(() => {
     refreshFreeDiskBytes();
@@ -668,16 +662,16 @@ export default function LocalAiScreen() {
             paddingVertical: 3,
             borderRadius: 6,
             borderWidth: 1,
-            borderColor: needleHasNative ? '#10b981' : '#fb923c',
+            borderColor: engineStatus.native ? '#10b981' : '#fb923c',
           }}
           accessibilityRole="text"
-          accessibilityLabel={needleHasNative ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
+          accessibilityLabel={engineStatus.native ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
         >
-          <Text style={{ color: needleHasNative ? '#10b981' : '#fb923c', fontSize: sizes.sub - 1, fontWeight: '700' }}>
-            {needleHasNative ? '⚡ Needle Engine: Accelerated (native)' : '⚠️ Needle Engine: Mock fallback — on-device blocked'}
+          <Text style={{ color: engineStatus.native ? '#10b981' : '#fb923c', fontSize: sizes.sub - 1, fontWeight: '700' }}>
+            {engineStatus.native ? '⚡ Needle Engine: Accelerated (native)' : '⚠️ Needle Engine: Mock fallback — on-device blocked'}
           </Text>
         </View>
-        {!needleHasNative ? (
+        {!engineStatus.native ? (
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, lineHeight: 16, marginTop: 6 }}>
             Native Needle library not detected in this build. Loading a Needle model (.cact) is blocked with a warning — mock output is never served silently.
           </Text>
@@ -776,12 +770,12 @@ export default function LocalAiScreen() {
                   ) : null}
                   {model.format === 'cact' ? (
                     <View
-                      style={{ backgroundColor: 'rgba(0,0,0,0.3)', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: needleHasNative ? '#10b981' : '#fb923c' }}
+                      style={{ backgroundColor: 'rgba(0,0,0,0.3)', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: engineStatus.native ? '#10b981' : '#fb923c' }}
                       accessibilityRole="text"
-                      accessibilityLabel={needleHasNative ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
+                      accessibilityLabel={engineStatus.native ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
                     >
-                      <Text style={{ color: needleHasNative ? '#10b981' : '#fb923c', fontSize: sizes.sub - 2, fontWeight: '700' }}>
-                        {needleHasNative ? 'Accelerated' : 'Mock Fallback'}
+                      <Text style={{ color: engineStatus.native ? '#10b981' : '#fb923c', fontSize: sizes.sub - 2, fontWeight: '700' }}>
+                        {engineStatus.native ? 'Accelerated' : 'Mock Fallback'}
                       </Text>
                     </View>
                   ) : null}
@@ -802,7 +796,7 @@ export default function LocalAiScreen() {
                     {model.attributionText}
                   </Text>
                 ) : null}
-                {model.format === 'cact' && !needleHasNative ? (
+                {model.format === 'cact' && !engineStatus.native ? (
                   <Text style={{ color: '#fb923c', fontSize: sizes.sub - 1, marginTop: 4, fontWeight: '600' }}>
                     Mock fallback active — loading is blocked until the native library is packaged.
                   </Text>
