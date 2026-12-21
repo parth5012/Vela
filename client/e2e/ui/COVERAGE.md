@@ -44,3 +44,23 @@ This document maps all 20 Vela client-surface features from `docs/e2e-verificati
 | Self-Service Render Deploy & `/admin` Dashboard (#713) | `backend/admin/` (`bootstrap.py`, `crypto.py`, `env_manifest.json`, `manifest.py`, `render_api.py`, `router.py`, `static/admin.html`), `render.yaml` | Backend blackbox & Playwright E2E (`backend/tests/test_admin_page_blackbox.py`, `backend/tests/test_render_admin_blackbox.py`, `backend/tests/test_render_crypto.py`, `backend/tests/test_env_manifest.py`) |
 | Suggestion Starters Plugin (#723) | `client/app/settings/plugins.tsx`, `client/app/settings/messaging.tsx`, `client/store/usePluginStore.ts`, `client/utils/pluginStarters.ts` | Unit & contract tests (`client/__tests__/pluginStarters.test.ts`, `client/__tests__/usePluginStore.test.ts`), Playwright (`client/e2e/ui/specs/settings.spec.ts`) |
 | Personas / Preset Agents Plugin (PLG-01 / #729) | `backend/plugins/`, `backend/db/models.py`, `backend/agent/main.py`, `client/store/usePluginStore.ts`, `client/db/pluginRepository.ts`, `client/app/settings/plugins.tsx` | Backend blackbox/store/boundaries (`test_persona_plugin_blackbox.py`, `test_plugin_boundaries.py`, `test_plugin_store_fetch.py`), Client Jest (`pluginPersonas.test.ts`), Playwright (`client/e2e/ui/specs/plugins.spec.ts`) |
+
+
+## Edge-case specs (added 2026-12-20)
+
+Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.py e2e`:
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Chat edge cases | `client/e2e/ui/specs/chat-edge.spec.ts` | Whitespace-only input is blocked; a double-tapped send dispatches exactly one turn; Stop aborts a delayed stream and the thread stays usable; a reload mid-stream restores history with no stuck spinner. |
+| Hostile model output | `client/e2e/ui/specs/hostile-content.spec.ts` | `<script>` in a reply never executes; `javascript:` links never become executable anchors. |
+| Input extremes | `client/e2e/ui/specs/input-extremes.spec.ts` | A 7k+ character message and emoji ZWJ / RTL text round-trip exactly through composer, store, and SQLite. |
+| Navigation fallbacks | `client/e2e/ui/specs/deep-link-fallback.spec.ts` | An unknown route renders the unmatched-route page; a push deep link to a missing thread never leaves a blank screen. |
+| First-run empty states | `client/e2e/ui/specs/first-run-empty.spec.ts` | Tasks, journal, and gallery each explain the empty state and offer a primary action. |
+| Layout extremes | `client/e2e/ui/specs/layout-extremes.spec.ts` | At 360x640 with the largest font the composer and send control stay on screen; settings rows stay reachable. |
+| Notification settings | `client/e2e/ui/specs/notifications-settings.spec.ts` | Quiet-hours toggle reveals the time window; a channel switch flips its checked state. |
+| Shizuku setup | `client/e2e/ui/specs/shizuku.spec.ts` | The Shizuku guide renders a status and an action without crashing (native binding stays an ADB-harness item). |
+| Device-agent permissions | `client/e2e/ui/specs/device-agent-permissions.spec.ts` | Changing a capability tier from Blocked persists in the config store. |
+| Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
+| Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
+| Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
