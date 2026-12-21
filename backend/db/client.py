@@ -222,7 +222,7 @@ class DBClient:
             Conversation.discord_channel_id.is_(None)
         ).order_by(Conversation.updated_at.desc()).all()
 
-    def create_client_conversation(self, title: str | None = None, agent: str = "personal assistant", conversation_id: str = None, source: str = "android_client") -> Conversation:
+    def create_client_conversation(self, title: str | None = None, agent: str = "personal assistant", conversation_id: str | None = None, source: str = "android_client") -> Conversation:
         """Creates a new client conversation thread."""
         conv_id = conversation_id or str(uuid.uuid4())
         truncated_title = title[:255] if title is not None else None
