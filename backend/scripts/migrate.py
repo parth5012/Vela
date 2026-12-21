@@ -149,6 +149,9 @@ def run_migrations():
     print("\nChecking 'conversations' chat-ID column types...")
     migrate_chat_ids_bigint(engine)
 
+    print("\nChecking hot-path indexes...")
+    ensure_hot_path_indexes(engine)
+
     # 8. Check-ins (T8 drift fix: lifespan created this table but migrate.py
     # did not — a clean-DB migrate.py run left it missing. Kept in sync with
     # the lifespan block; ensure_prod_schema above already covers it via
@@ -274,6 +277,18 @@ def migrate_plugin_tables(db_engine):
         if name in models_base.metadata.tables
     ]
     models_base.metadata.create_all(bind=db_engine, tables=plugin_tables)
+
+
+def ensure_hot_path_indexes(engine):
+    """Create the hot-path indexes idempotently on any provisioned database."""
+    from db.session import HOT_PATH_INDEX_DDL
+    for ddl in HOT_PATH_INDEX_DDL:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(ddl))
+            print(f"  ok: {ddl.split(' ON ')[0].split('IF NOT EXISTS ')[-1]}")
+        except Exception as e:
+            print(f"  skipped ({e}): {ddl}")
 
 
 if __name__ == "__main__":

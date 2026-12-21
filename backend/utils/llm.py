@@ -77,6 +77,8 @@ class FallbackEmbeddings(Embeddings):
 
 _LLM_PROVIDER_OVERRIDE = None
 _EMBEDDINGS_OVERRIDE = None
+_LLM_CACHE: tuple | None = None
+_EMBEDDINGS_CACHE: tuple | None = None
 
 
 def set_llm_provider(provider):
@@ -87,8 +89,9 @@ def set_llm_provider(provider):
 
 def reset_llm_provider():
     """Reset the global LLM provider override."""
-    global _LLM_PROVIDER_OVERRIDE
+    global _LLM_PROVIDER_OVERRIDE, _LLM_CACHE
     _LLM_PROVIDER_OVERRIDE = None
+    _LLM_CACHE = None
 
 
 def set_embeddings_provider(provider):
@@ -99,15 +102,33 @@ def set_embeddings_provider(provider):
 
 def reset_embeddings_provider():
     """Reset the global embeddings override."""
-    global _EMBEDDINGS_OVERRIDE
+    global _EMBEDDINGS_OVERRIDE, _EMBEDDINGS_CACHE
     _EMBEDDINGS_OVERRIDE = None
+    _EMBEDDINGS_CACHE = None
+
+
+def _llm_cache_key() -> tuple:
+    return (
+        config.get(env_keys.GOOGLE_API_KEY, ""),
+        config.get(env_keys.GROQ_API_KEY, ""),
+        config.get(env_keys.OPENROUTER_API_KEY, ""),
+        config.get(env_keys.COHERE_API_KEY, ""),
+        config.get(env_keys.LIQUID_API_KEY, ""),
+        config.get(env_keys.LIQUID_MODEL, "lfm-d1"),
+        config.get(env_keys.LIQUID_BASE_URL, "https://api.liquid.ai/v1"),
+    )
 
 
 def get_llm():
+    global _LLM_CACHE
     if _LLM_PROVIDER_OVERRIDE is not None:
         if callable(_LLM_PROVIDER_OVERRIDE) and not hasattr(_LLM_PROVIDER_OVERRIDE, "bind_tools"):
             return _LLM_PROVIDER_OVERRIDE()
         return _LLM_PROVIDER_OVERRIDE
+
+    cache_key = _llm_cache_key()
+    if _LLM_CACHE is not None and _LLM_CACHE[0] == cache_key:
+        return _LLM_CACHE[1]
 
     google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     primary_llm = ChatGoogleGenerativeAI(
@@ -168,15 +189,27 @@ def get_llm():
         )
 
     if fallbacks:
-        return primary_llm.with_fallbacks(fallbacks)
-    return primary_llm
+        result = primary_llm.with_fallbacks(fallbacks)
+    else:
+        result = primary_llm
+    _LLM_CACHE = (cache_key, result)
+    return result
 
 
 def get_embeddings():
+    global _EMBEDDINGS_CACHE
     if _EMBEDDINGS_OVERRIDE is not None:
         if callable(_EMBEDDINGS_OVERRIDE) and not hasattr(_EMBEDDINGS_OVERRIDE, "embed_query"):
             return _EMBEDDINGS_OVERRIDE()
         return _EMBEDDINGS_OVERRIDE
+
+    cache_key = (
+        config.get(env_keys.GOOGLE_API_KEY, ""),
+        config.get(env_keys.VOYAGE_API_KEY, ""),
+        config.get(env_keys.JINA_API_KEY, ""),
+    )
+    if _EMBEDDINGS_CACHE is not None and _EMBEDDINGS_CACHE[0] == cache_key:
+        return _EMBEDDINGS_CACHE[1]
 
     google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     primary_emb = GoogleGenerativeAIEmbeddings(
@@ -206,8 +239,11 @@ def get_embeddings():
         )
 
     if len(embeddings_list) > 1:
-        return FallbackEmbeddings(embeddings_list)
-    return primary_emb
+        result = FallbackEmbeddings(embeddings_list)
+    else:
+        result = primary_emb
+    _EMBEDDINGS_CACHE = (cache_key, result)
+    return result
 
 
 def is_vision_supported(llm=None, model_name: str | None = None) -> bool:

@@ -33,6 +33,19 @@ describe('Incremental Prefix AST Parser (T3 / Ghostex Pattern)', () => {
     expect(incrementalResult).toEqual(directResult);
   });
 
+  it('keeps a separate incremental cache per message so interleaved renders do not evict the stream', () => {
+    const textA = 'Message A intro.\n\n```js\nconst a = 1;\n```\n\nA tail ';
+    const textB = 'Message B intro.\n\n```js\nconst b = 2;\n```\n\nB tail ';
+
+    const firstA = parseContentIncrementalFast(textA);
+    parseContentIncrementalFast(textB);
+    const secondA = parseContentIncrementalFast(textA + 'more A tokens');
+
+    // Without a per-message cache, parsing B reset A's prefix and forced a full
+    // re-parse (new segment objects). The completed prefix must be reused.
+    expect(secondA[0]).toBe(firstA[0]);
+  });
+
   it('verifies sub-quadratic scaling ratio total_parse(250) / total_parse(125) < 3.5', () => {
     const templates = [
       'The quick brown fox jumps over the lazy dog and explores distributed consensus algorithms.',

@@ -15,6 +15,7 @@ MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 DEFAULT_SIGNED_URL_TTL = 900  # 15 minutes (decision 18)
 
 _STORAGE_CLIENT_OVERRIDE = None
+_SUPABASE_CLIENT_CACHE: tuple | None = None
 # In-memory storage cache for mock/testing or when Supabase credentials are absent
 _IN_MEMORY_STORAGE: dict[str, bytes] = {}
 
@@ -27,12 +28,14 @@ def set_storage_client(client):
 
 def reset_storage_client():
     """Reset storage client override and clear in-memory cache."""
-    global _STORAGE_CLIENT_OVERRIDE
+    global _STORAGE_CLIENT_OVERRIDE, _SUPABASE_CLIENT_CACHE
     _STORAGE_CLIENT_OVERRIDE = None
+    _SUPABASE_CLIENT_CACHE = None
     _IN_MEMORY_STORAGE.clear()
 
 
 def get_supabase_client():
+    global _SUPABASE_CLIENT_CACHE
     if _STORAGE_CLIENT_OVERRIDE is not None:
         return _STORAGE_CLIENT_OVERRIDE
 
@@ -42,9 +45,15 @@ def get_supabase_client():
     if not supabase_url or not supabase_key or supabase_key.startswith("your_"):
         return None
 
+    cache_key = (supabase_url, supabase_key)
+    if _SUPABASE_CLIENT_CACHE is not None and _SUPABASE_CLIENT_CACHE[0] == cache_key:
+        return _SUPABASE_CLIENT_CACHE[1]
+
     try:
         from supabase import create_client
-        return create_client(supabase_url, supabase_key)
+        client = create_client(supabase_url, supabase_key)
+        _SUPABASE_CLIENT_CACHE = (cache_key, client)
+        return client
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to create Supabase client", error=str(e))
         return None

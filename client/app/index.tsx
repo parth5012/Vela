@@ -119,6 +119,7 @@ export const EMPTY_HEADLINE = 'Ask once. It does the thing.';
 export const EMPTY_SUBTEXT =
   'Describe what you need. Vela answers in one composed reply and can run the task on your device.';
 export const EMPTY_CTA_LABEL = 'Ask your first question';
+const EMPTY_MESSAGES: Message[] = [];
 
 const generateId = (_prefix: string) => {
   // T5 (#253): cursor-safe IDs are pure ULIDs. The prefix argument is kept so
@@ -728,7 +729,9 @@ export default function ChatScreen() {
   // Chat State
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
-  const messages = useChatStore((state) => state.messages);
+  const activeMessages = useChatStore((state) =>
+    state.activeThreadId ? state.messages[state.activeThreadId] || EMPTY_MESSAGES : EMPTY_MESSAGES
+  );
   const isThreadStreaming = useChatStore((state) => state.isThreadStreaming);
   const setStreamingThread = useChatStore((state) => state.setStreamingThread);
   const selectThread = useChatStore((state) => state.selectThread);
@@ -961,9 +964,6 @@ export default function ChatScreen() {
     return () => controller.abort();
   }, [connectionMode, apiUrl, apiKey]);
 
-  const activeMessages = useMemo(() => {
-    return (activeThreadId && messages[activeThreadId]) || [];
-  }, [activeThreadId, messages]);
   const lastMsg = activeMessages[activeMessages.length - 1];
 
   const isCurrentThreadStreaming = activeThreadId ? isThreadStreaming(activeThreadId) : false;
@@ -1363,7 +1363,7 @@ export default function ChatScreen() {
     const assistantMsgId = generateId('msg_assistant');
     const nowIso = new Date().toISOString();
 
-    const originalHistory = messages[activeThreadId] || [];
+    const originalHistory = activeMessages;
 
     const initialAttachments: ChatAttachment[] = attachmentsToUpload.map((att) => ({
       storage_path: '',
@@ -1471,7 +1471,7 @@ export default function ChatScreen() {
     stagedAttachments,
     isCurrentThreadStreaming,
     activeThreadId,
-    messages,
+    activeMessages,
     apiUrl,
     apiKey,
     threads,
@@ -1489,7 +1489,7 @@ export default function ChatScreen() {
   const handleRegenerate = useCallback(async (message: Message) => {
     if (isCurrentThreadStreaming || !activeThreadId) return;
 
-    const threadMsgs = messages[activeThreadId] || [];
+    const threadMsgs = activeMessages;
     const index = threadMsgs.findIndex((m) => m.id === message.id);
     if (index === -1) return;
 
@@ -1562,7 +1562,7 @@ export default function ChatScreen() {
   }, [
     isCurrentThreadStreaming,
     activeThreadId,
-    messages,
+    activeMessages,
     apiUrl,
     apiKey,
     threads,
@@ -1577,7 +1577,7 @@ export default function ChatScreen() {
 
   const handleBranch = useCallback(async (message: Message) => {
     if (isCurrentThreadStreaming || !activeThreadId) return;
-    const threadMsgs = messages[activeThreadId] || [];
+    const threadMsgs = activeMessages;
     const index = threadMsgs.findIndex((m) => m.id === message.id);
     if (index === -1) return;
 
@@ -1588,7 +1588,7 @@ export default function ChatScreen() {
     await branchThread(activeThreadId, message.id, newThreadId, title);
   }, [
     activeThreadId,
-    messages,
+    activeMessages,
     isCurrentThreadStreaming,
     branchThread,
     threads
