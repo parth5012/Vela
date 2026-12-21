@@ -70,3 +70,5 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
 | Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
 | Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Replay onboarding | `client/e2e/ui/specs/replay-onboarding.spec.ts` | Replaying the wizard reopens it at step 1 of 5 while the saved configuration survives. |
+| Branch conversation | `client/e2e/ui/specs/message-branch.spec.ts` | Branching from a message creates a new active thread and keeps the original thread in the store. |
