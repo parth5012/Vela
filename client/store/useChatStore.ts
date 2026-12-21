@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import { createThrottledPersistStorage } from '../utils/throttledPersistStorage';
 import { useConfigStore } from './useConfigStore';
 import { initializeDatabase } from '../db/client';
 import {
@@ -101,6 +103,37 @@ const guardedAsyncStorage: StateStorage = {
     await AsyncStorage.removeItem(name);
   },
 };
+
+interface ChatPersistedState {
+  threads: Thread[];
+  activeThreadId: string | null;
+  messages: Record<string, Message[]>;
+}
+
+const chatPersistStorage = createThrottledPersistStorage<ChatPersistedState>(
+  {
+    getItem: async (name) => {
+      try {
+        return await AsyncStorage.getItem(name);
+      } finally {
+        storageHydratedOnce = true;
+      }
+    },
+    setItem: async (name, value) => {
+      await guardedAsyncStorage.setItem(name, value);
+    },
+    removeItem: async (name) => {
+      await guardedAsyncStorage.removeItem(name);
+    },
+  },
+  { isWriteAllowed: () => storageHydratedOnce }
+);
+
+export const flushChatPersist = (): Promise<void> => chatPersistStorage.flush();
+
+AppState.addEventListener('change', (state) => {
+  if (state !== 'active') flushChatPersist().catch(() => {});
+});
 
 const normalizeUrl = (url: string): string => {
   let formattedUrl = url.trim();
@@ -446,6 +479,7 @@ export const useChatStore = create<ChatState>()(
           delete persistDebounceTimers[id];
         });
         set({ threads: [], activeThreadId: null, messages: {}, streamingThreadIds: new Set() });
+        flushChatPersist().catch(() => {});
         clearChatLocal().catch(() => {});
       },
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
@@ -546,7 +580,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'vela-chat-storage',
-      storage: createJSONStorage(() => guardedAsyncStorage),
+      storage: chatPersistStorage,
       version: 2,
       migrate: (persistedState: any, version: number) => {
         if (persistedState && Array.isArray(persistedState.threads)) {
