@@ -37,6 +37,7 @@ import {
   saveThreads,
 } from '../db/chatRepository';
 import { useChatStore } from '../store/useChatStore';
+import { clearSharedStreamPhases, setSharedStreamPhase, StreamPhase } from '../utils/streamPhase';
 import { perfTracker } from '../utils/perfTracker';
 import { reset as resetMetrics, snapshot as metricSnapshot } from '../utils/metrics';
 import {
@@ -480,6 +481,53 @@ describe('chatRepository on real in-memory SQLite (#548)', () => {
         { id: 'msg-1', role: 'user', content: 'hello', created_at: MSG_TIME },
       ]);
       expect(state.activeThreadId).toBe('thread-1');
+    });
+
+    it('keeps the selected thread and streaming content when hydrating mid-session', async () => {
+      await saveThread({ id: 'thread-1', title: 'T1', updated_at: THREAD_TIME });
+      await saveThread({ id: 'thread-2', title: 'T2', updated_at: THREAD_TIME });
+      await saveMessage('thread-1', {
+        id: 'msg-old',
+        role: 'assistant',
+        content: 'persisted',
+        created_at: MSG_TIME,
+      });
+
+      useChatStore.setState({
+        threads: [{ id: 'thread-2', title: 'T2', updated_at: THREAD_TIME }],
+        messages: {
+          'thread-1': [{ id: 'msg-live', role: 'assistant', content: 'partial stream' }],
+        },
+        activeThreadId: 'thread-2',
+      });
+      setSharedStreamPhase('thread-1', StreamPhase.StreamingBuffered);
+
+      try {
+        await hydrateChatFromLocalDb();
+      } finally {
+        clearSharedStreamPhases();
+      }
+
+      const state = useChatStore.getState();
+      expect(state.activeThreadId).toBe('thread-2');
+      expect(state.messages['thread-1']).toEqual([
+        { id: 'msg-live', role: 'assistant', content: 'partial stream' },
+      ]);
+    });
+
+    it('does not write hydrated rows back to SQLite', async () => {
+      await saveThread({ id: 'thread-1', title: 'T', updated_at: THREAD_TIME });
+      await saveMessage('thread-1', {
+        id: 'msg-1',
+        role: 'user',
+        content: 'hello',
+        created_at: MSG_TIME,
+      });
+      perfTracker.reset();
+
+      await hydrateChatFromLocalDb();
+
+      expect(perfTracker.flush().sqlite_insert_duration_ms).toBeUndefined();
     });
 
     it('leaves the store untouched when SQLite is empty', async () => {
