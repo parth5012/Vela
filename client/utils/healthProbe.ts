@@ -1,6 +1,10 @@
 import { AppState, AppStateStatus, Platform } from 'react-native';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useConfigStore } from '../store/useConfigStore';
+import { fetchWithTimeout } from './fetchWithTimeout';
+import { nowMs } from './monotonicClock';
+import { counter, record } from './metrics';
+import { HEALTH_COLD_START_THRESHOLD_MS, METRIC_NAMES } from './metricsCatalog';
 
 export interface HealthProbeResult {
   ok: boolean;
@@ -9,12 +13,6 @@ export interface HealthProbeResult {
   latencyMs?: number;
 }
 
-/**
- * A sleeping Render instance takes tens of seconds to answer its first
- * request. `sse.ts` already budgets 90s for the same cold start; every
- * connectivity check must use the same budget or the app declares the backend
- * unreachable while it is merely waking up.
- */
 export const BACKEND_HEALTH_TIMEOUT_MS = 90_000;
 
 export function normalizeHealthUrl(apiUrl: string): string {
@@ -25,9 +23,6 @@ export function normalizeHealthUrl(apiUrl: string): string {
   return formatted.replace(/\/+$/, '');
 }
 
-/**
- * Checks connectivity to the backend /health endpoint, tolerating a cold start.
- */
 export async function checkBackendHealth(
   apiUrl: string,
   apiKey?: string,
@@ -37,9 +32,68 @@ export async function checkBackendHealth(
   return result.ok;
 }
 
-/**
- * Detailed probe of backend /health returning status, latency, and error message.
- */
+function recordProbeLatency(latencyMs: number): void {
+  counter(METRIC_NAMES.HEALTH_PROBE_COUNT).inc();
+  record(METRIC_NAMES.HEALTH_PROBE_RTT_MS, latencyMs);
+  if (latencyMs > HEALTH_COLD_START_THRESHOLD_MS) {
+    counter(METRIC_NAMES.HEALTH_PROBE_COLD_START_COUNT).inc();
+  }
+}
+
+function buildProbeHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (apiKey && apiKey.trim().length > 0) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+  return headers;
+}
+
+function extractErrorDetails(err: unknown): { name: string; message: string } {
+  if (err instanceof Error) {
+    return { name: err.name, message: err.message };
+  }
+  if (err && typeof err === 'object') {
+    const obj = err as { name?: unknown; message?: unknown };
+    return {
+      name: typeof obj.name === 'string' ? obj.name : '',
+      message: typeof obj.message === 'string' ? obj.message : '',
+    };
+  }
+  return { name: '', message: '' };
+}
+
+function buildProbeFailureResult(
+  err: unknown,
+  latencyMs: number,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): HealthProbeResult {
+  const { name, message } = extractErrorDetails(err);
+  const isAbort = Boolean(externalSignal?.aborted) && name === 'AbortError';
+  const isTimeout = !externalSignal?.aborted && name === 'AbortError';
+
+  recordProbeLatency(latencyMs);
+  if (isAbort) {
+    counter(METRIC_NAMES.HEALTH_PROBE_FAILURES_ABORT).inc();
+  } else if (isTimeout) {
+    counter(METRIC_NAMES.HEALTH_PROBE_FAILURES_TIMEOUT).inc();
+  } else {
+    counter(METRIC_NAMES.HEALTH_PROBE_FAILURES_NETWORK_ERROR).inc();
+  }
+
+  return {
+    ok: false,
+    error: isTimeout
+      ? `Timed out after ${timeoutMs}ms`
+      : isAbort
+      ? 'Probe aborted'
+      : message || 'Network request failed',
+    latencyMs,
+  };
+}
+
 export async function probeBackendHealth(
   apiUrl: string,
   apiKey?: string,
@@ -51,48 +105,33 @@ export async function probeBackendHealth(
   }
 
   const base = normalizeHealthUrl(apiUrl);
-  const start = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal?.aborted) {
-    controller.abort();
-  } else {
-    externalSignal?.addEventListener('abort', onExternalAbort);
-  }
+  const start = nowMs();
 
   try {
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-    };
-    if (apiKey && apiKey.trim().length > 0) {
-      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    const response = await fetchWithTimeout(
+      `${base}/health`,
+      {
+        method: 'GET',
+        headers: buildProbeHeaders(apiKey),
+        signal: externalSignal,
+      },
+      timeoutMs
+    );
+
+    const latencyMs = Math.max(0, nowMs() - start);
+    recordProbeLatency(latencyMs);
+    if (!response.ok) {
+      counter(METRIC_NAMES.HEALTH_PROBE_FAILURES_HTTP_ERROR).inc();
     }
-
-    const response = await fetch(`${base}/health`, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-
-    const latencyMs = Date.now() - start;
 
     return {
       ok: response.ok,
       status: response.status,
       latencyMs,
     };
-  } catch (err: any) {
-    const latencyMs = Date.now() - start;
-    const isTimeout = err?.name === 'AbortError';
-    return {
-      ok: false,
-      error: isTimeout ? `Timed out after ${timeoutMs}ms` : err?.message || 'Network request failed',
-      latencyMs,
-    };
-  } finally {
-    clearTimeout(timer);
-    externalSignal?.removeEventListener('abort', onExternalAbort);
+  } catch (err: unknown) {
+    const latencyMs = Math.max(0, nowMs() - start);
+    return buildProbeFailureResult(err, latencyMs, timeoutMs, externalSignal);
   }
 }
 
@@ -119,13 +158,9 @@ class HealthProbeManager {
     this.isRunning = true;
     this.intervalMs = intervalMs;
 
-    // Run initial probe
-    this.executeProbe();
-
-    // Setup periodic probe
+    this.executeProbe().catch(() => undefined);
     this.startInterval();
 
-    // Monitor AppState lifecycle
     try {
       this.currentAppState = AppState.currentState;
       const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
@@ -133,12 +168,10 @@ class HealthProbeManager {
         this.currentAppState = nextState;
         if (nextState === 'active') {
           if (wasBackground) {
-            // Immediately probe on foreground resume
-            this.executeProbe();
+            this.executeProbe().catch(() => undefined);
           }
           this.startInterval();
         } else {
-          // Pause background interval timer
           this.stopInterval();
         }
       });
@@ -147,7 +180,6 @@ class HealthProbeManager {
       // AppState may be absent in some test environments
     }
 
-    // Monitor browser online/offline events if running on Web
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       this.onlineListener = () => {
         useOfflineStore.getState().setOnline(true);
@@ -166,7 +198,7 @@ class HealthProbeManager {
     if (this.intervalTimer) return;
     this.intervalTimer = setInterval(() => {
       if (this.currentAppState === 'active') {
-        this.executeProbe();
+        this.executeProbe().catch(() => undefined);
       }
     }, this.intervalMs);
   }
@@ -181,8 +213,6 @@ class HealthProbeManager {
   stop() {
     this.isRunning = false;
     this.probeAbortController?.abort();
-    // Clear synchronously: a transport may never settle its fetch on abort,
-    // and executeProbe() must not join a dead promise on the next start().
     this.probeAbortController = null;
     this.probeInFlight = null;
     this.probeConfigKey = null;
@@ -213,15 +243,11 @@ class HealthProbeManager {
       clearTimeout(this.debounceTimer);
     }
     this.debounceTimer = setTimeout(() => {
-      this.executeProbe();
+      this.executeProbe().catch(() => undefined);
     }, delayMs);
   }
 
   async executeProbe(): Promise<boolean> {
-    // A cold-start probe can outlive several 30s intervals and AppState
-    // resumes. Coalesce every trigger onto the one in-flight request instead
-    // of piling up /health calls. A different backend configuration must start
-    // a fresh probe: never let the old backend's result answer the new one.
     const config = useConfigStore.getState();
     const configKey = `${config.connectionMode}|${config.apiUrl ?? ''}|${config.apiKey ?? ''}`;
     if (this.probeInFlight) {
@@ -248,7 +274,6 @@ class HealthProbeManager {
     const config = useConfigStore.getState();
     const offlineStore = useOfflineStore.getState();
 
-    // If Vela node is not configured or in local mode, assume online
     if (!config.isConfigured || !config.apiUrl || config.connectionMode !== 'server') {
       offlineStore.setBackendReachable(true);
       offlineStore.setIsChecking(false);
@@ -273,9 +298,17 @@ class HealthProbeManager {
     }
     const currentOffline = useOfflineStore.getState();
     const wasUnreachable = !currentOffline.isBackendReachable;
+    const checkedAt = Date.now();
     currentOffline.setIsChecking(false);
     currentOffline.setBackendReachable(result.ok);
-    currentOffline.setLastChecked(Date.now());
+    currentOffline.setLastChecked(checkedAt);
+    currentOffline.setLastHealthProbe({
+      ok: result.ok,
+      latencyMs: result.latencyMs ?? null,
+      status: result.status,
+      error: result.error,
+      checkedAt,
+    });
 
     if (wasUnreachable && result.ok && this.onConnectivityRestored) {
       this.onConnectivityRestored();

@@ -36,6 +36,8 @@ jest.mock('../db/chatRepository', () => ({
 jest.mock('../utils/localLlm', () => ({
   initializeLocalModel: jest.fn(async () => {}),
   streamLocalLlmResponse: jest.fn(),
+  isUsingMockFallback: jest.fn(() => false),
+  getLoadedModelName: jest.fn(() => null),
   isLocalLlmDown: jest.fn(() => false),
   isStoredModelUsable: jest.fn(async () => true),
   localModelStorageKey: jest.fn(),

@@ -1,11 +1,12 @@
 import { db } from './client';
-import { threads, messages, operationLog, executedToolMarks } from './schema';
-import { eq, asc, desc } from 'drizzle-orm';
+import { threads, messages, operationLog, executedToolMarks, messageMetrics } from './schema';
+import { eq, asc, desc, and, notInArray } from 'drizzle-orm';
 import { useChatStore } from '../store/useChatStore';
 import type { Thread, Message } from '../types/chat';
 import { parseSafeDate } from '../utils/date';
 import { perfTracker } from '../utils/perfTracker';
-import { instrumentQuery } from '../utils/storageMetrics';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
+import { nowMs } from '../utils/monotonicClock';
 
 /**
  * Local-first chat repository.
@@ -72,19 +73,21 @@ function fromMessageRow(row: any): Message {
 export async function saveThread(thread: Thread): Promise<void> {
   if (!db) return;
   const row = toThreadRow(thread);
-  await db
-    .insert(threads)
-    .values(row)
-    .onConflictDoUpdate({
-      target: threads.id,
-      set: {
-        title: row.title,
-        agent: row.agent,
-        updated_at: row.updated_at,
-        is_pinned: row.is_pinned,
-        active_skill: row.active_skill,
-      },
-    });
+  await instrumentWrite('thread_save', async () => {
+    await db
+      .insert(threads)
+      .values(row)
+      .onConflictDoUpdate({
+        target: threads.id,
+        set: {
+          title: row.title,
+          agent: row.agent,
+          updated_at: row.updated_at,
+          is_pinned: row.is_pinned,
+          active_skill: row.active_skill,
+        },
+      });
+  });
 }
 
 export async function saveThreads(threadList: Thread[]): Promise<void> {
@@ -96,17 +99,35 @@ export async function saveThreads(threadList: Thread[]): Promise<void> {
 
 export async function deleteThreadLocal(threadId: string): Promise<void> {
   if (!db) return;
-  await db.delete(threads).where(eq(threads.id, threadId));
+  await instrumentWrite('thread_delete', async () => {
+    await db.delete(messageMetrics).where(eq(messageMetrics.conversation_id, threadId));
+    await db.delete(messages).where(eq(messages.conversation_id, threadId));
+    await db.delete(operationLog).where(eq(operationLog.conversation_id, threadId));
+    await db.delete(threads).where(eq(threads.id, threadId));
+  });
 }
 
 export async function deleteMessageLocal(messageId: string): Promise<void> {
   if (!db) return;
-  await db.delete(messages).where(eq(messages.id, messageId));
+  await instrumentWrite('message_delete', async () => {
+    await db.delete(messageMetrics).where(eq(messageMetrics.message_id, messageId));
+    await db.delete(messages).where(eq(messages.id, messageId));
+  });
 }
 
 // Asynchronous WAL Background Write Queue: processes SQLite writes without blocking JS thread
 const walWriteQueue: Array<() => Promise<void>> = [];
 let isProcessingWalQueue = false;
+const walIdleResolvers: Array<() => void> = [];
+
+export async function flushWalWrites(): Promise<void> {
+  if (!isProcessingWalQueue && walWriteQueue.length === 0) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    walIdleResolvers.push(resolve);
+  });
+}
 
 export function enqueueWalWrite(task: () => Promise<void>): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -131,23 +152,33 @@ export function enqueueWalWrite(task: () => Promise<void>): Promise<void> {
 }
 
 async function processWalQueue() {
-  while (walWriteQueue.length > 0) {
-    const nextTask = walWriteQueue.shift();
-    if (nextTask) {
-      try {
-        await nextTask();
-      } catch (err) {
-        // Error ownership transfers to the WAL-queue caller, which owns retry/removal; swallowing here only keeps the drain loop moving.
+  try {
+    while (walWriteQueue.length > 0) {
+      const nextTask = walWriteQueue.shift();
+      if (nextTask) {
+        try {
+          await nextTask();
+        } catch (err) {
+          // Error ownership transfers to the WAL-queue caller, which owns retry/removal; swallowing here only keeps the drain loop moving.
+        }
       }
     }
+  } finally {
+    isProcessingWalQueue = false;
+    while (walIdleResolvers.length > 0) {
+      const resolve = walIdleResolvers.shift();
+      resolve?.();
+    }
   }
-  isProcessingWalQueue = false;
 }
 
 export async function clearChatLocal(): Promise<void> {
   if (!db) return;
-  await db.delete(messages);
-  await db.delete(threads);
+  await instrumentWrite('chat_clear', async () => {
+    await db.delete(messageMetrics);
+    await db.delete(messages);
+    await db.delete(threads);
+  });
 }
 
 export async function saveMessage(conversationId: string, message: Message): Promise<void> {
@@ -165,23 +196,24 @@ export async function saveMessage(conversationId: string, message: Message): Pro
       // Thread existence check/auto-create is best-effort; the message insert below proceeds regardless.
     }
 
-    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const startedAt = nowMs();
     try {
       const row = toMessageRow(conversationId, message);
-      await db
-        .insert(messages)
-        .values(row)
-        .onConflictDoUpdate({
-          target: messages.id,
-          set: {
-            content: row.content,
-            role: row.role,
-            created_at: row.created_at,
-          },
-        });
+      await instrumentWrite('message_save', async () => {
+        await db
+          .insert(messages)
+          .values(row)
+          .onConflictDoUpdate({
+            target: messages.id,
+            set: {
+              content: row.content,
+              role: row.role,
+              created_at: row.created_at,
+            },
+          });
+      });
     } finally {
-      const duration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - start;
-      perfTracker.recordMetric('sqlite_insert_duration_ms', duration, 'ms');
+      perfTracker.recordMetric('sqlite_insert_duration_ms', Math.max(0, nowMs() - startedAt), 'ms');
     }
   });
 }
@@ -207,33 +239,35 @@ export async function queueMessageForSync(conversationId: string, message: Messa
 
   const row = toMessageRow(conversationId, message);
 
-  await db
-    .insert(messages)
-    .values({ ...row, pending: true })
-    .onConflictDoUpdate({
-      target: messages.id,
-      set: {
-        content: row.content,
-        role: row.role,
-        created_at: row.created_at,
-        pending: true,
-      },
-    });
+  await instrumentWrite('message_queue_sync', async () => {
+    await db
+      .insert(messages)
+      .values({ ...row, pending: true })
+      .onConflictDoUpdate({
+        target: messages.id,
+        set: {
+          content: row.content,
+          role: row.role,
+          created_at: row.created_at,
+          pending: true,
+        },
+      });
 
-  await db.insert(operationLog).values({
-    id: message.id,
-    type: 'message',
-    conversation_id: conversationId,
-    // Provider must be 'android_client' so the backend's pull filter
-    // (provider != android_client) does not echo the message back.
-    payload: JSON.stringify({
-      role: row.role,
-      content: row.content,
-      provider: 'android_client',
+    await db.insert(operationLog).values({
+      id: message.id,
+      type: 'message',
+      conversation_id: conversationId,
+      // Provider must be 'android_client' so the backend's pull filter
+      // (provider != android_client) does not echo the message back.
+      payload: JSON.stringify({
+        role: row.role,
+        content: row.content,
+        provider: 'android_client',
+        created_at: row.created_at,
+      }),
       created_at: row.created_at,
-    }),
-    created_at: row.created_at,
-  }).onConflictDoNothing();
+    }).onConflictDoNothing();
+  });
 }
 
 /**
@@ -242,21 +276,40 @@ export async function queueMessageForSync(conversationId: string, message: Messa
  */
 export async function markMessageSynced(messageId: string, serverId: string): Promise<void> {
   if (!db) return;
-  await db
-    .update(messages)
-    .set({ pending: false, server_id: serverId })
-    .where(eq(messages.id, messageId));
+  await instrumentWrite('message_mark_synced', async () => {
+    await db
+      .update(messages)
+      .set({ pending: false, server_id: serverId })
+      .where(eq(messages.id, messageId));
+  });
 }
 
 export async function saveMessagesBatch(conversationId: string, messageList: Message[]): Promise<void> {
   if (!db || messageList.length === 0) return;
-  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const startedAt = nowMs();
   try {
-    if (typeof db.transaction === 'function') {
-      await db.transaction(async (tx: any) => {
+    await instrumentWrite('messages_batch_save', async () => {
+      if (typeof db.transaction === 'function') {
+        await db.transaction(async (tx: any) => {
+          for (const message of messageList) {
+            const row = toMessageRow(conversationId, message);
+            await tx
+              .insert(messages)
+              .values(row)
+              .onConflictDoUpdate({
+                target: messages.id,
+                set: {
+                  content: row.content,
+                  role: row.role,
+                  created_at: row.created_at,
+                },
+              });
+          }
+        });
+      } else {
         for (const message of messageList) {
           const row = toMessageRow(conversationId, message);
-          await tx
+          await db
             .insert(messages)
             .values(row)
             .onConflictDoUpdate({
@@ -268,26 +321,10 @@ export async function saveMessagesBatch(conversationId: string, messageList: Mes
               },
             });
         }
-      });
-    } else {
-      for (const message of messageList) {
-        const row = toMessageRow(conversationId, message);
-        await db
-          .insert(messages)
-          .values(row)
-          .onConflictDoUpdate({
-            target: messages.id,
-            set: {
-              content: row.content,
-              role: row.role,
-              created_at: row.created_at,
-            },
-          });
       }
-    }
+    });
   } finally {
-    const duration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - start;
-    perfTracker.recordMetric('sqlite_insert_duration_ms', duration, 'ms');
+    perfTracker.recordMetric('sqlite_insert_duration_ms', Math.max(0, nowMs() - startedAt), 'ms');
   }
 }
 
@@ -301,30 +338,38 @@ export async function saveMessages(conversationId: string, messageList: Message[
  */
 export async function replaceThreadMessages(conversationId: string, messageList: Message[]): Promise<void> {
   if (!db) return;
-  await db.delete(messages).where(eq(messages.conversation_id, conversationId));
+  await instrumentWrite('messages_replace', async () => {
+    if (messageList.length === 0) {
+      await db.delete(messages).where(eq(messages.conversation_id, conversationId));
+    } else {
+      const keepIds = messageList.map((m) => m.id);
+      await db
+        .delete(messages)
+        .where(and(eq(messages.conversation_id, conversationId), notInArray(messages.id, keepIds)));
+    }
+  });
   await saveMessages(conversationId, messageList);
 }
 
 export async function loadThreads(): Promise<Thread[]> {
   if (!db) return [];
-  return instrumentQuery('chat.loadThreads', async () => {
-    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return instrumentQuery('thread_list', async () => {
+    const startedAt = nowMs();
     try {
       // Store keeps threads newest-first (createThread prepends, addMessage moves
       // to front); mirror that ordering so hydration renders the same list.
       const rows = await db.select().from(threads).orderBy(desc(threads.updated_at));
       return rows.map(fromThreadRow);
     } finally {
-      const duration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - start;
-      perfTracker.recordMetric('sqlite_query_duration_ms', duration, 'ms');
+      perfTracker.recordMetric('sqlite_query_duration_ms', Math.max(0, nowMs() - startedAt), 'ms');
     }
   });
 }
 
 export async function loadMessages(conversationId: string): Promise<Message[]> {
   if (!db) return [];
-  return instrumentQuery('chat.loadMessages', async () => {
-    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return instrumentQuery('history_load', async () => {
+    const startedAt = nowMs();
     try {
       const rows = await db
         .select()
@@ -333,8 +378,7 @@ export async function loadMessages(conversationId: string): Promise<Message[]> {
         .orderBy(asc(messages.created_at));
       return rows.map(fromMessageRow);
     } finally {
-      const duration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - start;
-      perfTracker.recordMetric('sqlite_query_duration_ms', duration, 'ms');
+      perfTracker.recordMetric('sqlite_query_duration_ms', Math.max(0, nowMs() - startedAt), 'ms');
     }
   });
 }
@@ -381,12 +425,14 @@ export async function hydrateChatFromLocalDb(): Promise<void> {
 export async function isToolMarked(messageKey: string): Promise<boolean> {
   if (!db) return false;
   try {
-    const rows = await db
-      .select({ key: executedToolMarks.message_key })
-      .from(executedToolMarks)
-      .where(eq(executedToolMarks.message_key, messageKey))
-      .limit(1);
-    return rows.length > 0;
+    return await instrumentQuery('tool_mark_check', async () => {
+      const rows = await db
+        .select({ key: executedToolMarks.message_key })
+        .from(executedToolMarks)
+        .where(eq(executedToolMarks.message_key, messageKey))
+        .limit(1);
+      return rows.length > 0;
+    });
   } catch (err) {
     console.error('[ChatRepository] Failed to check tool mark:', err);
     return false;
@@ -399,13 +445,15 @@ export async function isToolMarked(messageKey: string): Promise<boolean> {
 export async function markToolExecuted(messageKey: string): Promise<void> {
   if (!db) return;
   try {
-    await db
-      .insert(executedToolMarks)
-      .values({
-        message_key: messageKey,
-        created_at: Date.now(),
-      })
-      .onConflictDoNothing();
+    await instrumentWrite('tool_mark_save', async () => {
+      await db
+        .insert(executedToolMarks)
+        .values({
+          message_key: messageKey,
+          created_at: Date.now(),
+        })
+        .onConflictDoNothing();
+    });
   } catch (err) {
     console.error('[ChatRepository] Failed to mark tool executed:', err);
   }

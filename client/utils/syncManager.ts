@@ -4,6 +4,11 @@ import { eq, inArray, isNull, or } from 'drizzle-orm';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { markMessageSynced, hydrateChatFromLocalDb } from '../db/chatRepository';
 import { useSyncConflictStore } from '../store/useSyncConflictStore';
+import { record } from './metrics';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
+import { fetchWithTimeout } from './fetchWithTimeout';
+import { flushDailySummary } from './networkMetrics';
 
 export interface StandaloneSyncStatus {
   isSyncing: boolean;
@@ -92,6 +97,7 @@ export async function syncStandaloneDataToBackend(
       .from(messages)
       .where(or(isNull(messages.server_id), eq(messages.pending, true)));
     const unsynced = allUnsynced.filter((m: { id: string }) => !activeConflictIds.has(m.id));
+    record(METRIC_NAMES.SYNC_QUEUE_DEPTH, allUnsynced.length);
 
     if (unsynced.length === 0) {
       updateSyncStatus({
@@ -108,49 +114,53 @@ export async function syncStandaloneDataToBackend(
 
     let totalPushed = 0;
     const CHUNK_SIZE = 50;
+    const pushStartedAt = nowMs();
 
-    for (let i = 0; i < unsynced.length; i += CHUNK_SIZE) {
-      const chunk = unsynced.slice(i, i + CHUNK_SIZE);
-      const operations = chunk.map((m: (typeof unsynced)[number]) => ({
-        id: m.id,
-        type: 'message',
-        conversation_id: m.conversation_id,
-        payload: {
-          role: m.role,
-          content: m.content,
-          provider: 'android_client',
-          created_at: m.created_at,
-          origin: 'standalone',
-        },
-      }));
+    try {
+      for (let i = 0; i < unsynced.length; i += CHUNK_SIZE) {
+        const chunk = unsynced.slice(i, i + CHUNK_SIZE);
+        const operations = chunk.map((m: (typeof unsynced)[number]) => ({
+          id: m.id,
+          type: 'message',
+          conversation_id: m.conversation_id,
+          payload: {
+            role: m.role,
+            content: m.content,
+            provider: 'android_client',
+            created_at: m.created_at,
+            origin: 'standalone',
+          },
+        }));
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+        const res = await fetchWithTimeout(
+          `${normalizedApiUrl}/api/sync/push`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ operations }),
+          },
+          15000
+        );
 
-      const res = await fetch(`${normalizedApiUrl}/api/sync/push`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ operations }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
+        if (!res.ok) {
+          throw new Error(`Sync push failed with HTTP ${res.status}`);
+        }
 
-      if (!res.ok) {
-        throw new Error(`Sync push failed with HTTP ${res.status}`);
+        const data = await res.json();
+        const accepted: string[] = data.accepted || [];
+
+        if (accepted.length > 0) {
+          await Promise.all(accepted.map((opId) => markMessageSynced(opId, opId)));
+          await db.delete(operationLog).where(inArray(operationLog.id, accepted));
+        }
+        totalPushed += accepted.length;
       }
-
-      const data = await res.json();
-      const accepted: string[] = data.accepted || [];
-
-      if (accepted.length > 0) {
-        await Promise.all(accepted.map((opId) => markMessageSynced(opId, opId)));
-        await db.delete(operationLog).where(inArray(operationLog.id, accepted));
-      }
-      totalPushed += accepted.length;
+    } finally {
+      record(METRIC_NAMES.SYNC_PUSH_DURATION_MS, Math.max(0, nowMs() - pushStartedAt));
     }
 
     // Hydrate store with synced local messages
@@ -184,6 +194,23 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
     return;
   }
 
+  const pullStartedAt = nowMs();
+  try {
+    await pullRemoteChanges(apiUrl, apiKey);
+  } finally {
+    record(METRIC_NAMES.SYNC_PULL_DURATION_MS, Math.max(0, nowMs() - pullStartedAt));
+  }
+
+  const pushStartedAt = nowMs();
+  try {
+    await pushPendingOperations(apiUrl, apiKey);
+    flushDailySummary();
+  } finally {
+    record(METRIC_NAMES.SYNC_PUSH_DURATION_MS, Math.max(0, nowMs() - pushStartedAt));
+  }
+}
+
+async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> {
   // 1. Pull remote changes from backend
   // Pulling remote changes first ensures any conflicting messages with local pending
   // edits are detected and routed to the conflict resolution store BEFORE local
@@ -197,13 +224,17 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
       url += `?cursor=${encodeURIComponent(currentCursor)}`;
     }
 
-    const pullResponse = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Accept': 'application/json',
+    const pullResponse = await fetchWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Accept': 'application/json',
+        },
       },
-    });
+      15000
+    );
 
     if (!pullResponse.ok) {
       throw new Error(`Sync pull failed with status ${pullResponse.status}`);
@@ -312,7 +343,9 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
       await AsyncStorage.setItem('last_sync_cursor', currentCursor);
     }
   }
+}
 
+async function pushPendingOperations(apiUrl: string, apiKey: string): Promise<void> {
   // 2. Fetch pending MESSAGE sync operations. Device steps share the same
   // operation_log table but drain exclusively via POST /api/sync/device-steps
   // (drainDeviceStepSyncQueue) — POSTing them to /api/sync/push only earns a
@@ -321,6 +354,7 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
     .select()
     .from(operationLog)
     .where(eq(operationLog.type, 'message'));
+  record(METRIC_NAMES.SYNC_QUEUE_DEPTH, pendingOps.length);
 
   // Per-row parse with quarantine: one corrupt payload must never abort the
   // whole sync (T5, issue #253). Bad rows are deleted (dead-lettered) and
@@ -369,15 +403,19 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
   );
 
   if (pushableOps.length > 0) {
-    const pushResponse = await fetch(`${apiUrl}/api/sync/push`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
+    const pushResponse = await fetchWithTimeout(
+      `${apiUrl}/api/sync/push`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({ operations: pushableOps }),
       },
-      body: JSON.stringify({ operations: pushableOps }),
-    });
+      15000
+    );
 
     if (!pushResponse.ok) {
       throw new Error(`Sync push failed with status ${pushResponse.status}`);

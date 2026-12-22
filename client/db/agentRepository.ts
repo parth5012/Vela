@@ -3,6 +3,7 @@ import { agents, threads, AgentEntity } from './schema';
 import { eq, desc, sql } from 'drizzle-orm';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
 import {
   Agent,
   DEFAULT_AGENTS,
@@ -70,13 +71,17 @@ async function uniqueAgentId(base: string): Promise<string> {
 export async function listAgents(): Promise<Agent[]> {
   if (!db) return [];
   // Presets first, in seeded order, then user-created agents.
-  const rows = await db.select().from(agents).orderBy(desc(agents.is_preset), sql`rowid ASC`);
+  const rows = await instrumentQuery<AgentEntity[]>('agents.list', () =>
+    db.select().from(agents).orderBy(desc(agents.is_preset), sql`rowid ASC`)
+  );
   return rows.map(toAgent);
 }
 
 export async function getAgent(id: string): Promise<Agent | null> {
   if (!db) return null;
-  const rows = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
+  const rows = await instrumentQuery<AgentEntity[]>('agents.get', () =>
+    db.select().from(agents).where(eq(agents.id, id)).limit(1)
+  );
   return rows.length > 0 ? toAgent(rows[0]) : null;
 }
 
@@ -98,18 +103,20 @@ export async function insertAgent(input: AgentInput): Promise<Agent | null> {
   if (await getAgent(id)) return null;
 
   const now = new Date().toISOString();
-  await db.insert(agents).values({
-    id,
-    name,
-    description: input.description ?? null,
-    icon: input.icon ?? DEFAULT_AGENTS.find((agent) => agent.id === id)?.icon ?? '🤖',
-    system_prompt: input.system_prompt ?? '',
-    compact_prompt_instructions: input.compact_prompt_instructions ?? null,
-    model: input.model ?? null,
-    is_preset: input.is_preset ?? false,
-    created_at: now,
-    updated_at: now,
-  });
+  await instrumentWrite('agents.insert', () =>
+    db.insert(agents).values({
+      id,
+      name,
+      description: input.description ?? null,
+      icon: input.icon ?? DEFAULT_AGENTS.find((agent) => agent.id === id)?.icon ?? '🤖',
+      system_prompt: input.system_prompt ?? '',
+      compact_prompt_instructions: input.compact_prompt_instructions ?? null,
+      model: input.model ?? null,
+      is_preset: input.is_preset ?? false,
+      created_at: now,
+      updated_at: now,
+    })
+  );
   await refreshAgents();
   return getAgent(id);
 }
@@ -130,7 +137,9 @@ export async function updateAgent(id: string, patch: Partial<AgentInput>): Promi
   if (patch.model !== undefined) set.model = patch.model;
   if (patch.is_preset !== undefined) set.is_preset = patch.is_preset;
 
-  await db.update(agents).set(set).where(eq(agents.id, id));
+  await instrumentWrite('agents.update', () =>
+    db.update(agents).set(set).where(eq(agents.id, id))
+  );
   await refreshAgents();
   return getAgent(id);
 }
@@ -159,8 +168,10 @@ export async function deleteAgent(id: string): Promise<boolean> {
   }
   if (target !== config.defaultAgent) config.setDefaultAgent(target);
 
-  await db.update(threads).set({ agent: target }).where(eq(threads.agent, id));
-  await db.delete(agents).where(eq(agents.id, id));
+  await instrumentWrite('agents.delete', async () => {
+    await db.update(threads).set({ agent: target }).where(eq(threads.agent, id));
+    await db.delete(agents).where(eq(agents.id, id));
+  });
   // Keep the in-memory store in sync with the re-point above. Otherwise the
   // next addMessage -> saveThread would write the stale, now-deleted agent id
   // back into SQLite and resurrect it.
@@ -181,18 +192,20 @@ export async function duplicateAgent(id: string): Promise<Agent | null> {
 
   const now = new Date().toISOString();
   const newId = await uniqueAgentId(slugifyAgentId(`${source.name} copy`));
-  await db.insert(agents).values({
-    id: newId,
-    name: `${source.name} copy`,
-    description: source.description ?? null,
-    icon: source.icon || '🤖',
-    system_prompt: source.system_prompt ?? '',
-    compact_prompt_instructions: source.compact_prompt_instructions ?? null,
-    model: source.model ?? null,
-    is_preset: false,
-    created_at: now,
-    updated_at: now,
-  });
+  await instrumentWrite('agents.duplicate', () =>
+    db.insert(agents).values({
+      id: newId,
+      name: `${source.name} copy`,
+      description: source.description ?? null,
+      icon: source.icon || '🤖',
+      system_prompt: source.system_prompt ?? '',
+      compact_prompt_instructions: source.compact_prompt_instructions ?? null,
+      model: source.model ?? null,
+      is_preset: false,
+      created_at: now,
+      updated_at: now,
+    })
+  );
   await refreshAgents();
   return getAgent(newId);
 }
@@ -213,22 +226,24 @@ async function upsertAgentRow(agent: Agent): Promise<void> {
     created_at: now,
     updated_at: now,
   };
-  await db
-    .insert(agents)
-    .values(row)
-    .onConflictDoUpdate({
-      target: agents.id,
-      set: {
-        name: row.name,
-        description: row.description,
-        icon: row.icon,
-        system_prompt: row.system_prompt,
-        compact_prompt_instructions: row.compact_prompt_instructions,
-        model: row.model,
-        is_preset: row.is_preset,
-        updated_at: row.updated_at,
-      },
-    });
+  await instrumentWrite('agents.upsert', () =>
+    db
+      .insert(agents)
+      .values(row)
+      .onConflictDoUpdate({
+        target: agents.id,
+        set: {
+          name: row.name,
+          description: row.description,
+          icon: row.icon,
+          system_prompt: row.system_prompt,
+          compact_prompt_instructions: row.compact_prompt_instructions,
+          model: row.model,
+          is_preset: row.is_preset,
+          updated_at: row.updated_at,
+        },
+      })
+  );
 }
 
 /**

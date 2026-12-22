@@ -171,4 +171,17 @@ export const executedToolMarks = sqliteTable('executed_tool_marks', {
 export type ExecutedToolMarkEntity = typeof executedToolMarks.$inferSelect;
 export type InsertExecutedToolMarkEntity = typeof executedToolMarks.$inferInsert;
 
+export const messageMetrics = sqliteTable('message_metrics', {
+  message_id: text('message_id')
+    .primaryKey()
+    .references(() => messages.id, { onDelete: 'cascade' }),
+  conversation_id: text('conversation_id').notNull(),
+  turn_id: text('turn_id'),
+  engine: text('engine').notNull(),
+  created_at: integer('created_at').notNull(),
+  data: text('data').notNull(),
+});
+
+export type MessageMetricEntity = typeof messageMetrics.$inferSelect;
+export type NewMessageMetricEntity = typeof messageMetrics.$inferInsert;
 

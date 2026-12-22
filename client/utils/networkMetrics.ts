@@ -1,12 +1,10 @@
-/**
- * Per-endpoint network request metrics (WF-499-07 / #506).
- */
-
 import { counter, record, snapshot, type MetricsSnapshot } from './metrics';
-import { nowMs } from '../utils/monotonicClock';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
 
 export const NETWORK_ENDPOINTS = ['health', 'threads', 'messages', 'tasks', 'sync', 'other'] as const;
 export type NetworkEndpoint = (typeof NETWORK_ENDPOINTS)[number];
+export type HttpStatusBucket = '2xx' | '3xx' | '4xx' | '5xx';
 
 const KEYWORDS: ReadonlyArray<{ key: NetworkEndpoint; needle: string }> = [
   { key: 'health', needle: 'health' },
@@ -16,11 +14,14 @@ const KEYWORDS: ReadonlyArray<{ key: NetworkEndpoint; needle: string }> = [
   { key: 'sync', needle: 'sync' },
 ];
 
-
 function urlPath(url: unknown): string {
   try {
-    if (url instanceof Request) return new URL(url.url).pathname;
-    if (url instanceof URL) return url.pathname;
+    if (typeof Request !== 'undefined' && url instanceof Request) {
+      return new URL(url.url).pathname;
+    }
+    if (typeof URL !== 'undefined' && url instanceof URL) {
+      return url.pathname;
+    }
     const str = String(url);
     try {
       return new URL(str).pathname;
@@ -58,19 +59,82 @@ export function errorsMetricName(endpoint: NetworkEndpoint | string): string {
   return `net.${endpoint}.errors`;
 }
 
-export type FetchLike = (input: any, init?: any) => Promise<any>;
+export function statusMetricName(endpoint: NetworkEndpoint | string, bucket: HttpStatusBucket): string {
+  return `net.${endpoint}.status_${bucket}`;
+}
+
+export type FetchLike<TResponse = Response> = (
+  input: RequestInfo | URL | string,
+  init?: RequestInit
+) => Promise<TResponse>;
 
 export interface InstrumentFetchOptions {
   classify?: (url: unknown) => string;
 }
 
-export function instrumentFetch(fetchImpl: FetchLike, options?: InstrumentFetchOptions): FetchLike {
+function resolveStatusBucket(status: number): HttpStatusBucket | null {
+  if (status >= 200 && status < 300) return '2xx';
+  if (status >= 300 && status < 400) return '3xx';
+  if (status >= 400 && status < 500) return '4xx';
+  if (status >= 500 && status < 600) return '5xx';
+  return null;
+}
+
+function extractUrlInput(input: RequestInfo | URL | string): string {
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    return input.url;
+  }
+  if (typeof URL !== 'undefined' && input instanceof URL) {
+    return input.href;
+  }
+  return String(input);
+}
+
+function recordStatusBucket(endpoint: string, bucket: HttpStatusBucket): void {
+  if (bucket === '2xx') counter(`net.${endpoint}.status_2xx`).inc();
+  else if (bucket === '3xx') counter(`net.${endpoint}.status_3xx`).inc();
+  else if (bucket === '4xx') counter(`net.${endpoint}.status_4xx`).inc();
+  else counter(`net.${endpoint}.status_5xx`).inc();
+}
+
+function recordOutcome(
+  endpoint: string,
+  duration: number,
+  response: unknown,
+  thrown: unknown
+): void {
+  counter(`net.${endpoint}.count`).inc();
+  record(`net.${endpoint}.duration`, duration);
+
+  const respObj =
+    response !== null && response !== undefined && typeof response === 'object'
+      ? (response as { ok?: unknown; status?: unknown })
+      : null;
+
+  const status = typeof respObj?.status === 'number' ? respObj.status : null;
+  if (status !== null) {
+    const bucket = resolveStatusBucket(status);
+    if (bucket !== null) {
+      recordStatusBucket(endpoint, bucket);
+    }
+  }
+
+  const okFailed = respObj?.ok === false;
+  const statusFailed = status !== null && (status < 200 || status >= 300);
+  if (thrown !== null || okFailed || statusFailed) {
+    counter(`net.${endpoint}.errors`).inc();
+  }
+}
+
+export function instrumentFetch<TResponse = Response>(
+  fetchImpl: FetchLike<TResponse>,
+  options?: InstrumentFetchOptions
+): FetchLike<TResponse> {
   const classify = options?.classify ?? classifyEndpoint;
-  return async (input: any, init?: any) => {
-    const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
-    const endpoint = classify(url);
+  return async (input: RequestInfo | URL | string, init?: RequestInit) => {
+    const endpoint = classify(extractUrlInput(input));
     const startedAt = nowMs();
-    let response: any = null;
+    let response: TResponse | undefined;
     let thrown: unknown = null;
     try {
       response = await fetchImpl(input, init);
@@ -78,25 +142,13 @@ export function instrumentFetch(fetchImpl: FetchLike, options?: InstrumentFetchO
       thrown = err;
     }
     const duration = Math.max(0, nowMs() - startedAt);
-
-    counter(countMetricName(endpoint)).inc();
-    record(durationMetricName(endpoint), duration);
-
-    const okFailed = response !== null && response !== undefined && response.ok === false;
-    const statusFailed =
-      response !== null && response !== undefined && typeof response.status === 'number'
-        ? response.status < 200 || response.status >= 300
-        : false;
-    if (thrown !== null || okFailed || statusFailed) {
-      counter(errorsMetricName(endpoint)).inc();
-    }
-
+    recordOutcome(endpoint, duration, response, thrown);
     if (thrown !== null) throw thrown;
-    return response;
+    return response as TResponse;
   };
 }
 
-export const NET_DAILY_SUMMARY_METRIC = 'net.daily_summary';
+export const NET_DAILY_SUMMARY_METRIC = METRIC_NAMES.NET_DAILY_SUMMARY;
 
 export interface DailySummary {
   endpoints: Record<string, { count: number; errors: number }>;
@@ -104,7 +156,7 @@ export interface DailySummary {
   totalErrors: number;
 }
 
-export function flushDailySummary(snap?: MetricsSnapshot): DailySummary {
+export function getNetworkSummary(snap?: MetricsSnapshot): DailySummary {
   const snapshot_ = snap ?? snapshot();
   const endpoints: Record<string, { count: number; errors: number }> = {};
   let totalRequests = 0;
@@ -118,6 +170,13 @@ export function flushDailySummary(snap?: MetricsSnapshot): DailySummary {
     totalErrors += e;
   }
 
-  counter(NET_DAILY_SUMMARY_METRIC).inc(totalRequests);
   return { endpoints, totalRequests, totalErrors };
+}
+
+export function flushDailySummary(snap?: MetricsSnapshot): DailySummary {
+  const summary = getNetworkSummary(snap);
+  const alreadyReported = (snap ?? snapshot()).counters[NET_DAILY_SUMMARY_METRIC] ?? 0;
+  const delta = Math.max(0, summary.totalRequests - alreadyReported);
+  counter(NET_DAILY_SUMMARY_METRIC).inc(delta);
+  return summary;
 }

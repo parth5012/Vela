@@ -23,6 +23,22 @@ export const DEFAULT_MIN_STORAGE_FREE_BYTES = 3 * BYTES_PER_GB;
 const MIN_RAM_FLOOR_GB = DEFAULT_RAM_FLOOR_BYTES / BYTES_PER_GB;
 const MIN_STORAGE_FLOOR_GB = DEFAULT_MIN_STORAGE_FREE_BYTES / BYTES_PER_GB;
 
+export function sanitizeModelFilename(filename: string): string {
+  if (typeof filename !== 'string') {
+    throw new Error('Invalid model filename');
+  }
+  const trimmed = filename.trim();
+  if (!trimmed || trimmed.includes('..')) {
+    throw new Error('Invalid model filename: path traversal is not allowed');
+  }
+  const baseName = trimmed.split(/[\\/]/).pop() ?? '';
+  const sanitized = baseName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!sanitized || sanitized === '.' || sanitized.includes('..')) {
+    throw new Error('Invalid model filename');
+  }
+  return sanitized;
+}
+
 export type DeviceCapabilityStatus = 'OK' | 'DEGRADED' | 'UNSUPPORTED';
 
 export interface DeviceCapabilityOptions {
@@ -288,6 +304,16 @@ export async function fetchRemoteModelConfig(
       const isValidSize = typeof data?.sizeBytes === 'number' && data.sizeBytes > 0;
       const isValidFormat = ['litertlm', 'task', 'gguf', 'cact'].includes(data?.format);
       const isValidModelId = typeof data?.modelId === 'string' && data.modelId.trim().length > 0;
+      const candidateFilename =
+        typeof data?.filename === 'string' && data.filename.trim().length > 0
+          ? data.filename
+          : `${data?.modelId}.${data?.format}`;
+      const isValidFilename =
+        typeof candidateFilename === 'string' &&
+        candidateFilename.trim().length > 0 &&
+        !candidateFilename.includes('/') &&
+        !candidateFilename.includes('\\') &&
+        !candidateFilename.includes('..');
       const isValidRamFloor =
         data?.minRamGb === undefined ||
         data?.minRamGb === null ||
@@ -303,6 +329,7 @@ export async function fetchRemoteModelConfig(
         isValidSize &&
         isValidHex64 &&
         isValidFormat &&
+        isValidFilename &&
         isValidRamFloor &&
         isValidStorageFloor
       ) {
@@ -310,7 +337,7 @@ export async function fetchRemoteModelConfig(
           modelId: data.modelId,
           name: data.name || data.modelId,
           downloadUrl: data.downloadUrl,
-          filename: data.filename || `${data.modelId}.${data.format}`,
+          filename: sanitizeModelFilename(candidateFilename),
           format: data.format,
           sizeBytes: data.sizeBytes,
           sha256: data.sha256,
@@ -668,9 +695,10 @@ export class ResumableModelDownloader {
 
   constructor(options: ResumableDownloaderOptions) {
     this.config = options.modelConfig;
+    const safeFilename = sanitizeModelFilename(this.config.filename);
     this.destinationUri =
       options.destinationUri ??
-      `${FileSystem.documentDirectory ?? '/data/models/'}${this.config.filename}`;
+      `${FileSystem.documentDirectory ?? '/data/models/'}${safeFilename}`;
     this.onProgress = options.onProgress;
     this.storage = options.storage ?? AsyncStorage;
     this.createDownloadResumableFn =

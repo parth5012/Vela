@@ -153,4 +153,41 @@ describe('drizzle migration bundle (#147)', () => {
       expect(tables).toContain(expected);
     }
   });
+
+  it('includes 0010_message_metrics in journal and migrations bundle with cascade FK and index', () => {
+    const entry = journal.entries.find((e) => e.tag === '0010_message_metrics');
+    expect(entry).toBeDefined();
+    expect(entry?.idx).toBe(10);
+
+    const sql = config.migrations.m0010;
+    expect(sql).toBeDefined();
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS message_metrics');
+    expect(sql).toContain('PRIMARY KEY');
+    expect(sql).toMatch(/FOREIGN KEY\s*\(\s*message_id\s*\)\s*REFERENCES\s+messages\s*\(\s*id\s*\)\s*ON DELETE CASCADE/i);
+    expect(sql).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_message_metrics_conv_created ON message_metrics(conversation_id, created_at DESC)'
+    );
+
+    const statements = sql
+      .split('--> statement-breakpoint')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    expect(statements).toHaveLength(2);
+    for (const stmt of statements) {
+      expect(stmt.replace(/--[^\n]*/g, '').trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it('never adds a NOT NULL column without DEFAULT in any ALTER TABLE migration', () => {
+    for (const entry of journal.entries) {
+      const key = `m${entry.idx.toString().padStart(4, '0')}`;
+      const query = config.migrations[key];
+      const statements = query.split('--> statement-breakpoint').map((s) => s.trim());
+      for (const stmt of statements) {
+        if (/^ALTER\s+TABLE\s+.+\s+ADD\s+/i.test(stmt) && /\bNOT\s+NULL\b/i.test(stmt)) {
+          expect(stmt).toMatch(/\bDEFAULT\b/i);
+        }
+      }
+    }
+  });
 });

@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useConfigStore } from './useConfigStore';
+import { clearAllTurnMetrics, clearTurnMetricsForThread } from './useTurnMetricsStore';
 import { initializeDatabase } from '../db/client';
 import {
   saveThread,
@@ -193,6 +194,7 @@ export const useChatStore = create<ChatState>()(
             delete nextMessages[id];
             return { threads: nextThreads, activeThreadId: nextActive, messages: nextMessages };
           });
+          clearTurnMetricsForThread(id);
           deleteThreadLocal(id).catch(() => {});
         };
 
@@ -446,6 +448,7 @@ export const useChatStore = create<ChatState>()(
           delete persistDebounceTimers[id];
         });
         set({ threads: [], activeThreadId: null, messages: {}, streamingThreadIds: new Set() });
+        clearAllTurnMetrics();
         clearChatLocal().catch(() => {});
       },
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
@@ -541,6 +544,7 @@ export const useChatStore = create<ChatState>()(
         });
 
         const truncated = useChatStore.getState().messages[threadId] || [];
+        clearTurnMetricsForThread(threadId, new Set(truncated.map((m) => m.id)));
         replaceThreadMessages(threadId, truncated).catch(() => {});
       },
     }),

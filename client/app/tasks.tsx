@@ -17,6 +17,7 @@ import { useAgents } from '../hooks/useAgents';
 import { useConfigStore } from '../store/useConfigStore';
 import { styles } from '../styles/tasksStyles';
 import { generateUuidV4 } from '../utils/uuid';
+import { formatDurationMs } from '../utils/metricsFormat';
 
 const RECENT_RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RETENTION_OPTIONS = [10, 20, 50, 100] as const;
@@ -657,6 +658,11 @@ export default function TasksScreen() {
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
                   🌐 {task.connection_mode || 'default'}
                 </Text>
+                {latestRunsByTask[task.id]?.completed_at ? (
+                  <Text style={[styles.metaText, { color: colors.textMuted, fontVariant: ['tabular-nums'] }]}>
+                    {`${latestRunsByTask[task.id].status === 'failed' ? 'Failed after' : 'Ran in'} ${formatDurationMs(Math.max(0, (latestRunsByTask[task.id].completed_at ?? 0) - latestRunsByTask[task.id].started_at))}`}
+                  </Text>
+                ) : null}
               </View>
 
               <View style={styles.cardActions}>
@@ -1007,8 +1013,8 @@ export default function TasksScreen() {
                         })()}
                       </View>
                       {run.completed_at ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 8 }}>
-                          Duration: {Math.round((run.completed_at - run.started_at) / 1000)} seconds
+                        <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 8, fontVariant: ['tabular-nums'] }}>
+                          {`Duration: ${formatDurationMs(Math.max(0, run.completed_at - run.started_at))}`}
                         </Text>
                       ) : null}
                       {run.output ? (
