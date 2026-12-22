@@ -36,6 +36,7 @@ const GROUPS: CategoryGroup[] = [
     title: 'Agent',
     rows: [
       { icon: '🤖', label: 'Agent Prompt', hint: 'Agent, model, temperature, system prompt', route: '/settings/agent' },
+      { icon: '🧩', label: 'Plugins', hint: 'Browse and install plugin packs', route: '/settings/plugins' },
       { icon: '🛡️', label: 'Device Agent Permissions', hint: 'Auto/Ask/Block safety settings', route: '/settings/device-agent' }
     ]
   },

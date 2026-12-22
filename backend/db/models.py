@@ -229,6 +229,50 @@ class PendingClientMailbox(Base):
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
 
+class Plugin(Base):
+    """Catalog metadata for an available Vela plugin."""
+
+    __tablename__ = "plugins"
+
+    id = Column(String(120), primary_key=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, default="", nullable=False)
+    author = Column(String(120), default="Vela", nullable=False)
+    latest_version = Column(String(64), nullable=False)
+    capabilities = Column(JSON, default=list, nullable=False)
+    permissions = Column(JSON, default=list, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
+class PluginVersion(Base):
+    """Immutable manifest snapshot for a specific plugin version."""
+
+    __tablename__ = "plugin_versions"
+    __table_args__ = (UniqueConstraint("plugin_id", "version", name="uq_plugin_versions_plugin_version"),)
+
+    id = Column(String(200), primary_key=True)
+    plugin_id = Column(String(120), ForeignKey("plugins.id", ondelete="CASCADE"), nullable=False, index=True)
+    version = Column(String(64), nullable=False)
+    min_app_version = Column(String(64), default="1.0.0", nullable=False)
+    sha256 = Column(String(128), nullable=False)
+    manifest_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class InstalledPlugin(Base):
+    """Per-instance installed plugin record and active manifest payload."""
+
+    __tablename__ = "installed_plugins"
+
+    plugin_id = Column(String(120), ForeignKey("plugins.id", ondelete="CASCADE"), primary_key=True)
+    version = Column(String(64), nullable=False)
+    manifest_json = Column(JSON, nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    installed_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
 class PluginStarter(Base):
     """One installed starter card, owned by the plugin that declared it."""
 
@@ -242,4 +286,3 @@ class PluginStarter(Base):
     position = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
-

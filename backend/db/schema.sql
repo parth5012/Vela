@@ -164,6 +164,40 @@ CREATE TABLE IF NOT EXISTS chat_attachments (
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_thread_id ON chat_attachments(thread_id);
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_message_id ON chat_attachments(message_id);
 
+CREATE TABLE IF NOT EXISTS plugins (
+    id VARCHAR(120) PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    description TEXT DEFAULT '' NOT NULL,
+    author VARCHAR(120) DEFAULT 'Vela' NOT NULL,
+    latest_version VARCHAR(64) NOT NULL,
+    capabilities JSONB DEFAULT '[]'::jsonb NOT NULL,
+    permissions JSONB DEFAULT '[]'::jsonb NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plugin_versions (
+    id VARCHAR(200) PRIMARY KEY,
+    plugin_id VARCHAR(120) REFERENCES plugins(id) ON DELETE CASCADE NOT NULL,
+    version VARCHAR(64) NOT NULL,
+    min_app_version VARCHAR(64) DEFAULT '1.0.0' NOT NULL,
+    sha256 VARCHAR(128) NOT NULL,
+    manifest_json JSONB NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT uq_plugin_versions_plugin_version UNIQUE (plugin_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_versions_plugin_id ON plugin_versions(plugin_id);
+
+CREATE TABLE IF NOT EXISTS installed_plugins (
+    plugin_id VARCHAR(120) REFERENCES plugins(id) ON DELETE CASCADE PRIMARY KEY,
+    version VARCHAR(64) NOT NULL,
+    manifest_json JSONB NOT NULL,
+    enabled BOOLEAN DEFAULT TRUE NOT NULL,
+    installed_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS plugin_starters (
     plugin_id VARCHAR(100) NOT NULL,
     card_id VARCHAR(100) NOT NULL,

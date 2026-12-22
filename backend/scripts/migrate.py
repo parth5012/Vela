@@ -182,6 +182,8 @@ def run_migrations():
     else:
         print("  'check_ins' exists.")
 
+    migrate_plugin_tables(engine)
+
     # Verification
     inspector = inspect(engine)
     final_tables = set(inspector.get_table_names())
@@ -262,6 +264,19 @@ def migrate_chat_ids_bigint(engine):
     else:
         print("  'conversations' chat-ID widen applied.")
     return widened
+
+
+def migrate_plugin_tables(db_engine):
+    """Ensure plugins, plugin_versions, and installed_plugins tables exist."""
+    from db.models import Base as models_base
+
+    table_names = ("plugins", "plugin_versions", "installed_plugins")
+    plugin_tables = [
+        models_base.metadata.tables[name]
+        for name in table_names
+        if name in models_base.metadata.tables
+    ]
+    models_base.metadata.create_all(bind=db_engine, tables=plugin_tables)
 
 
 def ensure_hot_path_indexes(engine):

@@ -40,6 +40,9 @@ SQLITE_SAFE_TABLES = [
     "check_ins",
     "pending_client_mailbox",
     "chat_attachments",
+    "plugins",
+    "plugin_versions",
+    "installed_plugins",
     "plugin_starters",
 ]
 

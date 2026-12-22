@@ -14,7 +14,11 @@ from typing import Any
 
 import httpx
 
-from plugins.manifest import BUNDLED_CATALOG_PATH, PluginManifest, load_manifest
+from plugins.manifest import (
+    BUNDLED_CATALOG_PATH,
+    load_manifest,
+)
+from plugins.manifest import StarterPluginManifest as PluginManifest
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
