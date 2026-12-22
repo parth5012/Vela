@@ -24,6 +24,7 @@ import {
 } from '../../utils/metricsFormat';
 import { NETWORK_ENDPOINTS, type DailySummary } from '../../utils/networkMetrics';
 import type { LastHealthProbe } from '../../store/useOfflineStore';
+import { TURN_METRICS_DB_RETENTION } from '../../store/useTurnMetricsStore';
 import type { ChatTurnMetrics } from '../../utils/chatTurnMetrics';
 import { getStatusTones, isDarkTheme } from '../../utils/theme';
 
@@ -492,14 +493,19 @@ export function RecentResponsesCard({
           No responses recorded yet. Send a message to start tracking.
         </Text>
       ) : (
-        recentTurns.map((turn, idx) => (
-          <TurnMetricRow
-            key={turn.messageId}
-            turn={turn}
-            isLast={idx === recentTurns.length - 1}
-            detailLevel={detailLevel}
-          />
-        ))
+        <>
+          <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+            {`Keeping the newest ${TURN_METRICS_DB_RETENTION} responses.`}
+          </Text>
+          {recentTurns.map((turn, idx) => (
+            <TurnMetricRow
+              key={turn.messageId}
+              turn={turn}
+              isLast={idx === recentTurns.length - 1}
+              detailLevel={detailLevel}
+            />
+          ))}
+        </>
       )}
     </Card>
   );

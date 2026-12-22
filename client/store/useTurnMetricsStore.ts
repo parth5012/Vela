@@ -4,6 +4,8 @@ type TurnMetricsWithCreatedAt = ChatTurnMetrics & { createdAt?: number };
 
 const MAX_CACHED_RECENT_TURNS = 100;
 
+export const TURN_METRICS_DB_RETENTION = 500;
+
 function compareTurnMetricsDesc(
   a: TurnMetricsWithCreatedAt,
   b: TurnMetricsWithCreatedAt

@@ -55,7 +55,7 @@ import { DURATIONS, EASING } from '../utils/motion';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import PerformanceHud from '../components/perf/PerformanceHud';
 import { useActiveStreamStore } from '../store/useActiveStreamStore';
-import { seedTurnMetrics } from '../store/useTurnMetricsStore';
+import { seedTurnMetrics, TURN_METRICS_DB_RETENTION } from '../store/useTurnMetricsStore';
 import {
   loadRecentTurnMetrics,
   pruneTurnMetrics,
@@ -190,7 +190,7 @@ export default function RootLayout() {
   useEffect(() => {
     const unregister = registerTurnSettledListener((_threadId, metrics) => {
       void saveTurnMetrics(metrics)
-        .then(() => pruneTurnMetrics(500))
+        .then(() => pruneTurnMetrics(TURN_METRICS_DB_RETENTION))
         .catch(() => {});
     });
     const appStateSub = AppState.addEventListener('change', (nextState) => {

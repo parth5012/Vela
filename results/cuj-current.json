@@ -1,10 +1,10 @@
 {
   "version": "1.0.0",
-  "timestamp": "2026-12-22T07:36:51.629Z",
+  "timestamp": "2026-12-22T08:23:02.612Z",
   "platform": "mobile-android",
   "metrics": {
     "cold_start_to_typeable_ms": {
-      "value": 0,
+      "value": 1,
       "unit": "ms",
       "lower_is_better": true,
       "target": 400,
@@ -13,7 +13,7 @@
       "description": "Process launch & store rehydration to interactive text input (Target: < 400 ms headless, < 1200 ms native)"
     },
     "send_to_bubble_ms": {
-      "value": 0,
+      "value": 0.33,
       "unit": "ms",
       "lower_is_better": true,
       "target": 4,
@@ -22,7 +22,7 @@
       "description": "Synchronous send action dispatch to optimistic state commit (Target: < 4.0 ms headless, < 16.6 ms native)"
     },
     "stream_100_token_settle_ms": {
-      "value": 3.67,
+      "value": 11.33,
       "unit": "ms",
       "lower_is_better": true,
       "target": 20,

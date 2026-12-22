@@ -69,23 +69,25 @@ export async function saveTurnMetrics(metrics: ChatTurnMetrics): Promise<void> {
     try {
       await upsertTurnMetricsRow(row);
     } catch (err) {
-      if (!isForeignKeyConstraintError(err)) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      await flushWalWrites?.();
-      try {
-        await upsertTurnMetricsRow(row);
-      } catch (retryErr) {
-        if (!isForeignKeyConstraintError(retryErr)) {
-          throw retryErr;
+      let lastErr: unknown = err;
+      for (let attempt = 1; attempt <= 3 && isForeignKeyConstraintError(lastErr); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
+        await flushWalWrites?.();
+        try {
+          await upsertTurnMetricsRow(row);
+          return;
+        } catch (retryErr) {
+          lastErr = retryErr;
         }
-        console.warn(
-          '[messageMetricsRepository] Skipping turn metrics save; parent message missing:',
-          metrics.messageId,
-          retryErr
-        );
       }
+      if (!isForeignKeyConstraintError(lastErr)) {
+        throw lastErr;
+      }
+      console.warn(
+        '[messageMetricsRepository] Skipping turn metrics save; parent message missing:',
+        metrics.messageId,
+        lastErr
+      );
     }
   });
 }
