@@ -12,8 +12,11 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from utils import config, env_keys
+from utils.logger import get_logger
 
 load_dotenv(encoding="utf-8")
+
+logger = get_logger("VelaDBSession")
 
 DATABASE_URL = config.get(env_keys.DATABASE_URL)
 IS_TESTING = "pytest" in sys.modules or "unittest" in sys.modules or config.get(env_keys.PYTEST_CURRENT_TEST) is not None
@@ -30,6 +33,7 @@ if not DATABASE_URL:
 SQLITE_SAFE_TABLES = [
     "conversations",
     "oauth_tokens",
+    "owner_oauth_tokens",
     "experiences",
     "system_prompt_fragments",
     "skills_registry",
@@ -80,7 +84,7 @@ else:
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
-def ensure_prod_schema(db_engine=None):
+def ensure_prod_schema(db_engine=None, raise_on_error: bool = False):
     """Idempotent prod DDL guard (wayfinder T8).
 
     DDL CHOICE: ``Base.metadata.create_all`` (check_first=True), NOT Alembic.
@@ -95,8 +99,11 @@ def ensure_prod_schema(db_engine=None):
     On Postgres this also ensures the ``vector``/``pgcrypto`` extensions
     (needed by ``memory_vectors.embedding`` and ``gen_random_uuid()``
     defaults) before creating tables. On SQLite only ``SQLITE_SAFE_TABLES``
-    are created (pgvector has no SQLite DDL). Never raises: boot must not
-    fail on the DDL guard — per-block migrations log and continue.
+    are created (pgvector has no SQLite DDL). With the default
+    ``raise_on_error=False`` it never raises: boot must not fail on the DDL
+    guard, so failures are logged at error level and per-block migrations
+    continue. ``scripts/migrate.py`` passes ``raise_on_error=True`` to
+    surface divergence instead of hiding it.
     """
     from sqlalchemy import text as _text
 
@@ -129,8 +136,10 @@ def ensure_prod_schema(db_engine=None):
                     conn.execute(_text(ddl))
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.error("Failed to ensure prod schema: %s", exc)
+        if raise_on_error:
+            raise
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

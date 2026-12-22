@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
-from utils.auth_gate import AUTH_REQUIRED, GLOBAL_OAUTH_CONVERSATION_ID, ensure_google_auth
+from utils.auth_gate import AUTH_REQUIRED, ensure_google_auth
 from utils.helpers import to_naive_utc
 
 # ---------------------------------------------------------------------------
@@ -22,9 +22,9 @@ def make_env_patch(env_vars: dict | None = None):
 
 
 def make_db(tokens: dict | None = None):
-    """Return a MagicMock db with optional token data."""
+    """Return a MagicMock db with optional Owner token data."""
     db = MagicMock()
-    db.get_oauth_tokens.return_value = tokens
+    db.get_owner_oauth_tokens.return_value = tokens
     return db
 
 
@@ -44,7 +44,7 @@ def make_creds_mock(expired: bool = False, has_refresh: bool = True):
 # ---------------------------------------------------------------------------
 
 def test_no_tokens_returns_auth_required():
-    """When get_oauth_tokens returns None, the gate returns AUTH_REQUIRED."""
+    """When get_owner_oauth_tokens returns None, the gate returns AUTH_REQUIRED."""
     db = make_db(tokens=None)
 
     result = ensure_google_auth("conv-123", db)
@@ -76,7 +76,7 @@ def test_valid_tokens_returns_credentials():
 
     assert result is not AUTH_REQUIRED
     assert result is dummy_creds
-    db.get_oauth_tokens.assert_called_once_with(GLOBAL_OAUTH_CONVERSATION_ID, "google")
+    db.get_owner_oauth_tokens.assert_called_once_with("google")
     mock_creds.assert_called_once()
 
 
@@ -103,9 +103,8 @@ def test_expired_tokens_refreshes_and_persists():
     assert result is refreshed_creds
     # Verify refresh was called
     refreshed_creds.refresh.assert_called_once_with(mock_request.return_value)
-    # Verify tokens were persisted back
-    db.store_oauth_tokens.assert_called_once_with(
-        GLOBAL_OAUTH_CONVERSATION_ID,
+    # Verify tokens were persisted back to the Owner row
+    db.store_owner_oauth_tokens.assert_called_once_with(
         "google",
         {
             "access_token": "at-updated-xyz",
@@ -160,36 +159,25 @@ def test_refresh_exception_returns_auth_required():
 
 
 # ---------------------------------------------------------------------------
-# Tests — storage key unification & defensive migration (finding-012)
+# Tests — Owner-scoped storage (no conversation identity)
 # ---------------------------------------------------------------------------
 
-def test_legacy_global_token_defensive_migration():
-    """Defensive migration: stray rows keyed 'global' are copied to GLOBAL_OAUTH_CONVERSATION_ID."""
-    token_data = {
-        "access_token": "at-legacy",
-        "refresh_token": "rt-legacy",
-        "expiry": "2027-12-31T23:59:59Z",
-    }
+def test_auth_gate_ignores_conversation_scoped_tokens():
+    """Only the Owner row is read; legacy conversation-scoped rows are not consulted."""
     db = MagicMock()
-    def _mock_get_oauth_tokens(conv_id, provider):
-        if conv_id == "global":
-            return token_data
-        return None
-    db.get_oauth_tokens.side_effect = _mock_get_oauth_tokens
-    dummy_creds = MagicMock(expired=False)
+    db.get_owner_oauth_tokens.return_value = None
+    db.get_oauth_tokens.return_value = {"access_token": "at-legacy"}
 
-    with make_env_patch(), \
-         patch("utils.auth_gate.Credentials", return_value=dummy_creds):
+    with make_env_patch():
         result = ensure_google_auth("conv-new", db)
 
-    assert result is dummy_creds
-    db.store_oauth_tokens.assert_called_once_with(
-        GLOBAL_OAUTH_CONVERSATION_ID, "google", token_data
-    )
+    assert result is AUTH_REQUIRED
+    db.get_owner_oauth_tokens.assert_called_once_with("google")
+    db.get_oauth_tokens.assert_not_called()
 
 
-def test_google_drive_resolves_global_oauth_conversation_tokens():
-    """Google Drive credentials lookup falls back to GLOBAL_OAUTH_CONVERSATION_ID."""
+def test_google_drive_resolves_owner_oauth_tokens():
+    """Google Drive credentials lookup reads the Owner-scoped row."""
     from utils.google_drive import get_google_credentials
     token_data = {
         "access_token": "at-drive",
@@ -197,11 +185,7 @@ def test_google_drive_resolves_global_oauth_conversation_tokens():
         "expiry": "2027-12-31T23:59:59Z",
     }
     db = MagicMock()
-    def _mock_get_oauth_tokens(conv_id, provider):
-        if conv_id == GLOBAL_OAUTH_CONVERSATION_ID:
-            return token_data
-        return None
-    db.get_oauth_tokens.side_effect = _mock_get_oauth_tokens
+    db.get_owner_oauth_tokens.return_value = token_data
     dummy_creds = MagicMock(expired=False)
 
     with make_env_patch({"GOOGLE_REFRESH_TOKEN": None}), \
@@ -209,10 +193,11 @@ def test_google_drive_resolves_global_oauth_conversation_tokens():
         creds = get_google_credentials("random-conv-uuid", db)
 
     assert creds is dummy_creds
+    db.get_owner_oauth_tokens.assert_called_with("google")
 
 
-def test_google_drive_refreshed_tokens_persist_to_global_oauth_conversation_id():
-    """When Google Drive refreshes tokens, it must persist to GLOBAL_OAUTH_CONVERSATION_ID and merge."""
+def test_google_drive_refreshed_tokens_persist_to_owner_store():
+    """When Google Drive refreshes tokens, it must persist to the Owner row and merge."""
     from utils.google_drive import get_google_credentials
 
     token_data = {
@@ -222,7 +207,7 @@ def test_google_drive_refreshed_tokens_persist_to_global_oauth_conversation_id()
         "user_info": {"email": "test@example.com"},
     }
     db = MagicMock()
-    db.get_oauth_tokens.return_value = token_data
+    db.get_owner_oauth_tokens.return_value = token_data
 
     mock_creds = MagicMock(expired=True, refresh_token="rt-drive", token="at-new", expiry=datetime(2027, 1, 1, 0, 0, 0))
     mock_creds.scopes = ["https://www.googleapis.com/auth/drive.file"]
@@ -237,9 +222,8 @@ def test_google_drive_refreshed_tokens_persist_to_global_oauth_conversation_id()
 
     assert creds is mock_creds
     mock_creds.refresh.assert_called_once()
-    db.store_oauth_tokens.assert_called_once()
-    target_cid, provider, stored = db.store_oauth_tokens.call_args[0]
-    assert target_cid == GLOBAL_OAUTH_CONVERSATION_ID
+    db.store_owner_oauth_tokens.assert_called_once()
+    provider, stored = db.store_owner_oauth_tokens.call_args[0]
     assert provider == "google"
     assert stored["access_token"] == "at-new"
     assert stored["user_info"] == {"email": "test@example.com"}

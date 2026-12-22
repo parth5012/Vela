@@ -66,7 +66,6 @@ export function parseSearchContent(rawContent: string): SearchSource[] {
       if (Array.isArray(parsed)) {
         items = parsed;
       } else if (parsed && typeof parsed === 'object') {
-        // Look for common search result array keys
         const potentialKeys = ['results', 'sources', 'organic_results', 'organic', 'matches'];
         for (const key of potentialKeys) {
           if (Array.isArray(parsed[key])) {
@@ -105,7 +104,6 @@ export function parseSearchContent(rawContent: string): SearchSource[] {
     }
   }
 
-  // Both regex fallbacks below only match http(s) URLs.
   if (!cleaned.includes('http')) {
     return deduplicateSources(sources);
   }

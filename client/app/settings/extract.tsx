@@ -10,10 +10,10 @@ import {
 } from '../../components/ui/settingsKit';
 import {
   runJsonExtraction,
-  getExtractionMockState,
   type ExtractionResult,
   type ExtractionStatus,
 } from '../../utils/jsonExtraction';
+import { getLocalEngineStatus } from '../../utils/localLlm';
 
 /**
  * Wayfinder #298 — On-device JSON extraction ("local Jev", option 1 of #290).
@@ -73,7 +73,7 @@ export default function ExtractScreen() {
 
   // Capability honesty: recomputed every render so a fallback triggered by a
   // previous attempt is reflected immediately.
-  const mockState = getExtractionMockState();
+  const engineStatus = getLocalEngineStatus();
 
   const handleExtract = async () => {
     if (busy) return;
@@ -112,14 +112,14 @@ export default function ExtractScreen() {
       title="JSON Extraction"
       subtitle={`Schema in, typed JSON + confidence out — fully on-device with ${localModelName}. No network.`}
     >
-      {mockState.mock ? (
+      {!engineStatus.native ? (
         <Card>
           <Label>Engine</Label>
           <View style={styles.badgeRow}>
             <Badge label="MOCK FALLBACK — ON-DEVICE BLOCKED" color="#fb923c" />
           </View>
           <Text style={[styles.note, { color: colors.textMuted, fontSize: sizes.sub }]}>
-            {mockState.reason}
+            {engineStatus.reason}
           </Text>
         </Card>
       ) : !isLocalMode ? (

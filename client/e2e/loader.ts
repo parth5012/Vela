@@ -28,7 +28,7 @@
 import { router } from 'expo-router';
 import { useChatStore } from '../store/useChatStore';
 import type { Message, Thread } from '../types/chat';
-import { useConfigStore, type ConnectionMode } from '../store/useConfigStore';
+import { useConfigStore } from '../store/useConfigStore';
 import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogleAuthStore';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
@@ -36,8 +36,10 @@ import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
 import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
+import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
 export const E2E_DEFAULT_API_URL = 'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
@@ -298,7 +300,7 @@ export function getChatState(): E2EChatState {
     threadId,
     threadCount: state.threads.length,
     messages: threadMessages.map((message) => ({ role: message.role, content: message.content })),
-    streaming: state.streamingThreadIds.size > 0,
+    streaming: getActiveStreamThreadIds().length > 0,
   };
 }
 
@@ -420,7 +422,7 @@ export async function seedTasks(
         recurrence_rule: t.recurrence_rule ?? '0 9 * * *',
         linked_agent: t.linked_agent ?? 'personal assistant',
         task_prompt: t.task_prompt ?? 'Default prompt',
-        connection_mode: (t.connection_mode ?? 'server') as 'server' | 'local' | 'cloud',
+        connection_mode: resolveConnectionMode(t.connection_mode),
         last_run: t.last_run ?? null,
         next_run: t.next_run ?? null,
         created_at: t.created_at ?? Date.now(),
@@ -454,7 +456,7 @@ export async function seedExecution(task: Partial<TaskEntity> = {}, execution: a
     recurrence_rule: task.recurrence_rule || '0 9 * * *',
     linked_agent: task.linked_agent || 'analyst',
     task_prompt: task.task_prompt || 'Run migration steps.',
-    connection_mode: (task.connection_mode as any) || 'server',
+    connection_mode: resolveConnectionMode(task.connection_mode),
     created_at: task.created_at || Date.now(),
     updated_at: task.updated_at || task.created_at || Date.now(),
   });

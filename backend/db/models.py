@@ -33,7 +33,7 @@ class Conversation(Base):
     discord_channel_id = Column(BigInteger, unique=True, index=True, nullable=True)
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
-    title = Column(String(255), default="New Chat")
+    title = Column(String(255), default=None)
     agent = Column(String(50), default="personal assistant", nullable=False)
     active_skill = Column(String(50), nullable=True, default=None)
     is_pinned = Column(Boolean, default=False, nullable=False)
@@ -53,6 +53,21 @@ class OAuthToken(Base):
     token = Column("token_data", JSON, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
+
+class OwnerOAuthToken(Base):
+    """Owner-scoped OAuth credentials: one row per provider, no conversation.
+
+    Google Workspace is a single-tenant Owner credential, so it must not be
+    attached to a Conversation. Legacy rows live in ``oauth_tokens`` until a
+    one-time migration copies them here (see db/migrations.py).
+    """
+
+    __tablename__ = "owner_oauth_tokens"
+    provider = Column(String(50), primary_key=True)
+    token = Column("token_data", JSON, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
+
 
 class MemoryVector(Base):
     __tablename__ = "memory_vectors"

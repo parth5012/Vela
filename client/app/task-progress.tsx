@@ -32,6 +32,15 @@ import { AuroraScreen, Card, PrimaryButton, useAurora } from '../components/ui/s
 
 type LoadState = 'loading' | 'empty' | 'active' | 'error';
 
+type TaskProgressParams = {
+  taskId?: string | string[];
+  execution_id?: string | string[];
+  executionId?: string | string[];
+};
+
+const firstParam = (value: string | string[] | undefined): string | undefined =>
+  Array.isArray(value) ? value[0] : value;
+
 function SkeletonCard({ colors }: { colors: any }) {
   return (
     <Card style={[styles.skeletonCard, { borderColor: colors.glassBorder, backgroundColor: colors.glass }]}>
@@ -46,9 +55,11 @@ function SkeletonCard({ colors }: { colors: any }) {
 
 export default function TaskProgressScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ taskId?: string; execution_id?: string; executionId?: string }>();
-  // Plan requires reading taskId from useLocalSearchParams; keep backward compat with execution_id
-  const taskIdParam = (params.taskId ?? (params as any).execution_id ?? (params as any).executionId) as string | undefined;
+  const params = useLocalSearchParams<TaskProgressParams>();
+  const taskIdParam =
+    firstParam(params.taskId) ??
+    firstParam(params.execution_id) ??
+    firstParam(params.executionId);
 
   const { colors, sizes, aurora } = useAurora();
   const {

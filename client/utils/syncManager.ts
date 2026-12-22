@@ -3,6 +3,7 @@ import { operationLog, threads, messages } from '../db/schema';
 import { eq, inArray, isNull, or } from 'drizzle-orm';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { markMessageSynced, hydrateChatFromLocalDb } from '../db/chatRepository';
+import { messageIdentityMatch } from './messageIdentity';
 import { useSyncConflictStore } from '../store/useSyncConflictStore';
 
 export interface StandaloneSyncStatus {
@@ -249,7 +250,7 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
         const existingMessages = await db
           .select()
           .from(messages)
-          .where(or(eq(messages.id, op.id), eq(messages.server_id, op.id)));
+          .where(messageIdentityMatch(op.id));
         if (existingMessages.length === 0) {
           await db.insert(messages).values({
             id: op.id,
@@ -303,7 +304,7 @@ export async function syncDatabase(apiUrl: string, apiKey: string): Promise<void
               pending: false,
               server_id: op.id,
             })
-            .where(or(eq(messages.id, op.id), eq(messages.server_id, op.id)));
+            .where(messageIdentityMatch(op.id));
         }
       }
     }

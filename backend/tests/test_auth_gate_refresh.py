@@ -36,7 +36,6 @@ from db.database import PostgresDB
 from utils.auth_gate import (
     AUTH_REQUIRED,
     DEFAULT_SCOPES,
-    GLOBAL_OAUTH_CONVERSATION_ID,
     ensure_google_auth,
 )
 
@@ -158,11 +157,11 @@ def _stale_tokens(**overrides) -> dict:
 
 def _store_tokens(token_data: dict) -> None:
     db = PostgresDB()
-    assert db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", token_data) is True
+    assert db.store_owner_oauth_tokens("google", token_data) is True
 
 
 def _read_tokens() -> dict | None:
-    return PostgresDB().get_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google")
+    return PostgresDB().get_owner_oauth_tokens("google")
 
 
 def _form(request: httpx.Request) -> dict:

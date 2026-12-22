@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 --   ALTER TABLE oauth_tokens ALTER COLUMN provider SET NOT NULL;
 --   ALTER TABLE oauth_tokens ADD PRIMARY KEY (conversation_id, provider);
 -- (Existing single-provider rows migrate cleanly: conversation_id was unique.)
+CREATE TABLE IF NOT EXISTS owner_oauth_tokens (
+    provider VARCHAR(50) PRIMARY KEY,
+    token_data JSON NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS memory_vectors (

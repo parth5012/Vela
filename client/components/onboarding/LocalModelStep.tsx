@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useConfigStore, selectIsRecommendationApplied } from '../../store/useConfigStore';
-import { LOCAL_MODELS } from '../../utils/localLlm';
+import { LOCAL_MODELS, getLocalEngineStatus } from '../../utils/localLlm';
 import {
   getModelStatusForRam,
   getOptimalSettingsForRam,
@@ -10,7 +10,6 @@ import {
 import { useModelDownload } from '../../hooks/useModelDownload';
 import { DeviceCapabilityCard } from '../ui/DeviceCapabilityCard';
 import { RecommendationBanner } from '../ui/RecommendationBanner';
-import NeedleModule from '../../modules/needle';
 import { DEFAULT_ELEVATION } from '../../utils/elevation';
 import { FONT_SIZES } from '../../utils/theme';
 
@@ -66,8 +65,7 @@ export function LocalModelStep({
 
   const activeSelection = isReplay ? draftModelName : localModelName;
 
-  const needleHasNative =
-    typeof NeedleModule?.hasNativeLibrary === 'function' ? NeedleModule.hasNativeLibrary() : false;
+  const needleHasNative = getLocalEngineStatus().nativeLibrary;
 
   const { downloadedModels, ownsActiveDownload, handleDownloadModel, handleCancelDownload } = useModelDownload({
     customModels: [],

@@ -26,7 +26,8 @@ import MarkdownViewerOverlay from '../components/ui/MarkdownViewerOverlay';
 import { useActiveStreamStore } from '../store/useActiveStreamStore';
 import { healXmlTags } from '../utils/xmlHealer';
 import { useConfigStore } from '../store/useConfigStore';
-import type { ConnectionMode, SuggestionStarter } from '../store/useConfigStore';
+import type { SuggestionStarter } from '../store/useConfigStore';
+import type { ConnectionMode } from '../types/connection';
 import { usePluginStore } from '../store/usePluginStore';
 import { mergeStarterSources } from '../utils/pluginStarters';
 import { useChatStore } from '../store/useChatStore';
@@ -41,6 +42,7 @@ import DateDividerPill from '../components/chat/DateDividerPill';
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
 import { runServerStream } from '../utils/serverStream';
 import { streamController } from '../utils/streamController';
+import { isActiveStreamPhase, useThreadStreamPhase } from '../utils/streamPhase';
 import CollapsibleBlock from '../components/chat/CollapsibleBlock';
 import { getCachedParse } from '../utils/parseCache';
 import SourceCard from '../components/chat/SourceCard';
@@ -732,7 +734,6 @@ export default function ChatScreen() {
   const activeMessages = useChatStore((state) =>
     state.activeThreadId ? state.messages[state.activeThreadId] || EMPTY_MESSAGES : EMPTY_MESSAGES
   );
-  const isThreadStreaming = useChatStore((state) => state.isThreadStreaming);
   const setStreamingThread = useChatStore((state) => state.setStreamingThread);
   const selectThread = useChatStore((state) => state.selectThread);
   const deleteThread = useChatStore((state) => state.deleteThread);
@@ -966,7 +967,7 @@ export default function ChatScreen() {
 
   const lastMsg = activeMessages[activeMessages.length - 1];
 
-  const isCurrentThreadStreaming = activeThreadId ? isThreadStreaming(activeThreadId) : false;
+  const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
 
   // #583: push-to-talk voice input. The transcript lands in the ordinary
   // editable composer before send; no floating overlay.

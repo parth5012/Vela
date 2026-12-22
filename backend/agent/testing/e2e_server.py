@@ -164,7 +164,7 @@ def _list_threads() -> list[dict[str, Any]]:
     with get_db_session() as session:
         rows = session.query(Conversation).order_by(Conversation.created_at).all()
         return [
-            {"id": row.id, "title": row.title, "agent": row.agent, "is_pinned": row.is_pinned}
+            {"id": row.id, "title": row.title or "New Chat", "agent": row.agent, "is_pinned": row.is_pinned}
             for row in rows
         ]
 
