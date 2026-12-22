@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,11 @@ class PluginNotFoundError(LookupError):
 
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
-    payload = json.dumps(manifest.model_dump(by_alias=True), sort_keys=True).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    payload = manifest.model_dump(by_alias=True)
+    if not payload.get("skills"):
+        payload.pop("skills", None)
+    encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _serialize_plugin(
@@ -89,6 +93,7 @@ def _upsert_skill_registry_rows(
     session: Session,
     manifest: PluginManifest,
     enabled: bool,
+    preserve_existing_enabled: bool = False,
 ) -> None:
     if not manifest.skills:
         return
@@ -105,7 +110,25 @@ def _upsert_skill_registry_rows(
             )
         else:
             row.description = skill.description
-            row.enabled = enabled
+            if not preserve_existing_enabled:
+                row.enabled = enabled
+
+
+@lru_cache(maxsize=1)
+def _cached_bundled_skills_map(mtime_ns: int) -> dict[str, str]:
+    bundled = build_skills_bundle()
+    return {entry.name: entry.prompt for entry in bundled.skills}
+
+
+def _find_skill_prompt_in_payload(payload: object, skill_name: str) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    for skill in payload.get("skills", []):
+        if isinstance(skill, dict) and skill.get("name") == skill_name:
+            prompt = skill.get("prompt")
+            if isinstance(prompt, str) and prompt.strip():
+                return prompt.strip()
+    return None
 
 
 def get_active_skill_prompt(session: Session, skill_name: str) -> str | None:
@@ -123,18 +146,22 @@ def get_active_skill_prompt(session: Session, skill_name: str) -> str | None:
         .all()
     )
     for row in installed_rows:
-        payload = row.manifest_json if isinstance(row.manifest_json, dict) else {}
-        for skill in payload.get("skills", []):
-            if isinstance(skill, dict) and skill.get("name") == skill_name:
-                prompt = skill.get("prompt")
-                if isinstance(prompt, str) and prompt.strip():
-                    return prompt.strip()
+        prompt = _find_skill_prompt_in_payload(row.manifest_json, skill_name)
+        if prompt is not None:
+            return prompt
+
+    version_rows = (
+        session.query(PluginVersion)
+        .order_by(PluginVersion.created_at.desc())
+        .all()
+    )
+    for version_row in version_rows:
+        prompt = _find_skill_prompt_in_payload(version_row.manifest_json, skill_name)
+        if prompt is not None:
+            return prompt
 
     if BUNDLED_SKILLS_PATH.is_file():
-        bundled = build_skills_bundle()
-        for entry in bundled.skills:
-            if entry.name == skill_name:
-                return entry.prompt
+        return _cached_bundled_skills_map(BUNDLED_SKILLS_PATH.stat().st_mtime_ns).get(skill_name)
     return None
 
 
@@ -389,6 +416,18 @@ class PluginCatalogService:
             if matched_skill is not None:
                 break
         if matched_skill is None or matched_manifest is None:
+            if not enabled:
+                existing_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
+                if existing_row is not None:
+                    existing_row.enabled = False
+                    session.flush()
+                    return {
+                        "name": existing_row.name,
+                        "description": existing_row.description,
+                        "prompt": "",
+                        "plugin_id": None,
+                        "enabled": False,
+                    }
             msg = f"Skill '{skill_name}' not found in plugin catalog"
             raise PluginNotFoundError(msg)
 
@@ -504,6 +543,7 @@ class PluginCatalogService:
         if trusted_bundled:
             payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        is_upgrade = row is not None and bool(row.enabled)
         if row is None:
             row = InstalledPlugin(
                 plugin_id=plugin_id,
@@ -519,7 +559,12 @@ class PluginCatalogService:
             row.manifest_json = payload
             row.enabled = True
             row.updated_at = now
-        _upsert_skill_registry_rows(session, manifest, enabled=True)
+        _upsert_skill_registry_rows(
+            session,
+            manifest,
+            enabled=True,
+            preserve_existing_enabled=is_upgrade,
+        )
         session.flush()
         if sync_runtime:
             self.sync_installed_agents(session)
@@ -542,7 +587,21 @@ class PluginCatalogService:
             for skill in payload.get("skills", [])
             if isinstance(skill, dict) and isinstance(skill.get("name"), str)
         ]
+        other_installed_rows = (
+            session.query(InstalledPlugin)
+            .filter(InstalledPlugin.enabled.is_(True), InstalledPlugin.plugin_id != plugin_id)
+            .all()
+        )
+        still_provided_skills = {
+            skill.get("name")
+            for other in other_installed_rows
+            if isinstance(other.manifest_json, dict)
+            for skill in other.manifest_json.get("skills", [])
+            if isinstance(skill, dict) and isinstance(skill.get("name"), str)
+        }
         for skill_name in skill_names:
+            if skill_name in still_provided_skills:
+                continue
             skill_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
             if skill_row is not None:
                 skill_row.enabled = False

@@ -187,6 +187,21 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
   return Array.from(byId.values());
 }
 
+function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
+  const plugins: CatalogPlugin[] = [];
+  for (const entry of raw) {
+    if (!isObjectRecord(entry) || (!Array.isArray(entry.agents) && !Array.isArray(entry.skills))) {
+      continue;
+    }
+    plugins.push({
+      ...(entry as unknown as CatalogPlugin),
+      agents: Array.isArray(entry.agents) ? (entry.agents as PluginAgentEntry[]) : [],
+      skills: Array.isArray(entry.skills) ? (entry.skills as PluginSkillEntry[]) : [],
+    });
+  }
+  return plugins;
+}
+
 function parseCatalogResponse(raw: unknown): {
   source: string | null;
   plugins: CatalogPlugin[];
@@ -197,9 +212,7 @@ function parseCatalogResponse(raw: unknown): {
   if (Array.isArray(raw)) {
     return {
       source: null,
-      plugins: raw.filter(
-        (entry) => isObjectRecord(entry) && (Array.isArray(entry.agents) || Array.isArray(entry.skills))
-      ) as CatalogPlugin[],
+      plugins: normalizeCatalogPlugins(raw),
       starterCatalog: normalizeStarterCatalog(raw),
       hasStartersPayload: false,
       starters: [],
@@ -208,9 +221,7 @@ function parseCatalogResponse(raw: unknown): {
   if (isObjectRecord(raw) && Array.isArray(raw.plugins)) {
     return {
       source: typeof raw.source === 'string' ? raw.source : null,
-      plugins: raw.plugins.filter(
-        (entry) => isObjectRecord(entry) && (Array.isArray(entry.agents) || Array.isArray(entry.skills))
-      ) as CatalogPlugin[],
+      plugins: normalizeCatalogPlugins(raw.plugins),
       starterCatalog: normalizeStarterCatalog(raw.plugins),
       hasStartersPayload: Array.isArray(raw.starters),
       starters: normalizeInstalledStarters(raw.starters),
@@ -446,7 +457,7 @@ async function runInstallPersonaPlugin(
   pluginId: string,
   version?: string
 ): Promise<void> {
-  if (get().busyPluginId) return;
+  if (get().busyPluginId || get().busySkillName) return;
   const creds = getServerCredentials();
   if (!creds) {
     set({ error: 'Server connection required to install plugins' });
@@ -528,7 +539,7 @@ async function runUninstallPersonaPlugin(
   get: StoreGet,
   pluginId: string
 ): Promise<void> {
-  if (get().busyPluginId) return;
+  if (get().busyPluginId || get().busySkillName) return;
   const creds = getServerCredentials();
   if (!creds) {
     set({ error: 'Server connection required to uninstall plugins' });
@@ -559,8 +570,11 @@ async function runUninstallPersonaPlugin(
       },
       true
     );
+    const hasAgents =
+      (currentInstalled?.agents.length ?? 0) > 0 ||
+      (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
-    if (ownedAgentIds.length > 0) {
+    if (hasAgents || ownedAgentIds.length > 0) {
       await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
       for (const survivor of remainingInstalled) {
         if (survivor.agents.length > 0) {

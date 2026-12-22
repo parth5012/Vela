@@ -226,3 +226,175 @@ async def test_install_toggle_and_uninstall_drive_main_prompt(api_client):
     after_prompt = await build_system_prompt(_base_state("BrainstormingSkill"))
     assert brainstorm.prompt not in after_prompt
     assert "# Active Skill Instructions" not in after_prompt
+
+
+def test_manifest_digest_ignores_empty_skills_for_legacy_compatibility():
+    from plugins.service import _manifest_sha256
+
+    legacy_payload = {
+        "id": "vela-personas-legacy",
+        "version": "1.0.0",
+        "name": "Legacy Personas",
+        "description": "Pre-PLG-02 remote persona pack.",
+        "author": "Vela",
+        "capabilities": ["personas"],
+        "permissions": [],
+        "minAppVersion": "1.0.0",
+        "agents": [
+            {
+                "id": "teacher",
+                "name": "Teacher",
+                "description": "Teacher preset",
+                "icon": "🎓",
+                "system_prompt": "<persona_instructions>Teacher</persona_instructions>",
+                "compact_prompt_instructions": "<persona><role>Teacher</role></persona>",
+                "tool_names": ["web_search"],
+            }
+        ],
+    }
+    import hashlib
+
+    legacy_digest = hashlib.sha256(
+        json.dumps(legacy_payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    manifest = validate_plugin_manifest(legacy_payload)
+    assert _manifest_sha256(manifest) == legacy_digest
+
+    with_skills = copy.deepcopy(legacy_payload)
+    with_skills["skills"] = [
+        {
+            "name": "BrainstormingSkill",
+            "description": "Explore intent.",
+            "prompt": "Ask one question at a time.",
+        }
+    ]
+    assert _manifest_sha256(validate_plugin_manifest(with_skills)) != legacy_digest
+
+
+def test_uninstall_keeps_shared_skill_enabled_and_allows_revoking_orphan_skill(api_client):
+    from db.models import InstalledPlugin, Plugin, PluginVersion
+
+    skill_entry = {
+        "name": "BrainstormingSkill",
+        "description": "Shared brainstorm skill.",
+        "prompt": "### Shared Brainstorm\nAsk one question.",
+    }
+    remote_skill_entry = {
+        "name": "RemoteStandaloneSkill",
+        "description": "Remote-only standalone skill.",
+        "prompt": "### Remote Standalone Prompt\nFollow remote rules.",
+    }
+    with get_db_session() as session:
+        session.add(Plugin(id="skills-pack-a", name="Skills Pack A", latest_version="1.0.0"))
+        session.add(Plugin(id="skills-pack-b", name="Skills Pack B", latest_version="1.0.0"))
+        session.add(Plugin(id="remote-pack", name="Remote Pack", latest_version="2.0.0"))
+        session.flush()
+        session.add(
+            PluginVersion(
+                id="remote-pack@2.0.0",
+                plugin_id="remote-pack",
+                version="2.0.0",
+                min_app_version="1.0.0",
+                sha256="a" * 64,
+                manifest_json={"id": "remote-pack", "skills": [remote_skill_entry]},
+            )
+        )
+        session.add(
+            InstalledPlugin(
+                plugin_id="skills-pack-a",
+                version="1.0.0",
+                manifest_json={"id": "skills-pack-a", "skills": [skill_entry]},
+                enabled=True,
+            )
+        )
+        session.add(
+            InstalledPlugin(
+                plugin_id="skills-pack-b",
+                version="1.0.0",
+                manifest_json={"id": "skills-pack-b", "skills": [skill_entry]},
+                enabled=True,
+            )
+        )
+        session.add(
+            SkillsRegistry(
+                name="BrainstormingSkill",
+                description="Shared brainstorm skill.",
+                enabled=True,
+            )
+        )
+        session.add(
+            SkillsRegistry(
+                name="RemoteStandaloneSkill",
+                description="Remote-only standalone skill.",
+                enabled=True,
+            )
+        )
+        session.add(
+            SkillsRegistry(
+                name="RetiredSkill",
+                description="Skill omitted from current catalog.",
+                enabled=True,
+            )
+        )
+
+    from plugins.service import get_active_skill_prompt
+
+    with get_db_session() as session:
+        assert (
+            get_active_skill_prompt(session, "RemoteStandaloneSkill")
+            == remote_skill_entry["prompt"]
+        )
+
+    assert (
+        api_client.delete("/api/plugins/installed/skills-pack-a", headers=AUTH_HEADERS).status_code
+        == 200
+    )
+    with get_db_session() as session:
+        assert session.query(SkillsRegistry).filter_by(name="BrainstormingSkill").first().enabled is True
+
+    assert (
+        api_client.delete("/api/plugins/installed/skills-pack-b", headers=AUTH_HEADERS).status_code
+        == 200
+    )
+    with get_db_session() as session:
+        assert session.query(SkillsRegistry).filter_by(name="BrainstormingSkill").first().enabled is False
+
+    revoke_resp = api_client.put(
+        "/api/plugins/skills/RetiredSkill",
+        json={"enabled": False},
+        headers=AUTH_HEADERS,
+    )
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["enabled"] is False
+    with get_db_session() as session:
+        assert session.query(SkillsRegistry).filter_by(name="RetiredSkill").first().enabled is False
+
+
+def test_reinstall_upgrade_preserves_disabled_skill_preference(api_client):
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            json={"plugin_id": "vela-skills"},
+            headers=AUTH_HEADERS,
+        ).status_code
+        == 200
+    )
+    assert (
+        api_client.put(
+            "/api/plugins/skills/BrainstormingSkill",
+            json={"enabled": False},
+            headers=AUTH_HEADERS,
+        ).status_code
+        == 200
+    )
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            json={"plugin_id": "vela-skills"},
+            headers=AUTH_HEADERS,
+        ).status_code
+        == 200
+    )
+    with get_db_session() as session:
+        assert session.query(SkillsRegistry).filter_by(name="BrainstormingSkill").first().enabled is False
+        assert session.query(SkillsRegistry).filter_by(name="MermaidGraphSkill").first().enabled is True

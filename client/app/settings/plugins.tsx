@@ -35,11 +35,11 @@ function formatPluginMeta(plugin: CatalogPlugin): string {
 
 function SkillDetailRow({
   skill,
-  busySkillName,
+  disabled,
   onToggleSkill,
 }: {
   skill: { name: string; description: string; prompt: string; enabled?: boolean };
-  busySkillName: string | null;
+  disabled: boolean;
   onToggleSkill: (skillName: string, enabled: boolean) => void;
 }) {
   const { colors, sizes, aurora } = useAurora();
@@ -61,7 +61,7 @@ function SkillDetailRow({
           testID={`skill-toggle-${skill.name}`}
           accessibilityRole="switch"
           accessibilityState={{ checked: isEnabled }}
-          disabled={busySkillName !== null}
+          disabled={disabled}
           onPress={() => onToggleSkill(skill.name, !isEnabled)}
           style={[
             styles.badgeButton,
@@ -105,7 +105,6 @@ function PluginDetailCard({
   plugin,
   loading,
   disabled,
-  busySkillName,
   onClose,
   onInstall,
   onUninstall,
@@ -114,7 +113,6 @@ function PluginDetailCard({
   plugin: CatalogPlugin;
   loading: boolean;
   disabled: boolean;
-  busySkillName: string | null;
   onClose: () => void;
   onInstall: (pluginId: string) => void;
   onUninstall: (pluginId: string) => void;
@@ -173,7 +171,7 @@ function PluginDetailCard({
             <SkillDetailRow
               key={skill.name}
               skill={skill}
-              busySkillName={busySkillName}
+              disabled={disabled}
               onToggleSkill={onToggleSkill}
             />
           ))}
@@ -249,11 +247,11 @@ function PluginRow({
 
 function InstalledPersonasCard({
   installed,
-  busyPluginId,
+  busy,
   onUninstall,
 }: {
   installed: InstalledPluginSummary[];
-  busyPluginId: string | null;
+  busy: boolean;
   onUninstall: (pluginId: string) => void;
 }) {
   const { colors, sizes } = useAurora();
@@ -278,7 +276,7 @@ function InstalledPersonasCard({
             </Text>
             <Pressable
               testID={`installed-uninstall-${item.plugin_id}`}
-              disabled={busyPluginId !== null}
+              disabled={busy}
               onPress={() => onUninstall(item.plugin_id)}
               style={[
                 styles.badgeButton,
@@ -463,6 +461,7 @@ export default function PluginsScreen() {
   }, [loadCatalog]);
 
   const connection: PluginConnection = { apiUrl, apiKey };
+  const isBusy = busyPluginId !== null || busySkillName !== null;
   const installedStarterPluginIds = new Set(installedStarters.map((s) => s.pluginId));
   const selectedPlugin = catalog.find((item) => item.id === selectedId) ?? null;
 
@@ -491,8 +490,7 @@ export default function PluginsScreen() {
         <PluginDetailCard
           plugin={selectedPlugin}
           loading={busyPluginId === selectedPlugin.id}
-          disabled={busyPluginId !== null}
-          busySkillName={busySkillName}
+          disabled={isBusy}
           onClose={() => setSelectedId(null)}
           onInstall={(id) => void installPlugin(id).catch(() => undefined)}
           onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
@@ -513,7 +511,7 @@ export default function PluginsScreen() {
             <PluginRow
               key={plugin.id}
               plugin={plugin}
-              busy={busyPluginId !== null}
+              busy={isBusy}
               onSelect={setSelectedId}
               onInstall={(id) => void installPlugin(id).catch(() => undefined)}
               onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
@@ -524,7 +522,7 @@ export default function PluginsScreen() {
 
       <InstalledPersonasCard
         installed={installed}
-        busyPluginId={busyPluginId}
+        busy={isBusy}
         onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
       />
 

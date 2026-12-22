@@ -230,4 +230,71 @@ describe('PLG-02 skills plugin client contract', () => {
       tree!.unmount();
     });
   });
+
+  it('blocks install and uninstall while a skill toggle is in flight', async () => {
+    usePluginStore.setState({ busySkillName: 'BrainstormingSkill' });
+    await usePluginStore.getState().installPlugin('vela-skills');
+    await usePluginStore.getState().uninstallPlugin('vela-skills');
+    expect(mockFetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('restores presets on uninstall when plugin modifies only preset agents', async () => {
+    const repo = require('../db/agentRepository');
+    const restoreSpy = jest.spyOn(repo, 'restoreAgentsAfterPluginUninstall').mockResolvedValue(undefined);
+    usePluginStore.setState({
+      installed: [
+        {
+          plugin_id: 'preset-override-pack',
+          version: '1.0.0',
+          enabled: true,
+          agents: [{ id: 'teacher', name: 'Teacher Override' }],
+          owned_agent_ids: [],
+        },
+      ],
+      catalog: [],
+    });
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/api/plugins/installed/preset-override-pack') && method === 'DELETE') {
+        return makeJsonResponse({ status: 'uninstalled' });
+      }
+      if (url.endsWith('/chat/personas') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      return makeJsonResponse([]);
+    });
+
+    await usePluginStore.getState().uninstallPlugin('preset-override-pack');
+    expect(restoreSpy).toHaveBeenCalledWith([], []);
+    restoreSpy.mockRestore();
+  });
+
+  it('normalizes missing agents array on skills-only catalog entries', async () => {
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/plugins') && method === 'GET') {
+        return makeJsonResponse({
+          source: 'bundled',
+          plugins: [
+            {
+              id: 'skills-only',
+              version: '1.0.0',
+              name: 'Skills Only',
+              description: 'No agents field.',
+              capabilities: ['skills'],
+              permissions: [],
+              installed: false,
+              installed_version: null,
+              skills: [],
+            },
+          ],
+        });
+      }
+      return makeJsonResponse([]);
+    });
+
+    await usePluginStore.getState().loadCatalog();
+    const pack = usePluginStore.getState().catalog.find((p) => p.id === 'skills-only');
+    expect(pack?.agents).toEqual([]);
+  });
 });
