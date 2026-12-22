@@ -286,6 +286,7 @@ export default function TasksScreen() {
           last_run: null,
           next_run: calculateNextRun(effectiveRecurrence, now),
           created_at: now,
+          updated_at: now,
         };
 
         await db.insert(tasks).values(newTask);

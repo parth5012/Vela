@@ -84,6 +84,9 @@ def run_migrations():
     print("\nChecking 'conversations' chat-ID column types...")
     migrate_chat_columns_bigint(engine, raise_on_error=True, echo=print)
 
+    print("\nChecking hot-path indexes...")
+    ensure_hot_path_indexes(engine)
+
     # 8. Check-ins (T8 drift fix: lifespan created this table but migrate.py
     # did not — a clean-DB migrate.py run left it missing. Kept in sync with
     # the lifespan block; ensure_prod_schema above already covers it via
@@ -91,6 +94,8 @@ def run_migrations():
     print("\nChecking 'check_ins'...")
     if not migrate_check_ins_table(engine, raise_on_error=True, echo=print):
         print("  'check_ins' exists.")
+
+    migrate_plugin_tables(engine)
 
     # Verification
     inspector = inspect(engine)

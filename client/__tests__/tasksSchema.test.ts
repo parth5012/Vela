@@ -87,6 +87,7 @@ describe('tasks table schema & connection_mode migration (#362)', () => {
       last_run: null,
       next_run: null,
       created_at: Date.now(),
+      updated_at: Date.now(),
     };
     expect(resolveTaskMode(taskWithLocal)).toBe('local');
 

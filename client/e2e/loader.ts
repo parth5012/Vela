@@ -33,6 +33,7 @@ import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogl
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
+import { usePluginStore } from '../store/usePluginStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
 import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
@@ -380,6 +381,7 @@ export async function seedTasks(
       last_run: 1704099600000,
       next_run: 1704186000000,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
     {
       id: 'task-e2e-002',
@@ -393,6 +395,7 @@ export async function seedTasks(
       last_run: null,
       next_run: null,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
     {
       id: 'task-e2e-003',
@@ -406,6 +409,7 @@ export async function seedTasks(
       last_run: 1704110400000,
       next_run: 1704196800000,
       created_at: 1704099600000,
+      updated_at: 1704099600000,
     },
   ];
 
@@ -422,6 +426,7 @@ export async function seedTasks(
         last_run: t.last_run ?? null,
         next_run: t.next_run ?? null,
         created_at: t.created_at ?? Date.now(),
+        updated_at: t.updated_at ?? t.created_at ?? Date.now(),
       }))
     : defaultTasks;
 
@@ -453,6 +458,7 @@ export async function seedExecution(task: Partial<TaskEntity> = {}, execution: a
     task_prompt: task.task_prompt || 'Run migration steps.',
     connection_mode: resolveConnectionMode(task.connection_mode),
     created_at: task.created_at || Date.now(),
+    updated_at: task.updated_at || task.created_at || Date.now(),
   });
   await db.insert(taskExecutions).values({
     id: execution.id || 'exec-demo-001',
@@ -681,6 +687,7 @@ export async function resetWorld(): Promise<void> {
   });
   useSafetyStore.getState().cancelPending('E2E state reset', 'e2e_reset');
   useOfflineStore.getState().reset();
+  usePluginStore.getState().reset();
   useConfigStore.getState().clearConfig();
 
   await resetE2EDatabase();

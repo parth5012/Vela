@@ -44,8 +44,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
-from agent.persona import PUBLIC_LIST as PERSONA_LIST
-from agent.registry import AGENT_REGISTRY
+from agent.registry import AGENT_REGISTRY, AgentConfig
 from cron.consolidate import run_daily_briefing, run_self_improvement
 from db.client import DBClient
 from db.database import PostgresDB
@@ -68,6 +67,10 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.catalog import get_catalog_service
+from plugins.manifest import AgentManifestEntry
+from plugins.router import plugins_router
+from plugins.service import PluginCatalogService, PluginNotFoundError, list_installed_starters
 from utils import config, env_keys
 from utils.helpers import get_title, to_naive_utc
 from utils.logger import StructuredLogger
@@ -294,6 +297,13 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Render API key bootstrap failed during startup", error=str(exc))
 
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                plugin_service.sync_installed_agents(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Installed plugin sync failed during startup", error=str(exc))
+
     yield
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
@@ -368,13 +378,157 @@ def list_threads():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _apply_plugin_agents(
+    entries: list[AgentManifestEntry],
+    preserve_builtin_tools: bool = False,
+) -> None:
+    from plugins.registry import ALLOWED_PLUGIN_TOOLS
+
+    for entry in entries:
+        existing = AGENT_REGISTRY.get(entry.id)
+        if preserve_builtin_tools and existing is not None:
+            tool_names = list(existing.tool_names)
+        else:
+            tool_names = [name for name in entry.tool_names if name in ALLOWED_PLUGIN_TOOLS]
+        AGENT_REGISTRY.register(
+            AgentConfig(
+                identifier=entry.id,
+                display_name=entry.name,
+                description=entry.description,
+                prompt_instructions=entry.system_prompt,
+                compact_prompt_instructions=entry.compact_prompt_instructions,
+                tool_names=tool_names,
+            )
+        )
+
+
+plugin_service = PluginCatalogService(
+    apply_agents_fn=_apply_plugin_agents,
+    restore_agents_fn=AGENT_REGISTRY.restore_defaults,
+)
+_plugin_lifecycle_lock = threading.RLock()
+
+
+class PluginInstallRequest(BaseModel):
+    plugin_id: str
+    version: Optional[str] = None
+
+
+def _publish_committed_plugins() -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    previous_snapshot = AGENT_REGISTRY.capture_snapshot()
+    try:
+        with get_db_session() as session:
+            plugin_service.sync_installed_agents(session)
+    except (SQLAlchemyError, RuntimeError, ValueError, OSError) as exc:
+        AGENT_REGISTRY.restore_snapshot(previous_snapshot)
+        logger.error("Failed to publish committed plugins to runtime registry", error=str(exc))
+
+
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return PERSONA_LIST
+    return [
+        {
+            "id": cfg.identifier,
+            "name": cfg.display_name,
+            "description": cfg.description,
+            "compact_prompt_instructions": cfg.compact_prompt_instructions,
+        }
+        for cfg in AGENT_REGISTRY.list_agents()
+    ]
+
+
+@app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
+def list_plugins(refresh: bool = Query(False)):
+    starter_catalog = get_catalog_service().get_catalog()
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            starters = list_installed_starters(session)
+            persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
+    return {
+        "source": persona_catalog["source"],
+        "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
+        "starters": starters,
+    }
+
+
+@app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def list_installed_plugins():
+    with get_db_session() as session:
+        return plugin_service.list_installed(session)
+
+
+@app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def install_plugin_route(payload: PluginInstallRequest):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                installed = plugin_service.install_plugin(
+                    session,
+                    plugin_id=payload.plugin_id,
+                    version=payload.version,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return installed
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_route(plugin_id: str):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_query_route(plugin_id: str = Query(...)):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
+
+
+@app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def get_plugin_detail(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            item = plugin_service.get_plugin(session, plugin_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return item
 
 
 @app.get("/chat/threads/{thread_id}", dependencies=[Depends(verify_api_key)])
-def get_thread_history(thread_id: str):
+def get_thread_history(
+    thread_id: str,
+    limit: Optional[int] = Query(None, ge=1, le=5000),
+    before_id: Optional[str] = Query(None),
+):
     normalized_id = normalize_thread_id(thread_id)
     try:
         with get_db_session() as session:
@@ -383,7 +537,7 @@ def get_thread_history(thread_id: str):
                 raise HTTPException(status_code=404, detail="Thread not found")
 
             client = DBClient(session)
-            experiences = client.get_conversation_history(normalized_id)
+            experiences = client.get_conversation_history(normalized_id, limit=limit, before_id=before_id)
             messages = []
             for exp in experiences:
                 messages.append({
@@ -570,20 +724,24 @@ def _init_sse_turn_sync(
         thread_title = conv.title
         thread_agent = conv.agent
 
-    experience_id = None
-    if not is_eval:
-        try:
-            with get_db_session() as session:
-                exp_client = DBClient(session)
-                exp_row = exp_client.save_experience(
-                    conversation_id=thread_uuid,
-                    user_query=initial_message,
-                    agent_response="",
-                )
-                experience_id = exp_row.id
-        except Exception as e:  # noqa: BLE001
-            logger.error("Failed to create experience row at turn start", error=str(e))
+        experience_id = None
+        if not is_eval:
+            try:
+                with session.begin_nested():
+                    exp_row = client.save_experience(
+                        conversation_id=thread_uuid,
+                        user_query=initial_message,
+                        agent_response="",
+                    )
+                    experience_id = exp_row.id
+            except Exception as e:  # noqa: BLE001
+                logger.error("Failed to create experience row at turn start", error=str(e))
     return thread_uuid, thread_title, thread_agent, experience_id
+
+
+def _update_thread_title_sync(thread_uuid: str, new_title: str) -> None:
+    with get_db_session() as session:
+        DBClient(session).update_conversation_title(thread_uuid, new_title)
 
 
 def _persist_sse_turn_sync(
@@ -846,7 +1004,7 @@ async def chat_message(payload: MessagePayload):
                         logger.warning("Rejected invalid attachment storage_path", path=att_path)
                         continue
                     try:
-                        fresh_url = create_signed_url(att_path, ttl_seconds=900)
+                        fresh_url = await asyncio.to_thread(create_signed_url, att_path, 900)
                         if fresh_url:
                             att_url = fresh_url
                     except Exception as ex:  # noqa: BLE001
@@ -883,13 +1041,21 @@ async def chat_message(payload: MessagePayload):
             # This allows us to periodically yield SSE keep-alive pings to prevent Render timeouts
             # during long-running tool executions.
             queue = asyncio.Queue()
+            keepalive_sentinel = object()
+            forwarded_events = {"on_chat_model_stream", "on_tool_start", "on_tool_end"}
+
+            async def keepalive():
+                while True:
+                    await asyncio.sleep(15.0)
+                    await queue.put(keepalive_sentinel)
 
             async def producer():
                 from tools.pending_tasks import ACTIVE_SSE_CONVERSATION_ID
                 conv_ctx_token = ACTIVE_SSE_CONVERSATION_ID.set(normalized_id)
                 try:
                     async for event in graph.astream_events(initial_state, version="v2"):
-                        await queue.put(event)
+                        if isinstance(event, dict) and event.get("event") in forwarded_events:
+                            await queue.put(event)
                 except asyncio.CancelledError:
                     logger.info("Graph execution stream cancelled by client request")
                     await queue.put({"__cancelled__": True})
@@ -915,6 +1081,7 @@ async def chat_message(payload: MessagePayload):
                         logger.error("Failed to trigger webview session evaluation", error=str(ex))
 
             producer_task = create_background_task(producer())
+            keepalive_task = create_background_task(keepalive())
             turn = ActiveStreamTurn(
                 producer_task=producer_task,
                 persist_once=_persist_once,
@@ -944,13 +1111,10 @@ async def chat_message(payload: MessagePayload):
             aborted = False
             try:
                 while True:
-                    try:
-                        event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
-                        # Yield SSE comment ping to keep connection alive
+                    event = await queue.get()
+                    if event is keepalive_sentinel:
                         yield ": keep-alive\n\n"
                         continue
-
                     if event is None:
                         break
                     if isinstance(event, dict) and event.get("__cancelled__"):
@@ -1044,6 +1208,7 @@ async def chat_message(payload: MessagePayload):
                 # We let the producer_task continue running to completion in the background
                 # so the agent can finish processing and write the result to the database.
                 logger.info("SSE generator finished", thread_id=normalized_id)
+                keepalive_task.cancel()
                 # Release semaphore as soon as streaming is complete so new streams
                 # can start while post-processing (DB writes, title generation) happens.
                 _release_once("streaming-complete")
@@ -1075,9 +1240,7 @@ async def chat_message(payload: MessagePayload):
                     else:
                         response = await asyncio.to_thread(get_title, initial_message)
                         new_title = str(response.content) if hasattr(response, "content") else str(response)
-                        with get_db_session() as session:
-                            client = DBClient(session)
-                            client.update_conversation_title(thread_uuid, new_title)
+                        await asyncio.to_thread(_update_thread_title_sync, thread_uuid, new_title)
                     title_to_send = new_title
                 else:
                     title_to_send = thread_title
@@ -2272,6 +2435,22 @@ def sync_push(payload: SyncPushPayload):
 
     with get_db_session() as session:
         client = DBClient(session)
+        message_ops = [op for op in payload.operations if op.type == "message"]
+        conv_ids = {op.conversation_id for op in message_ops}
+        op_ids = [op.id for op in message_ops]
+        conv_by_id = {}
+        msg_by_id = {}
+        if conv_ids:
+            conv_by_id = {
+                c.id: c
+                for c in session.query(Conversation).filter(Conversation.id.in_(conv_ids)).all()
+            }
+        for start in range(0, len(op_ids), 500):
+            batch = op_ids[start:start + 500]
+            msg_by_id.update({
+                m.id: m
+                for m in session.query(SyncMessage).filter(SyncMessage.id.in_(batch)).all()
+            })
         for op in payload.operations:
             if op.type != "message":
                 rejected.append(op.id)
@@ -2284,7 +2463,7 @@ def sync_push(payload: SyncPushPayload):
                 # This is a SAVEPOINT, not a commit — the outer get_db_session
                 # still owns the single final commit (T3 rule, issue #251).
                 with session.begin_nested():
-                    conv = session.query(Conversation).filter_by(id=op.conversation_id).first()
+                    conv = conv_by_id.get(op.conversation_id)
                     if not conv:
                         # Auto-create the conversation for local-first offline sync:
                         # a thread created entirely on the device has no backend
@@ -2295,10 +2474,11 @@ def sync_push(payload: SyncPushPayload):
                             conversation_id=op.conversation_id,
                             source="android_client"
                         )
+                        conv_by_id[conv.id] = conv
                     if conv.source != "android_client":
                         op_ok = False
                     else:
-                        existing = session.query(SyncMessage).filter_by(id=op.id).first()
+                        existing = msg_by_id.get(op.id)
                         if existing and existing.conversation_id != op.conversation_id:
                             # Global PK collision: the caller's ID already belongs
                             # to another conversation — reject, never overwrite
@@ -2323,6 +2503,7 @@ def sync_push(payload: SyncPushPayload):
                                     created_at=int(created_at)
                                 )
                                 session.add(new_msg)
+                                msg_by_id[op.id] = new_msg
                             else:
                                 if "content" in op.payload and op.payload["content"] is not None:
                                     existing.content = op.payload["content"]
@@ -2453,6 +2634,16 @@ def sync_device_steps(payload: DeviceStepsSyncPayload):
                 detail="Cannot sync device steps to non-client conversation",
             )
 
+        event_ids = [ev.id for ev in payload.events if ev.id]
+        msg_by_id = {
+            m.id: m
+            for m in session.query(SyncMessage).filter(SyncMessage.id.in_(event_ids)).all()
+        } if event_ids else {}
+        tool_by_id = {
+            t.request_id: t
+            for t in session.query(ToolInvocation).filter(ToolInvocation.request_id.in_(event_ids)).all()
+        } if event_ids else {}
+
         for ev in payload.events:
             if not ev.id:
                 rejected.append(ev.id or "missing_id")
@@ -2467,7 +2658,7 @@ def sync_device_steps(payload: DeviceStepsSyncPayload):
                     msg_content = ev.content or (
                         f"[{ev.status.upper()}] {ev.tool_name or 'action'}: {ev.observation or ''}"
                     )
-                    existing_msg = session.query(SyncMessage).filter_by(id=ev.id).first()
+                    existing_msg = msg_by_id.get(ev.id)
                     if existing_msg and existing_msg.conversation_id != payload.conversation_id:
                         # Global PK collision across conversations — reject via
                         # the per-item savepoint handler (coderabbit #260).
@@ -2483,12 +2674,13 @@ def sync_device_steps(payload: DeviceStepsSyncPayload):
                             created_at=int(created_ts),
                         )
                         session.add(new_msg)
+                        msg_by_id[ev.id] = new_msg
                     else:
                         existing_msg.content = msg_content
 
                     # 2. Idempotent upsert into ToolInvocation if tool_name is present
                     if ev.tool_name:
-                        existing_tool = session.query(ToolInvocation).filter_by(request_id=ev.id).first()
+                        existing_tool = tool_by_id.get(ev.id)
                         if not existing_tool:
                             tool_inv = ToolInvocation(
                                 request_id=ev.id,
@@ -2498,6 +2690,7 @@ def sync_device_steps(payload: DeviceStepsSyncPayload):
                                 created_at=utcnow_naive(),
                             )
                             session.add(tool_inv)
+                            tool_by_id[ev.id] = tool_inv
                         else:
                             existing_tool.status = ev.status or "executed"
                             existing_tool.result = ev.observation

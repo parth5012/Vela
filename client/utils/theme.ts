@@ -316,23 +316,32 @@ export interface AuroraGradient {
 }
 
 // Accent = energy override; falls back to the scheme's signature pair.
+const auroraCache = new Map<string, AuroraGradient>();
+
 export function getAurora(
   accentColor?: AccentName,
   theme?: ThemeName
 ): AuroraGradient {
+  const cacheKey = `${accentColor ?? ''}::${theme ?? ''}`;
+  const cached = auroraCache.get(cacheKey);
+  if (cached) return cached;
+  let result: AuroraGradient;
   if (accentColor && ACCENT_AURORA[accentColor]) {
     const [acc1, acc2] = ACCENT_AURORA[accentColor];
-    return { acc1, acc2, glow: hexToRgba(acc1, 0.35), onAccent: getContrastForeground(acc1) };
+    result = { acc1, acc2, glow: hexToRgba(acc1, 0.35), onAccent: getContrastForeground(acc1) };
+  } else {
+    const t = (theme && THEME_COLORS[theme]) || undefined;
+    const acc1 = t?.aurora1 ?? THEME_COLORS.berry.aurora1;
+    const acc2 = t?.aurora2 ?? THEME_COLORS.berry.aurora2;
+    result = {
+      acc1,
+      acc2,
+      glow: t?.glow ?? THEME_COLORS.berry.glow,
+      onAccent: getContrastForeground(acc1),
+    };
   }
-  const t = (theme && THEME_COLORS[theme]) || undefined;
-  const acc1 = t?.aurora1 ?? THEME_COLORS.berry.aurora1;
-  const acc2 = t?.aurora2 ?? THEME_COLORS.berry.aurora2;
-  return {
-    acc1,
-    acc2,
-    glow: t?.glow ?? THEME_COLORS.berry.glow,
-    onAccent: getContrastForeground(acc1),
-  };
+  auroraCache.set(cacheKey, result);
+  return result;
 }
 
 // ── Scroll-craft type scale ──

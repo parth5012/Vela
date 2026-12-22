@@ -37,6 +37,7 @@ const mockTasks: TaskEntity[] = [
     last_run: null,
     next_run: 1700000000,
     created_at: 1690000000,
+    updated_at: 1690000000,
   },
   {
     id: 'task-2',
@@ -50,6 +51,7 @@ const mockTasks: TaskEntity[] = [
     last_run: null,
     next_run: 1700000000,
     created_at: 1690000000,
+    updated_at: 1690000000,
   },
 ];
 

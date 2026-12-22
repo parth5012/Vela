@@ -57,49 +57,55 @@ export function parseSearchContent(rawContent: string): SearchSource[] {
   if (!cleaned) return sources;
 
   // 1. Try parsing as JSON
-  try {
-    const parsed = JSON.parse(cleaned);
-    let items: any[] = [];
+  const firstChar = cleaned.charCodeAt(0);
+  if (firstChar === 123 || firstChar === 91) {
+    try {
+      const parsed = JSON.parse(cleaned);
+      let items: any[] = [];
 
-    if (Array.isArray(parsed)) {
-      items = parsed;
-    } else if (parsed && typeof parsed === 'object') {
-      // Look for common search result array keys
-      const potentialKeys = ['results', 'sources', 'organic_results', 'organic', 'matches'];
-      for (const key of potentialKeys) {
-        if (Array.isArray(parsed[key])) {
-          items = parsed[key];
-          break;
+      if (Array.isArray(parsed)) {
+        items = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        const potentialKeys = ['results', 'sources', 'organic_results', 'organic', 'matches'];
+        for (const key of potentialKeys) {
+          if (Array.isArray(parsed[key])) {
+            items = parsed[key];
+            break;
+          }
         }
       }
-    }
 
-    for (const item of items) {
-      if (item && typeof item === 'object') {
-        const url = item.url || item.link;
-        if (typeof url === 'string' && url.trim()) {
-          const title = typeof item.title === 'string' ? item.title.trim() : (typeof item.name === 'string' ? item.name.trim() : '');
-          const snippet = typeof item.snippet === 'string' ? item.snippet.trim() : (typeof item.content === 'string' ? item.content.trim() : undefined);
-          const domain = extractDomain(url);
-          const favicon = typeof item.favicon === 'string' && item.favicon.trim() ? item.favicon.trim() : undefined;
-          const siteName = typeof item.siteName === 'string' ? item.siteName.trim() : (typeof item.source === 'string' ? item.source.trim() : undefined);
-          sources.push({
-            title: title || domain,
-            url: url.trim(),
-            domain,
-            snippet,
-            favicon,
-            siteName,
-          });
+      for (const item of items) {
+        if (item && typeof item === 'object') {
+          const url = item.url || item.link;
+          if (typeof url === 'string' && url.trim()) {
+            const title = typeof item.title === 'string' ? item.title.trim() : (typeof item.name === 'string' ? item.name.trim() : '');
+            const snippet = typeof item.snippet === 'string' ? item.snippet.trim() : (typeof item.content === 'string' ? item.content.trim() : undefined);
+            const domain = extractDomain(url);
+            const favicon = typeof item.favicon === 'string' && item.favicon.trim() ? item.favicon.trim() : undefined;
+            const siteName = typeof item.siteName === 'string' ? item.siteName.trim() : (typeof item.source === 'string' ? item.source.trim() : undefined);
+            sources.push({
+              title: title || domain,
+              url: url.trim(),
+              domain,
+              snippet,
+              favicon,
+              siteName,
+            });
+          }
         }
       }
-    }
 
-    if (sources.length > 0) {
-      return deduplicateSources(sources);
+      if (sources.length > 0) {
+        return deduplicateSources(sources);
+      }
+    } catch (e) {
+      // Fail-safe to Regex fallbacks
     }
-  } catch (e) {
-    // Fail-safe to Regex fallbacks
+  }
+
+  if (!cleaned.includes('http')) {
+    return deduplicateSources(sources);
   }
 
   // 2. Regex fallback for Markdown links: [Title](URL)

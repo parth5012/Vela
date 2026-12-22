@@ -275,11 +275,22 @@ class DBClient:
             return True
         return False
 
-    def get_conversation_history(self, conversation_id: str) -> list[Experience]:
-        """Fetches all experiences associated with conversation ordered chronologically."""
-        return self.session.query(Experience).filter_by(
-            conversation_id=conversation_id
-        ).order_by(Experience.created_at.asc()).all()
+    def get_conversation_history(self, conversation_id: str, limit: int | None = None, before_id: str | None = None) -> list[Experience]:
+        """Fetches experiences for a conversation chronologically.
+
+        ``limit`` returns only the most recent N turns (still chronological);
+        ``before_id`` anchors the window before a known experience row.
+        """
+        query = self.session.query(Experience).filter_by(conversation_id=conversation_id)
+        if before_id:
+            anchor = self.session.query(Experience.created_at).filter_by(id=before_id).first()
+            if anchor and anchor[0] is not None:
+                query = query.filter(Experience.created_at < anchor[0])
+        if limit:
+            rows = query.order_by(Experience.created_at.desc()).limit(limit).all()
+            rows.reverse()
+            return rows
+        return query.order_by(Experience.created_at.asc()).all()
 
     def get_briefing_config(self) -> dict:
         """Retrieves briefing config with default values."""

@@ -373,6 +373,8 @@ def _build_router():
     def e2e_reset() -> dict[str, Any]:
         seeded = seed_e2e_db()
         _provider.clear()
+        from agent import main as _main
+        _main.plugin_service.restore_default_agents()
         return {
             "ok": True,
             "thread_id": seeded.thread_id,

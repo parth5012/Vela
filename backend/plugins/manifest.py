@@ -1,0 +1,177 @@
+"""Declarative manifest, starter card, and signed catalog schemas for Vela plugins."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+BUNDLED_CATALOG_PATH = Path(__file__).resolve().parent / "bundled_catalog.json"
+
+
+class AgentManifestEntry(BaseModel):
+    """Single persona definition inside a declarative plugin manifest."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(..., max_length=120)
+    name: str = Field(..., max_length=200)
+    description: str = Field(default="", max_length=2000)
+    icon: str = Field(default="🤖", max_length=32)
+    system_prompt: str = Field(default="", max_length=32000)
+    compact_prompt_instructions: str = Field(default="", max_length=16000)
+    tool_names: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("id", "name")
+    @classmethod
+    def _require_non_empty_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Agent manifest entry id and name must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+
+class PluginManifest(BaseModel):
+    """Validated declarative persona plugin manifest."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(..., max_length=120)
+    version: str = Field(..., max_length=64)
+    name: str = Field(..., max_length=200)
+    description: str = Field(default="", max_length=2000)
+    author: str = Field(default="Vela", max_length=120)
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
+    permissions: list[str] = Field(default_factory=list, max_length=32)
+    min_app_version: str = Field(default="1.0.0", alias="minAppVersion", max_length=64)
+    agents: list[AgentManifestEntry] = Field(default_factory=list, max_length=50)
+
+    @field_validator("id", "version", "name")
+    @classmethod
+    def _require_non_empty_header(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Plugin manifest id, version, and name must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+
+class CatalogEntry(BaseModel):
+    """Signed catalog index entry pointing to a plugin manifest."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(..., max_length=120)
+    version: str = Field(..., max_length=64)
+    name: str = Field(..., max_length=200)
+    description: str = Field(default="", max_length=2000)
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
+    permissions: list[str] = Field(default_factory=list, max_length=32)
+    min_app_version: str = Field(default="1.0.0", alias="minAppVersion", max_length=64)
+    manifest_url: str = Field(..., max_length=512)
+    sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$")
+
+    @field_validator("id", "version", "name", "manifest_url", "sha256")
+    @classmethod
+    def _require_non_empty_entry(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Catalog entry fields id, version, name, manifest_url, and sha256 must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+
+class SignedPluginCatalog(BaseModel):
+    """Signed catalog envelope served by the curated plugin store."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    version: int = 1
+    generated_at: str = Field(default="", alias="generatedAt", max_length=64)
+    plugins: list[CatalogEntry] = Field(default_factory=list, max_length=100)
+    signature: str = Field(..., max_length=256)
+
+    @field_validator("plugins")
+    @classmethod
+    def _require_unique_plugin_ids(cls, entries: list[CatalogEntry]) -> list[CatalogEntry]:
+        seen_ids: set[str] = set()
+        for entry in entries:
+            if entry.id in seen_ids:
+                msg = f"Signed catalog contains duplicate plugin id '{entry.id}'"
+                raise ValueError(msg)
+            seen_ids.add(entry.id)
+        return entries
+
+
+class StarterCard(BaseModel):
+    """One suggestion starter contributed by a plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    text: str
+    agent: str
+
+    @field_validator("id", "label", "text", "agent")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            msg = "starter card fields must be non-empty strings"
+            raise ValueError(msg)
+        return value
+
+
+class StarterPluginManifest(BaseModel):
+    """A plugin identity plus the starter cards it owns."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    version: str
+    starter_cards: list[StarterCard]
+
+    @field_validator("id", "name", "version")
+    @classmethod
+    def _non_empty_identity(cls, value: str) -> str:
+        if not value.strip():
+            msg = "plugin identity fields must be non-empty strings"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _unique_card_ids(self) -> StarterPluginManifest:
+        card_ids = [card.id for card in self.starter_cards]
+        if len(card_ids) != len(set(card_ids)):
+            msg = "starter card ids must be unique within a plugin"
+            raise ValueError(msg)
+        return self
+
+
+def load_manifest(raw: dict[str, Any] | str) -> StarterPluginManifest:
+    """Validate one starter plugin manifest from a mapping or a raw JSON string."""
+    data: Any = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            msg = "plugin manifest is not valid JSON"
+            raise ValueError(msg) from exc
+    if not isinstance(data, dict):
+        msg = "plugin manifest must be a JSON object"
+        raise TypeError(msg)
+    return StarterPluginManifest.model_validate(data)
+
+
+def load_bundled_catalog(path: Path | None = None) -> list[StarterPluginManifest]:
+    """Load and validate every starter plugin in the bundled catalog snapshot."""
+    catalog_path = path if path is not None else BUNDLED_CATALOG_PATH
+    data = json.loads(catalog_path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        msg = "bundled catalog must be a JSON list of plugin manifests"
+        raise TypeError(msg)
+    return [load_manifest(entry) for entry in data]

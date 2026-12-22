@@ -159,6 +159,17 @@ repro_steps = [
 ]
 notes = "Introduced one authoritative BACKEND_HEALTH_TIMEOUT_MS = 90s in utils/healthProbe, matching the SSE cold-start budget; the background probe, setup, connection screens and manual history refresh now share it. Abort timers clear on every path, overlapping probe triggers are coalesced, and stop() aborts and clears the in-flight probe."
 
+[BUG-backend-191]
+title = "SQLite sync writes fsync on every savepoint: /api/sync/push of 100 ops took ~2.5-3s instead of ~90ms"
+status = "fixed"
+failing_test = "backend/tests/test_session.py::test_savepoint_release_keeps_outer_transaction_open"
+repro_steps = [
+  "cd backend && rm -f test_vela_backend.db",
+  "Seed a conversation with source='android_client' and POST /api/sync/push with 100 message operations",
+  "Observe ~2.5-3s per batch on disk-backed SQLite: pysqlite never issued BEGIN, so each SAVEPOINT was the outermost transaction and its RELEASE committed + fsynced"
+]
+notes = "db/session.py now sets isolation_level=None and issues an explicit BEGIN on the 'begin' event (documented pysqlite recipe). Savepoints nest inside one real transaction, so a 100-op sync batch drops to ~90ms. Same recipe mirrored in the isolated_db test engine."
+
 
 
 

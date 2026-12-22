@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { formatTimestamp } from '../../utils/date';
 import type { AuroraGradient, ThemeColors } from '../../utils/theme';
@@ -27,7 +27,7 @@ export default function BubbleFooter({
   aurora,
   colors,
 }: BubbleFooterProps) {
-  const formatted = formatTimestamp(createdAt);
+  const formatted = useMemo(() => formatTimestamp(createdAt), [createdAt]);
   const showDot = Boolean(isStreaming && !isUser && formatted !== null && inViewport);
   const pulse = useRef(new Animated.Value(0.4)).current;
 

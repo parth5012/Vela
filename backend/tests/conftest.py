@@ -189,6 +189,11 @@ def _isolated_test_db(monkeypatch, tmp_path):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(engine, "begin")
+    def _do_begin(conn):
+        conn.exec_driver_sql("BEGIN")
 
     tables = [
         Base.metadata.tables[name] for name in SQLITE_SAFE_TABLES if name in Base.metadata.tables

@@ -199,8 +199,9 @@ def test_filter_findings_ignores_pre_existing_debt(gate):
 
 
 def test_ruff_step_delegates_to_the_driver(gate):
-    (pytest_step, _scripts_step, ruff_step) = gate.build_steps("backend")
+    (pytest_step, scripts_step, ruff_step) = gate.build_steps("backend")
     assert pytest_step.name == "pytest"
+    assert scripts_step.name == "scripts-tests"
     assert ruff_step.name == "ruff"
     assert ruff_step.cmd[1] == str(gate.ROOT / "vela_ci.py")
     assert ruff_step.cmd[-2:] == ["--base", gate.DEFAULT_RUFF_BASE]

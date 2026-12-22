@@ -81,6 +81,7 @@ export const tasks = sqliteTable('tasks', {
   last_run: integer('last_run'),
   next_run: integer('next_run'),
   created_at: integer('created_at').notNull(),
+  updated_at: integer('updated_at').notNull(),
 });
 
 export const taskRuns = sqliteTable('task_runs', {
@@ -171,5 +172,17 @@ export const executedToolMarks = sqliteTable('executed_tool_marks', {
 
 export type ExecutedToolMarkEntity = typeof executedToolMarks.$inferSelect;
 export type InsertExecutedToolMarkEntity = typeof executedToolMarks.$inferInsert;
+
+export const installedPlugins = sqliteTable('installed_plugins', {
+  plugin_id: text('plugin_id').primaryKey(),
+  version: text('version').notNull(),
+  manifest_json: text('manifest_json').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).default(true).notNull(),
+  installed_at: text('installed_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+export type InstalledPluginEntity = typeof installedPlugins.$inferSelect;
+export type InsertInstalledPluginEntity = typeof installedPlugins.$inferInsert;
 
 

@@ -406,6 +406,45 @@ def migrate_chat_columns_bigint(
         return False
 
 
+def migrate_plugin_tables(
+    engine, *, raise_on_error: bool = False, echo: Echo | None = None
+) -> None:
+    """Ensure the plugin tables exist (models own their definitions)."""
+    try:
+        from db.models import Base as models_base
+
+        table_names = ("plugins", "plugin_versions", "installed_plugins")
+        plugin_tables = [
+            models_base.metadata.tables[name]
+            for name in table_names
+            if name in models_base.metadata.tables
+        ]
+        models_base.metadata.create_all(bind=engine, tables=plugin_tables)
+        _say(echo, "  Plugin tables ensured.")
+    except Exception as exc:
+        logger.error("Failed to migrate plugin tables", error=str(exc))
+        if raise_on_error:
+            raise
+
+
+def ensure_hot_path_indexes(
+    engine, *, raise_on_error: bool = False, echo: Echo | None = None
+) -> None:
+    """Create the hot-path indexes idempotently on any provisioned database."""
+    from db.session import HOT_PATH_INDEX_DDL
+
+    for ddl in HOT_PATH_INDEX_DDL:
+        try:
+            with engine.begin() as conn:
+                conn.execute(sqlalchemy.text(ddl))
+            _say(echo, f"  ok: {ddl.split(' ON ')[0].split('IF NOT EXISTS ')[-1]}")
+        except Exception as exc:
+            _say(echo, f"  skipped ({exc}): {ddl}")
+            logger.error("Failed to create hot-path index", error=str(exc))
+            if raise_on_error:
+                raise
+
+
 def run_migrations(engine, *, raise_on_error: bool = False) -> None:
     """Run every idempotent migration once, in the lifespan's historical order.
 
@@ -422,3 +461,5 @@ def run_migrations(engine, *, raise_on_error: bool = False) -> None:
     migrate_oauth_tokens_composite_pk(engine, raise_on_error=True)
     migrate_owner_oauth_tokens(engine, raise_on_error=raise_on_error)
     migrate_chat_columns_bigint(engine, raise_on_error=True)
+    ensure_hot_path_indexes(engine, raise_on_error=raise_on_error)
+    migrate_plugin_tables(engine, raise_on_error=raise_on_error)

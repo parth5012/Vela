@@ -15,8 +15,12 @@ from db.models import (
     CheckIn,
     Conversation,
     Experience,
+    InstalledPlugin,
     OAuthToken,
     PendingClientMailbox,
+    Plugin,
+    PluginStarter,
+    PluginVersion,
     SkillsRegistry,
     SyncMessage,
     SystemPromptFragment,
@@ -80,6 +84,10 @@ def _do_reset(session: Session) -> None:
         SystemPromptFragment,
         SkillsRegistry,
         PendingClientMailbox,
+        InstalledPlugin,
+        PluginVersion,
+        Plugin,
+        PluginStarter,
     ]
     for model in tables_to_clear:
         with suppress(Exception):

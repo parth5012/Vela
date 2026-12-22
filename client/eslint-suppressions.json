@@ -1015,7 +1015,7 @@
   },
   "utils/sourceParser.ts": {
     "vela/no-comments": {
-      "count": 14
+      "count": 13
     }
   },
   "utils/sse.ts": {

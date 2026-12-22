@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS experiences (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_experiences_conversation_id ON experiences(conversation_id);
+CREATE INDEX IF NOT EXISTS ix_experiences_conversation_created ON experiences(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_experiences_unconsolidated ON experiences(created_at) WHERE consolidated = false;
 
 CREATE TABLE IF NOT EXISTS system_prompt_fragments (
     key VARCHAR(100) PRIMARY KEY,
@@ -107,6 +109,7 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS agent VARCHAR(50) DEFAULT 'pe
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS active_skill VARCHAR(50) DEFAULT NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'telegram' NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_conversations_source ON conversations(source);
 
 CREATE TABLE IF NOT EXISTS sync_messages (
     id VARCHAR(50) PRIMARY KEY,
@@ -116,6 +119,7 @@ CREATE TABLE IF NOT EXISTS sync_messages (
     provider VARCHAR(50) NOT NULL,
     created_at BIGINT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_sync_messages_conversation_id ON sync_messages(conversation_id);
 
 CREATE TABLE IF NOT EXISTS system_settings (
     key VARCHAR(100) PRIMARY KEY,
@@ -166,3 +170,48 @@ CREATE TABLE IF NOT EXISTS chat_attachments (
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_thread_id ON chat_attachments(thread_id);
 CREATE INDEX IF NOT EXISTS idx_chat_attachments_message_id ON chat_attachments(message_id);
 
+CREATE TABLE IF NOT EXISTS plugins (
+    id VARCHAR(120) PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    description TEXT DEFAULT '' NOT NULL,
+    author VARCHAR(120) DEFAULT 'Vela' NOT NULL,
+    latest_version VARCHAR(64) NOT NULL,
+    capabilities JSONB DEFAULT '[]'::jsonb NOT NULL,
+    permissions JSONB DEFAULT '[]'::jsonb NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plugin_versions (
+    id VARCHAR(200) PRIMARY KEY,
+    plugin_id VARCHAR(120) REFERENCES plugins(id) ON DELETE CASCADE NOT NULL,
+    version VARCHAR(64) NOT NULL,
+    min_app_version VARCHAR(64) DEFAULT '1.0.0' NOT NULL,
+    sha256 VARCHAR(128) NOT NULL,
+    manifest_json JSONB NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT uq_plugin_versions_plugin_version UNIQUE (plugin_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_versions_plugin_id ON plugin_versions(plugin_id);
+
+CREATE TABLE IF NOT EXISTS installed_plugins (
+    plugin_id VARCHAR(120) REFERENCES plugins(id) ON DELETE CASCADE PRIMARY KEY,
+    version VARCHAR(64) NOT NULL,
+    manifest_json JSONB NOT NULL,
+    enabled BOOLEAN DEFAULT TRUE NOT NULL,
+    installed_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plugin_starters (
+    plugin_id VARCHAR(100) NOT NULL,
+    card_id VARCHAR(100) NOT NULL,
+    label VARCHAR(255) NOT NULL,
+    text TEXT NOT NULL,
+    agent VARCHAR(100) NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    PRIMARY KEY (plugin_id, card_id)
+);

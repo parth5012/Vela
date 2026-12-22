@@ -2,6 +2,13 @@ import { classifyCloudError, CloudProviderError } from '../utils/providers/error
 import { buildContextMessages } from '../utils/providers/context';
 import { streamCloudResponse, getLanguageModel } from '../utils/providers';
 
+// The 'ai' module namespace is frozen, so jest.spyOn cannot redefine
+// streamText on it. Mock the module with a plain, spy-able object instead.
+jest.mock('ai', () => {
+  const actual = jest.requireActual('ai');
+  return { ...actual, streamText: jest.fn() };
+});
+
 describe('Cloud Provider Layer', () => {
   describe('classifyCloudError', () => {
     it('classifies 401 and invalid key errors as auth', () => {
