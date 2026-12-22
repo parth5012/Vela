@@ -7,6 +7,7 @@ from agent.registry import AGENT_REGISTRY
 from agent.state import AgentState
 from db.models import Conversation, Experience, MemoryVector, SystemPromptFragment
 from db.session import get_db_session
+from plugins.service import get_active_skill_prompt
 from utils import config, env_keys
 from utils.llm import get_embeddings
 
@@ -152,9 +153,14 @@ def build_recent_messages(state: AgentState) -> str:
 
 
 
-def _fetch_agent_and_rules(db_conv_id: str, default_agent_id: str) -> tuple[str, str]:
+def _fetch_agent_and_rules(
+    db_conv_id: str,
+    default_agent_id: str,
+    active_skill: str | None = None,
+) -> tuple[str, str, str | None]:
     agent_id = default_agent_id
     dynamic_rules_section = ""
+    skill_prompt: str | None = None
     try:
         with get_db_session() as session:
             if agent_id == "personal assistant" and db_conv_id and db_conv_id != "conv-123":
@@ -165,9 +171,12 @@ def _fetch_agent_and_rules(db_conv_id: str, default_agent_id: str) -> tuple[str,
             fragment = session.query(SystemPromptFragment).filter_by(key="dynamic_rules").first()
             if fragment and fragment.content:
                 dynamic_rules_section = f"\n\n# Dynamic Rules\n{fragment.content}\n"
+
+            if active_skill:
+                skill_prompt = get_active_skill_prompt(session, active_skill)
     except Exception:
         pass
-    return agent_id, dynamic_rules_section
+    return agent_id, dynamic_rules_section, skill_prompt
 
 
 async def build_system_prompt(state: AgentState) -> str:
@@ -175,10 +184,13 @@ async def build_system_prompt(state: AgentState) -> str:
     chat_id = state.get("telegram_chat_id", 0)
 
     agent_id = state.get("agent") or "personal assistant"
-    context, recent_messages, (agent_id, dynamic_rules_section) = await asyncio.gather(
-        asyncio.to_thread(build_context, state),
-        asyncio.to_thread(build_recent_messages, state),
-        asyncio.to_thread(_fetch_agent_and_rules, db_conv_id, agent_id),
+    active_skill = state.get("active_skill")
+    context, recent_messages, (agent_id, dynamic_rules_section, skill_content) = (
+        await asyncio.gather(
+            asyncio.to_thread(build_context, state),
+            asyncio.to_thread(build_recent_messages, state),
+            asyncio.to_thread(_fetch_agent_and_rules, db_conv_id, agent_id, active_skill),
+        )
     )
 
     # Look up agent instructions from the formal registry
@@ -188,13 +200,7 @@ async def build_system_prompt(state: AgentState) -> str:
     if persona_section:
         dynamic_rules_section += f"\n{persona_section}"
 
-    active_skill = state.get("active_skill")
-    if active_skill:
-        from skills import skills
-        skill_obj = next((s for s in skills if s.name == active_skill), None)
-        if skill_obj:
-            skill_content = await skill_obj.execute(state)
-            if skill_content:
-                dynamic_rules_section += f"\n\n# Active Skill Instructions\n{skill_content}\n"
+    if skill_content:
+        dynamic_rules_section += f"\n\n# Active Skill Instructions\n{skill_content}\n"
 
     return MAIN_PROMPT.format(db_conv_id=db_conv_id, chat_id=chat_id, context=context, recent_messages=recent_messages, dynamic_rules_section=dynamic_rules_section)

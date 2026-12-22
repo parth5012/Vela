@@ -414,6 +414,10 @@ class PluginInstallRequest(BaseModel):
     version: Optional[str] = None
 
 
+class SkillToggleRequest(BaseModel):
+    enabled: bool
+
+
 def _publish_committed_plugins() -> None:
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -511,6 +515,23 @@ def uninstall_plugin_query_route(plugin_id: str = Query(...)):
 
 
 app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
+
+
+@app.get("/api/plugins/skills", dependencies=[Depends(verify_api_key)])
+def list_plugin_skills():
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            return plugin_service.list_skills(session)
+
+
+@app.put("/api/plugins/skills/{skill_name}", dependencies=[Depends(verify_api_key)])
+def toggle_plugin_skill(skill_name: str, payload: SkillToggleRequest):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                return plugin_service.set_skill_enabled(session, skill_name, payload.enabled)
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
