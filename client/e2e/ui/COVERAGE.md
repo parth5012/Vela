@@ -65,3 +65,5 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
+| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
