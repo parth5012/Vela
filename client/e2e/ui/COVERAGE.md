@@ -65,3 +65,13 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Backlog specs (added 2026-12-23)
+
+Extends backlog items B02, B14 and B19 from `docs/e2e-coverage-backlog.md`.
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Cloud provider routing | `client/e2e/ui/specs/cloud-providers.spec.ts` | A custom OpenAI-compatible endpoint is saved into the config store, set active (cloud mode), and survives a cold reload; an empty key is refused with no state change. |
+| Remaining message actions | `client/e2e/ui/specs/message-actions-extra.spec.ts` | Copy Code Blocks Only writes exactly the fenced code to the clipboard; Response Info reports model/word/character counts; Download as MD closes the sheet and reports the web sharing failure. |
+| Briefing failure & history | `client/e2e/ui/specs/briefing-failure-history.spec.ts` | A real 401 on `PUT /api/briefing/config` raises the Save Failed alert and leaves the server config unchanged; the history screen with zero rows shows its empty state and settings action. |

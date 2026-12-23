@@ -306,6 +306,19 @@ def _fixture_briefing_history() -> dict[str, Any]:
     }
 
 
+def _fixture_empty_briefing_history() -> dict[str, Any]:
+    """Default DB state with every briefing row removed (empty history view)."""
+    from db.models import Briefing
+    from db.session import get_db_session
+
+    seeded = seed_e2e_db()
+    _provider.clear()
+    with get_db_session() as session:
+        session.query(Briefing).delete()
+
+    return {"briefings": [], "thread_id": seeded.thread_id}
+
+
 def _fixture_error_turn() -> dict[str, Any]:
     """Default DB state with a scripted error turn."""
     seed_e2e_db()
@@ -331,6 +344,7 @@ _FIXTURE_REGISTRY: dict[str, Any] = {
     "default": _fixture_default,
     "populated_threads": _fixture_populated_threads,
     "briefing_history": _fixture_briefing_history,
+    "empty_briefing_history": _fixture_empty_briefing_history,
     "error_turn": _fixture_error_turn,
     "delay_stream": _fixture_delay_stream,
 }

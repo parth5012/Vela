@@ -98,6 +98,14 @@ def test_e2e_fixture_seeding_and_reset(e2e_client):
     assert briefings_resp.status_code == 200
     assert len(briefings_resp.json()) == 5
 
+    # 2b. Empty history fixture removes every briefing row (empty-state spec).
+    resp = e2e_client.post("/_e2e/fixture", json={"name": "empty_briefing_history"})
+    assert resp.status_code == 200
+    assert resp.json()["details"]["briefings"] == []
+    empty_resp = e2e_client.get("/api/briefings?days=14", headers=_auth_headers())
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == []
+
     # 3. Reset
     reset_resp = e2e_client.post("/_e2e/reset")
     assert reset_resp.status_code == 200
