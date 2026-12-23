@@ -266,3 +266,8 @@ Each entry:
 - Measured after: same hydration profile 103 ms / 0 AsyncStorage writes (the final snapshot is coalesced by slice 1).
 - Verification: `chatFeed` + `chatRepository` 39/39; related suites green; `npx tsc --noEmit` clean; eslint 0 errors on changed files.
 - Council: same round as slice 1 (DeepSeek V4.1 Flash Free 6/10, HY4 Flash Free 7/10) asked for the streaming guard, `activeThreadId` preservation, persist `version`/`migrate` preservation and identity tests; all addressed.
+
+## 2026-12-23 — E2E swarm: overlay, feed primitives, sync badges (branch t3/e2e-swarm-overlay-feed-sync)
+- Status: Review.
+- Change: added `client/e2e/ui/specs/overlay.spec.ts` (B10), `feed-primitives.spec.ts` (B18) and `sync-indicators.spec.ts` (B23). Extended the E2E seam with `seedSettings({ floatingOverlay })` and `seedOffline({ syncState })`. Wired `TypingIndicator` into the Quick Chat streaming row (it had no production call site) and added `mini-chat-panel` / `mini-chat-send` testIDs. Made the assigned-port workflow actually work end to end: `E2E_BACKEND_PORT` now derives `BACKEND_URL` and is passed to the Expo server as `EXPO_PUBLIC_E2E_API_URL` for the loader's default API URL.
+- Verification: `npx playwright test` per spec on `E2E_CLIENT_PORT=8251 E2E_BACKEND_PORT=8252` (2 passed each: sync 24.6 s, feed 26.2 s, overlay 24.8 s); `npx tsc --noEmit` clean.
