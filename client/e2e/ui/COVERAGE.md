@@ -65,3 +65,13 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Backlog coverage specs (added 2026-12-23)
+
+Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright coverage:
+
+| ID | Area | Spec Path | What is Asserted |
+|---|---|---|---|
+| B15 | Settings hub click-through | `client/e2e/ui/specs/settings-hub.spec.ts` | Every hub row (all 22 rows across the 9 groups, including duplicate destinations) opens its target screen, asserts the target title while visible, and returns to the hub. Covers gallery and onboarding replay too. |
+| B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
+| B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |
