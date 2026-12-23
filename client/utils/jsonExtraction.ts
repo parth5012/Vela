@@ -2,8 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NeedleModule from '../modules/needle';
 import { useConfigStore } from '../store/useConfigStore';
 import {
-  getLocalLlmFallbackReason,
-  isUsingMockFallback,
+  getLocalEngineStatus,
   isLocalLlmDown,
   isLocalModelLoaded,
   localModelStorageKey,
@@ -121,20 +120,8 @@ export function buildSchemaOnlyToolsJson(schemaText: string): BuildToolsResult {
  * presented as a schema-conforming extraction.
  */
 export function getExtractionMockState(): { mock: boolean; reason: string | null } {
-  let reason: string | null = null;
-  try {
-    if (!NeedleModule.hasNativeLibrary()) {
-      reason =
-        'The Needle native library is not packaged in this build (mock fallback stub is active). Use a development build with the Needle engine.';
-    }
-  } catch {
-    reason = 'Needle native library unavailable in this build.';
-  }
-  if (!reason) reason = getLocalLlmFallbackReason();
-  if (!reason && isUsingMockFallback()) {
-    reason = 'Local inference is running on the mock fallback path.';
-  }
-  return { mock: !!reason, reason };
+  const status = getLocalEngineStatus();
+  return { mock: !status.native, reason: status.reason };
 }
 
 /**

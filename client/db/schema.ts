@@ -1,4 +1,5 @@
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+import type { ConnectionMode } from '../types/connection';
 
 export const threads = sqliteTable('threads', {
   id: text('id').primaryKey(),
@@ -76,10 +77,11 @@ export const tasks = sqliteTable('tasks', {
   recurrence_rule: text('recurrence_rule').notNull(),
   linked_agent: text('linked_agent'),
   task_prompt: text('task_prompt').notNull(),
-  connection_mode: text('connection_mode').$type<'server' | 'local' | 'cloud'>(),
+  connection_mode: text('connection_mode').$type<ConnectionMode>(),
   last_run: integer('last_run'),
   next_run: integer('next_run'),
   created_at: integer('created_at').notNull(),
+  updated_at: integer('updated_at').notNull(),
 });
 
 export const taskRuns = sqliteTable('task_runs', {
@@ -184,4 +186,16 @@ export const messageMetrics = sqliteTable('message_metrics', {
 
 export type MessageMetricEntity = typeof messageMetrics.$inferSelect;
 export type NewMessageMetricEntity = typeof messageMetrics.$inferInsert;
+
+export const installedPlugins = sqliteTable('installed_plugins', {
+  plugin_id: text('plugin_id').primaryKey(),
+  version: text('version').notNull(),
+  manifest_json: text('manifest_json').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).default(true).notNull(),
+  installed_at: text('installed_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+export type InstalledPluginEntity = typeof installedPlugins.$inferSelect;
+export type InsertInstalledPluginEntity = typeof installedPlugins.$inferInsert;
 

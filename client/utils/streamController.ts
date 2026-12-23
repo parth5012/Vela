@@ -36,6 +36,7 @@ import { healXmlTags } from './xmlHealer';
 import { stripReasoning } from './reasoning';
 import {
   StreamPhase,
+  getActiveStreamThreadIds,
   getSharedStreamPhase,
   isActiveStreamPhase,
   registerStreamControllerBridge,
@@ -129,8 +130,8 @@ export class StreamControllerImpl implements StreamController {
     setSharedStreamPhase(threadId, nextPhase);
     const wasActive = isActiveStreamPhase(current);
     const isNowActive = isActiveStreamPhase(nextPhase);
-    if (wasActive !== isNowActive) {
-      useChatStore.getState().setStreamingThread(threadId, isNowActive);
+    if (wasActive && !isNowActive) {
+      useChatStore.getState().setStreamingThread(threadId, false);
     }
   }
 
@@ -437,7 +438,7 @@ export class StreamControllerImpl implements StreamController {
       ...this.abortControllers.keys(),
       ...this.activeEntries.keys(),
       ...Object.keys(this.throttleTimers),
-      ...useChatStore.getState().streamingThreadIds,
+      ...getActiveStreamThreadIds(),
     ]);
     await Promise.all(Array.from(threadIds).map((id) => this.stopStream(id, opts)));
   }

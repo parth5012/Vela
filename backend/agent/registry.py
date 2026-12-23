@@ -32,15 +32,45 @@ class AgentConfig:
     ])
 
 
+def _clone_agent_config(cfg: AgentConfig) -> AgentConfig:
+    return AgentConfig(
+        identifier=cfg.identifier,
+        display_name=cfg.display_name,
+        description=cfg.description,
+        prompt_instructions=cfg.prompt_instructions,
+        compact_prompt_instructions=cfg.compact_prompt_instructions,
+        tool_names=list(cfg.tool_names),
+    )
+
+
 class AgentRegistry:
     """Mapping of agent identifiers to their configuration."""
 
     def __init__(self) -> None:
         self._agents: dict[str, AgentConfig] = {}
+        self._default_snapshot: list[AgentConfig] = []
 
     def register(self, config: AgentConfig) -> None:
         """Register an agent configuration."""
         self._agents[config.identifier] = config
+
+    def capture_snapshot(self) -> list[AgentConfig]:
+        """Return a deep-copied snapshot of all currently registered agents."""
+        return [_clone_agent_config(cfg) for cfg in self._agents.values()]
+
+    def restore_snapshot(self, snapshot: list[AgentConfig]) -> None:
+        """Restore the registry state from a previously captured snapshot."""
+        self._agents = {cfg.identifier: _clone_agent_config(cfg) for cfg in snapshot}
+
+    def snapshot_defaults(self) -> None:
+        """Capture the current registered agents as the built-in default set."""
+        self._default_snapshot = self.capture_snapshot()
+
+    def restore_defaults(self) -> None:
+        """Restore the registry to its built-in default snapshot."""
+        if not self._default_snapshot:
+            return
+        self.restore_snapshot(self._default_snapshot)
 
     def get(self, identifier: str) -> Optional[AgentConfig]:
         """Look up an agent by identifier. Returns None if not found."""
@@ -328,6 +358,8 @@ _registry.register(AgentConfig(
         "liquid_decision",
     ],
 ))
+
+_registry.snapshot_defaults()
 
 # Public singleton — import this wherever agent config is needed
 AGENT_REGISTRY: AgentRegistry = _registry

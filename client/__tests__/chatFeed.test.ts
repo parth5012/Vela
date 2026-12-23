@@ -103,6 +103,31 @@ describe('buildChatFeedItems', () => {
     expect(second.find((i) => i.type === 'date_divider')!.id).toBe(divider.id);
   });
 
+  it('reuses message item identity across rebuilds and only replaces changed messages', () => {
+    const messages = [
+      makeMessage('a', localIso(2026, 9, 21, 9, 0)),
+      makeMessage('b', localIso(2026, 9, 21, 10, 0)),
+    ];
+    const first = buildChatFeedItems(messages);
+    const firstMessages = new Map(
+      first.filter((i) => i.type === 'message').map((i) => [i.id, i])
+    );
+
+    const second = buildChatFeedItems(messages);
+    for (const item of second) {
+      if (item.type === 'message') expect(item).toBe(firstMessages.get(item.id));
+    }
+
+    const streamed = [...messages];
+    streamed[1] = { ...streamed[1], content: 'streamed token' };
+    const third = buildChatFeedItems(streamed);
+    const thirdMessages = new Map(
+      third.filter((i) => i.type === 'message').map((i) => [i.id, i])
+    );
+    expect(thirdMessages.get('a')).toBe(firstMessages.get('a'));
+    expect(thirdMessages.get('b')).not.toBe(firstMessages.get('b'));
+  });
+
   it('maps correctly to FlashList recycling item types and keys', () => {
     const messages: Message[] = [
       makeMessage('a', localIso(2026, 9, 21, 9, 0)),

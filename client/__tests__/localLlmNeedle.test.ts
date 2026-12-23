@@ -9,6 +9,7 @@ import {
   isLocalModelLoaded,
   streamLocalLlmResponse,
   getLocalLlmFallbackReason,
+  getLocalEngineStatus,
 } from '../utils/localLlm';
 import { sniffMagicBytes } from '../utils/customModelStorage';
 
@@ -152,6 +153,38 @@ describe('localLlm NeedleEngine (.cact) integration', () => {
 
     expect(NeedleModule.init).not.toHaveBeenCalled();
     expect(getLocalLlmFallbackReason()).toContain('not packaged');
+  });
+
+  it('reports one native engine status when the library is present and no fallback is active', () => {
+    expect(getLocalEngineStatus()).toEqual({
+      native: true,
+      label: 'Accelerated (native)',
+      reason: null,
+      nativeLibrary: true,
+    });
+  });
+
+  it('reports the mock engine status when the native library is absent', () => {
+    (NeedleModule.hasNativeLibrary as jest.Mock).mockReturnValueOnce(false);
+
+    const status = getLocalEngineStatus();
+
+    expect(status.native).toBe(false);
+    expect(status.nativeLibrary).toBe(false);
+    expect(status.label).toBe('Mock Fallback');
+    expect(status.reason).toContain('not packaged');
+  });
+
+  it('reports the mock engine status with the inference fallback reason', async () => {
+    (NeedleModule.init as jest.Mock).mockRejectedValueOnce(new Error('needle exploded'));
+
+    await initializeLocalModel();
+
+    const status = getLocalEngineStatus();
+    expect(status.native).toBe(false);
+    expect(status.nativeLibrary).toBe(true);
+    expect(status.label).toBe('Mock Fallback');
+    expect(status.reason).toContain('needle exploded');
   });
 
   it('streams response and tool calls via NeedleModule', async () => {    await initializeLocalModel();

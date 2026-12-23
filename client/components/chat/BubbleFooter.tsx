@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { formatTimestamp } from '../../utils/date';
 import { DURATIONS, EASING } from '../../utils/motion';
@@ -36,7 +36,7 @@ export default function BubbleFooter({
   sizes,
   showPerfChip,
 }: BubbleFooterProps) {
-  const formatted = formatTimestamp(createdAt);
+  const formatted = useMemo(() => formatTimestamp(createdAt), [createdAt]);
   const showDot = Boolean(isStreaming && !isUser && formatted !== null && inViewport);
   const pulse = useRef(new Animated.Value(0.4)).current;
   const reducedMotion = useReducedMotion();

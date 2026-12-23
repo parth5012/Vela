@@ -19,6 +19,8 @@ import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
+import { isActiveStreamPhase, StreamPhase } from '../../utils/streamPhase';
+import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
 
 /**
  * Wayfinder #173 Audit — Drawer
@@ -33,7 +35,7 @@ export default function DrawerContent(_props?: any) {
   const activeThreadId = useChatStore((state) => state.activeThreadId);
   const createThread = useChatStore((state) => state.createThread);
   const selectThread = useChatStore((state) => state.selectThread);
-  const streamingThreadIds = useChatStore((state) => state.streamingThreadIds);
+  const streamPhases = useStreamPhaseStore((state) => state.phases);
   const { apiUrl, apiKey, theme, fontSize, accentColor, defaultAgent } = useConfigStore();
   const currentUrl = useBrowserStore((s) => s.currentUrl);
   const pageTitle = useBrowserStore((s) => s.pageTitle);
@@ -249,7 +251,7 @@ const handleDecisions = () => {
               key={thread.id}
               thread={thread}
               isActive={thread.id === activeThreadId}
-              streaming={!!streamingThreadIds?.has(thread.id)}
+              streaming={isActiveStreamPhase(streamPhases[thread.id] ?? StreamPhase.Idle)}
               colors={colors}
               accentHex={accentHex}
               onSelect={handleSelectThread}

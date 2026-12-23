@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import { createThrottledPersistStorage } from '../utils/throttledPersistStorage';
 import { useConfigStore } from './useConfigStore';
 import { clearAllTurnMetrics, clearTurnMetricsForThread } from './useTurnMetricsStore';
 import { initializeDatabase } from '../db/client';
@@ -103,6 +105,37 @@ const guardedAsyncStorage: StateStorage = {
   },
 };
 
+interface ChatPersistedState {
+  threads: Thread[];
+  activeThreadId: string | null;
+  messages: Record<string, Message[]>;
+}
+
+const chatPersistStorage = createThrottledPersistStorage<ChatPersistedState>(
+  {
+    getItem: async (name) => {
+      try {
+        return await AsyncStorage.getItem(name);
+      } finally {
+        storageHydratedOnce = true;
+      }
+    },
+    setItem: async (name, value) => {
+      await guardedAsyncStorage.setItem(name, value);
+    },
+    removeItem: async (name) => {
+      await guardedAsyncStorage.removeItem(name);
+    },
+  },
+  { isWriteAllowed: () => storageHydratedOnce }
+);
+
+export const flushChatPersist = (): Promise<void> => chatPersistStorage.flush();
+
+AppState.addEventListener('change', (state) => {
+  if (state !== 'active') flushChatPersist().catch(() => {});
+});
+
 const normalizeUrl = (url: string): string => {
   let formattedUrl = url.trim();
   if (!/^https?:\/\//i.test(formattedUrl)) {
@@ -115,7 +148,6 @@ interface ChatState {
   threads: Thread[];
   activeThreadId: string | null;
   messages: Record<string, Message[]>;
-  streamingThreadIds: Set<string>;
   hasHydrated: boolean;
   createThread: (title: string, id: string, agent?: string) => void;
   selectThread: (id: string | null) => void;
@@ -146,7 +178,6 @@ export const useChatStore = create<ChatState>()(
       threads: [],
       activeThreadId: null,
       messages: {},
-      streamingThreadIds: new Set(),
       hasHydrated: false,
       pendingPrompt: null,
       setPendingPrompt: (pendingPrompt) => set({ pendingPrompt }),
@@ -426,15 +457,6 @@ export const useChatStore = create<ChatState>()(
         } else if (!isStreaming && isActiveStreamPhase(currentPhase)) {
           setSharedStreamPhase(threadId, StreamPhase.Settled);
         }
-        set((state) => {
-          const next = new Set(state.streamingThreadIds);
-          if (isStreaming) {
-            next.add(threadId);
-          } else {
-            next.delete(threadId);
-          }
-          return { streamingThreadIds: next };
-        });
         if (!isStreaming) {
           scheduleMessagePersist(threadId);
         }
@@ -447,8 +469,9 @@ export const useChatStore = create<ChatState>()(
           clearTimeout(persistDebounceTimers[id]);
           delete persistDebounceTimers[id];
         });
-        set({ threads: [], activeThreadId: null, messages: {}, streamingThreadIds: new Set() });
+        set({ threads: [], activeThreadId: null, messages: {} });
         clearAllTurnMetrics();
+        flushChatPersist().catch(() => {});
         clearChatLocal().catch(() => {});
       },
       setHasHydrated: (hasHydrated) => set({ hasHydrated }),
@@ -550,7 +573,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: 'vela-chat-storage',
-      storage: createJSONStorage(() => guardedAsyncStorage),
+      storage: chatPersistStorage,
       version: 2,
       migrate: (persistedState: any, version: number) => {
         if (persistedState && Array.isArray(persistedState.threads)) {

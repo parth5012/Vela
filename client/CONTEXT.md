@@ -76,9 +76,10 @@ Three engines, three formats — they are NOT interchangeable:
   at runtime. Pin mismatch / missing `node` / unsupported ABI ⇒
   `HAVE_NEEDLE_ENGINE=0` and the deterministic mock stub still builds.
 - **Honest engine fallback** — Settings → Local AI shows the engine pill:
-  `⚡ Accelerated (native)` when `NeedleModule.hasNativeLibrary()` is true,
-  `⚠️ Mock Fallback` otherwise. Loading a `.cact` model with the mock build is
-  blocked with a warning — mock output is never served silently.
+  `⚡ Accelerated (native)` when `getLocalEngineStatus().native` is true,
+  `⚠️ Mock Fallback` otherwise (single status from `utils/localLlm.ts`, never
+  inferred from module presence in the UI). Loading a `.cact` model with the
+  mock build is blocked with a warning — mock output is never served silently.
 - **JSON extraction screen** — `/settings/extract` passes the Owner's schema as
   the *only* tool to `needle_init`; an empty `function_calls[]` is a refusal,
   a distinct terminal state from `parse_failure`. Engine is released after every

@@ -18,6 +18,7 @@ export type PerfSummary = Record<string, MetricStats>;
 
 const RING_BUFFER_SIZE = 1024;
 export const MAX_RECORDED_METRIC_ENTRIES = 1000;
+const MAX_METRIC_VALUES = 4096;
 
 class PerfTracker {
   private timestamps: Float64Array = new Float64Array(RING_BUFFER_SIZE);
@@ -91,6 +92,9 @@ class PerfTracker {
     if (!entry) {
       entry = { unit, values: [] };
       this.recordedMetrics.set(metric, entry);
+    }
+    if (entry.values.length >= MAX_METRIC_VALUES) {
+      entry.values = entry.values.slice(-MAX_METRIC_VALUES / 2);
     }
     entry.values.push(value);
     while (entry.values.length > MAX_RECORDED_METRIC_ENTRIES) {

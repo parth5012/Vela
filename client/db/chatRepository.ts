@@ -396,8 +396,6 @@ export async function hydrateChatFromLocalDb(): Promise<void> {
     const threadList = await loadThreads();
     if (threadList.length === 0) return;
 
-    useChatStore.getState().setThreads(threadList);
-
     const messagesByThread: Record<string, Message[]> = {};
     for (const thread of threadList) {
       const history = await loadMessages(thread.id);
@@ -406,14 +404,18 @@ export async function hydrateChatFromLocalDb(): Promise<void> {
       }
     }
 
-    const state = useChatStore.getState();
-    for (const [threadId, history] of Object.entries(messagesByThread)) {
-      state.setHistory(threadId, history);
-    }
-
-    if (!state.activeThreadId && threadList.length > 0) {
-      state.selectThread(threadList[0].id);
-    }
+    useChatStore.setState((state) => {
+      const mergedMessages = { ...state.messages };
+      for (const [threadId, history] of Object.entries(messagesByThread)) {
+        if (state.isThreadStreaming(threadId)) continue;
+        mergedMessages[threadId] = history;
+      }
+      return {
+        threads: threadList,
+        messages: mergedMessages,
+        activeThreadId: state.activeThreadId ?? threadList[0]?.id ?? null,
+      };
+    });
   } catch (error) {
     console.error('[ChatRepository] Failed to hydrate from local db:', error);
   }

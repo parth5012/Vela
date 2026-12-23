@@ -1,4 +1,5 @@
-import { ConnectionMode, useConfigStore, DEFAULT_CLOUD_PROVIDERS } from '../store/useConfigStore';
+import { useConfigStore, DEFAULT_CLOUD_PROVIDERS } from '../store/useConfigStore';
+import type { ConnectionMode } from '../types/connection';
 import {
   streamLocalLlmResponse,
   initializeLocalModel,

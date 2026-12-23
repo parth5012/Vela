@@ -20,7 +20,7 @@ export interface SuggestionStarter {
   agent: string;
 }
 
-export type ConnectionMode = 'server' | 'local' | 'cloud';
+import type { ConnectionMode } from '../types/connection';
 export type ProviderSlug = 'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'groq' | 'liquid' | 'custom';
 
 export interface CloudProviderConfig {

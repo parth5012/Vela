@@ -65,6 +65,7 @@ function nudgeRow(now: number) {
     last_run: null as number | null,
     next_run: null as number | null,
     created_at: now,
+    updated_at: now,
   };
 }
 
@@ -80,6 +81,7 @@ function weeklyRow(now: number) {
     last_run: null as number | null,
     next_run: null as number | null,
     created_at: now,
+    updated_at: now,
   };
 }
 

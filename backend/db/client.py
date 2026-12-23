@@ -1,7 +1,7 @@
 import uuid
 import json
 from sqlalchemy.orm import Session
-from db.models import Conversation, OAuthToken, MemoryVector, Experience, SystemPromptFragment, SystemSetting, Briefing, CheckIn, EMBEDDING_DIMENSIONS, utcnow_naive
+from db.models import Conversation, OAuthToken, OwnerOAuthToken, MemoryVector, Experience, SystemPromptFragment, SystemSetting, Briefing, CheckIn, EMBEDDING_DIMENSIONS, utcnow_naive
 from datetime import timedelta
 from utils.ulid import generate_ulid
 
@@ -70,7 +70,7 @@ class DBClient:
         if not conv:
             conv = Conversation(
                 id=conversation_id,
-                title="Global Google Workspace Credentials" if conversation_id == "global" else "Google Workspace OAuth",
+                title="Google Workspace OAuth",
                 agent="personal assistant"
             )
             self.session.add(conv)
@@ -97,6 +97,38 @@ class DBClient:
             The OAuthToken model instance or None if not found.
         """
         return self.session.query(OAuthToken).filter_by(conversation_id=conversation_id, provider=provider).first()
+
+    def store_owner_oauth_tokens(self, provider: str, token_data: dict) -> OwnerOAuthToken:
+        """Saves or updates Owner-scoped OAuth credentials for a provider.
+
+        Args:
+            provider: OAuth provider name (e.g. 'google').
+            token_data: dictionary containing access/refresh tokens.
+
+        Returns:
+            The stored OwnerOAuthToken instance.
+        """
+        token = self.session.query(OwnerOAuthToken).filter_by(provider=provider).first()
+        if token:
+            token.token = token_data
+            token.updated_at = utcnow_naive()
+        else:
+            token = OwnerOAuthToken(provider=provider, token=token_data)
+            self.session.add(token)
+        self.session.flush()
+        return token
+
+    def get_owner_oauth_tokens(self, provider: str) -> dict | None:
+        """Fetches Owner-scoped OAuth token data for a provider.
+
+        Args:
+            provider: The OAuth provider name.
+
+        Returns:
+            The stored token dictionary, or None if not found.
+        """
+        token = self.session.query(OwnerOAuthToken).filter_by(provider=provider).first()
+        return token.token if token else None
 
     def save_memory_vector(self, conversation_id: str, content: str, embedding_vector: list[float]) -> MemoryVector:
         """Saves an unstructured text memory and its vector embedding to pgvector.
@@ -190,7 +222,7 @@ class DBClient:
             Conversation.discord_channel_id.is_(None)
         ).order_by(Conversation.updated_at.desc()).all()
 
-    def create_client_conversation(self, title: str = "New Chat", agent: str = "personal assistant", conversation_id: str = None, source: str = "android_client") -> Conversation:
+    def create_client_conversation(self, title: str | None = None, agent: str = "personal assistant", conversation_id: str | None = None, source: str = "android_client") -> Conversation:
         """Creates a new client conversation thread."""
         conv_id = conversation_id or str(uuid.uuid4())
         truncated_title = title[:255] if title is not None else None
@@ -243,11 +275,22 @@ class DBClient:
             return True
         return False
 
-    def get_conversation_history(self, conversation_id: str) -> list[Experience]:
-        """Fetches all experiences associated with conversation ordered chronologically."""
-        return self.session.query(Experience).filter_by(
-            conversation_id=conversation_id
-        ).order_by(Experience.created_at.asc()).all()
+    def get_conversation_history(self, conversation_id: str, limit: int | None = None, before_id: str | None = None) -> list[Experience]:
+        """Fetches experiences for a conversation chronologically.
+
+        ``limit`` returns only the most recent N turns (still chronological);
+        ``before_id`` anchors the window before a known experience row.
+        """
+        query = self.session.query(Experience).filter_by(conversation_id=conversation_id)
+        if before_id:
+            anchor = self.session.query(Experience.created_at).filter_by(id=before_id).first()
+            if anchor and anchor[0] is not None:
+                query = query.filter(Experience.created_at < anchor[0])
+        if limit:
+            rows = query.order_by(Experience.created_at.desc()).limit(limit).all()
+            rows.reverse()
+            return rows
+        return query.order_by(Experience.created_at.asc()).all()
 
     def get_briefing_config(self) -> dict:
         """Retrieves briefing config with default values."""

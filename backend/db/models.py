@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import JSON, DateTime, Integer, String, Float, Boolean, Column, ForeignKey, BigInteger, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Integer, String, Float, Boolean, Column, ForeignKey, BigInteger, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import declarative_base, validates
 from utils.ulid import generate_ulid
 from pgvector.sqlalchemy import Vector
@@ -33,7 +33,7 @@ class Conversation(Base):
     discord_channel_id = Column(BigInteger, unique=True, index=True, nullable=True)
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
-    title = Column(String(255), default="New Chat")
+    title = Column(String(255), default=None)
     agent = Column(String(50), default="personal assistant", nullable=False)
     active_skill = Column(String(50), nullable=True, default=None)
     is_pinned = Column(Boolean, default=False, nullable=False)
@@ -53,6 +53,21 @@ class OAuthToken(Base):
     token = Column("token_data", JSON, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
     updated_at = Column(DateTime, default=utcnow_naive)
+
+class OwnerOAuthToken(Base):
+    """Owner-scoped OAuth credentials: one row per provider, no conversation.
+
+    Google Workspace is a single-tenant Owner credential, so it must not be
+    attached to a Conversation. Legacy rows live in ``oauth_tokens`` until a
+    one-time migration copies them here (see db/migrations.py).
+    """
+
+    __tablename__ = "owner_oauth_tokens"
+    provider = Column(String(50), primary_key=True)
+    token = Column("token_data", JSON, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
+
 
 class MemoryVector(Base):
     __tablename__ = "memory_vectors"
@@ -75,6 +90,10 @@ class MemoryVector(Base):
 
 class Experience(Base):
     __tablename__ = "experiences"
+    __table_args__ = (
+        Index("ix_experiences_conversation_created", "conversation_id", "created_at"),
+        Index("ix_experiences_unconsolidated", "created_at", postgresql_where=text("consolidated = false"), sqlite_where=text("consolidated = false")),
+    )
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
     user_query = Column(String, nullable=False)
@@ -224,3 +243,61 @@ class PendingClientMailbox(Base):
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
+
+class Plugin(Base):
+    """Catalog metadata for an available Vela plugin."""
+
+    __tablename__ = "plugins"
+
+    id = Column(String(120), primary_key=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, default="", nullable=False)
+    author = Column(String(120), default="Vela", nullable=False)
+    latest_version = Column(String(64), nullable=False)
+    capabilities = Column(JSON, default=list, nullable=False)
+    permissions = Column(JSON, default=list, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
+class PluginVersion(Base):
+    """Immutable manifest snapshot for a specific plugin version."""
+
+    __tablename__ = "plugin_versions"
+    __table_args__ = (UniqueConstraint("plugin_id", "version", name="uq_plugin_versions_plugin_version"),)
+
+    id = Column(String(200), primary_key=True)
+    plugin_id = Column(String(120), ForeignKey("plugins.id", ondelete="CASCADE"), nullable=False, index=True)
+    version = Column(String(64), nullable=False)
+    min_app_version = Column(String(64), default="1.0.0", nullable=False)
+    sha256 = Column(String(128), nullable=False)
+    manifest_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+class InstalledPlugin(Base):
+    """Per-instance installed plugin record and active manifest payload."""
+
+    __tablename__ = "installed_plugins"
+
+    plugin_id = Column(String(120), ForeignKey("plugins.id", ondelete="CASCADE"), primary_key=True)
+    version = Column(String(64), nullable=False)
+    manifest_json = Column(JSON, nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    installed_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
+class PluginStarter(Base):
+    """One installed starter card, owned by the plugin that declared it."""
+
+    __tablename__ = "plugin_starters"
+
+    plugin_id = Column(String(100), primary_key=True)
+    card_id = Column(String(100), primary_key=True)
+    label = Column(String(255), nullable=False)
+    text = Column(Text, nullable=False)
+    agent = Column(String(100), nullable=False)
+    position = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)

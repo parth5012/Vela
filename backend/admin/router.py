@@ -289,22 +289,14 @@ def _persist_partial_pending_keys(written_keys: list[str]) -> None:
         _append_pending_keys(DBClient(partial_session), written_keys)
 
 
-def _write_env_vars_with_partial_tracking(
+def _write_env_vars(
     client: RenderAPIClient,
     ordered_items: list[SettingValueItem],
+    written_keys: list[str],
 ) -> None:
-    written_keys: list[str] = []
-    try:
-        for item in ordered_items:
-            client.set_env_var(item.key, item.value)
-            written_keys.append(item.key)
-    except RenderAPIError as exc:
-        _persist_partial_pending_keys(written_keys)
-        mapped = _map_render_error(exc, "updating environment variables")
-        if written_keys:
-            joined = ", ".join(written_keys)
-            mapped.detail = f"{mapped.detail} (partial update persisted for: {joined})"
-        raise mapped from exc
+    for item in ordered_items:
+        client.set_env_var(item.key, item.value)
+        written_keys.append(item.key)
 
 
 def _extract_deploy_payload(
@@ -401,26 +393,35 @@ def update_admin_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
     normalized_items = _validate_updates(payload.values, manifest_map)
 
     current_vela_key = _current_vela_api_key()
-    with get_db_session() as session:
-        db_client = DBClient(session)
-        render_key = _require_render_key(session, current_vela_key)
-        try:
-            client = RenderAPIClient(api_key=render_key)
-            current_env_vars = client.list_env_vars()
-        except RenderAPIError as exc:
-            raise _map_render_error(exc, "listing environment variables") from exc
+    written_keys: list[str] = []
+    try:
+        with get_db_session() as session:
+            db_client = DBClient(session)
+            render_key = _require_render_key(session, current_vela_key)
+            try:
+                client = RenderAPIClient(api_key=render_key)
+                current_env_vars = client.list_env_vars()
+            except RenderAPIError as exc:
+                raise _map_render_error(exc, "listing environment variables") from exc
 
-        _validate_required_after_merge(manifest_map, current_env_vars, normalized_items)
+            _validate_required_after_merge(manifest_map, current_env_vars, normalized_items)
 
-        ordered_items = [
-            *(item for item in normalized_items if item.key != env_keys.VELA_API_KEY),
-            *(item for item in normalized_items if item.key == env_keys.VELA_API_KEY),
-        ]
-        _write_env_vars_with_partial_tracking(client, ordered_items)
+            ordered_items = [
+                *(item for item in normalized_items if item.key != env_keys.VELA_API_KEY),
+                *(item for item in normalized_items if item.key == env_keys.VELA_API_KEY),
+            ]
+            _write_env_vars(client, ordered_items, written_keys)
 
-        _reencrypt_on_vela_key_rotation(session, db_client, normalized_items, current_vela_key)
-        updated_keys = [item.key for item in normalized_items]
-        pending_keys = _append_pending_keys(db_client, updated_keys)
+            _reencrypt_on_vela_key_rotation(session, db_client, normalized_items, current_vela_key)
+            updated_keys = [item.key for item in normalized_items]
+            pending_keys = _append_pending_keys(db_client, updated_keys)
+    except RenderAPIError as exc:
+        _persist_partial_pending_keys(written_keys)
+        mapped = _map_render_error(exc, "updating environment variables")
+        if written_keys:
+            joined = ", ".join(written_keys)
+            mapped.detail = f"{mapped.detail} (partial update persisted for: {joined})"
+        raise mapped from exc
 
     logged_changes = [
         {

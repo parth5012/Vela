@@ -123,9 +123,9 @@
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "[\\/]__tests__[\\/]helpers[\\/]",
-      "[\\/]__tests__[\\/]fixtures[\\/]",
-      "<rootDir>/e2e/"
+      "[\\\\/]__tests__[\\\\/]helpers[\\\\/]",
+      "[\\\\/]__tests__[\\\\/]fixtures[\\\\/]",
+      "[\\\\/]e2e[\\\\/]"
     ],
     "transformIgnorePatterns": [
       "node_modules/(?!(\\.pnpm/.*node_modules/)?((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg|ai|@ai-sdk/.*|@openrouter/.*|@workflow/.*|effect|zod|@shopify/flash-list))"

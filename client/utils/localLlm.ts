@@ -179,6 +179,49 @@ export function isUsingMockFallback(): boolean {
   return useFallback;
 }
 
+export type LocalEngineLabel = 'Accelerated (native)' | 'Mock Fallback';
+
+export interface LocalEngineStatus {
+  native: boolean;
+  label: LocalEngineLabel;
+  reason: string | null;
+  nativeLibrary: boolean;
+}
+
+const MOCK_ENGINE_STUB_REASON =
+  'The Needle native library is not packaged in this build (mock fallback stub is active). Use a development build with the Needle engine.';
+
+const MOCK_ENGINE_FALLBACK_REASON = 'Local inference is running on the mock fallback path.';
+
+function hasNativeEngineLibrary(): boolean {
+  try {
+    return NeedleModule.hasNativeLibrary();
+  } catch {
+    return false;
+  }
+}
+
+export function getLocalEngineStatus(): LocalEngineStatus {
+  const nativeLibrary = hasNativeEngineLibrary();
+  if (!nativeLibrary) {
+    return {
+      native: false,
+      label: 'Mock Fallback',
+      reason: MOCK_ENGINE_STUB_REASON,
+      nativeLibrary,
+    };
+  }
+  if (useFallback) {
+    return {
+      native: false,
+      label: 'Mock Fallback',
+      reason: localLlmFallbackReason || MOCK_ENGINE_FALLBACK_REASON,
+      nativeLibrary,
+    };
+  }
+  return { native: true, label: 'Accelerated (native)', reason: null, nativeLibrary };
+}
+
 export function setLocalLlmDown(down: boolean) {
   isLocalLlmDown = down;
 }

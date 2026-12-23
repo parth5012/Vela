@@ -52,6 +52,7 @@ describe('E2E SQLite Adapter', () => {
         task_prompt: 'Summarize news and calendar',
         connection_mode: 'server',
         created_at: now,
+        updated_at: now,
       });
 
       // 2. Read (Query)
@@ -117,6 +118,7 @@ describe('E2E SQLite Adapter', () => {
         recurrence_rule: '0 12 * * *',
         task_prompt: 'Transient prompt',
         created_at: now,
+        updated_at: now,
       });
 
       const beforeCount = await db.select().from(tasks);

@@ -23,6 +23,22 @@ function getMermaidRenderer(): React.ComponentType<any> {
   return LazyMermaidRenderer!;
 }
 
+const MarkdownBlock = React.memo(function MarkdownBlock({
+  content,
+  rules,
+  style,
+}: {
+  content: string;
+  rules: Record<string, any>;
+  style: any;
+}) {
+  return (
+    <Markdown rules={rules} style={style}>
+      {content}
+    </Markdown>
+  );
+});
+
 interface RichTextProps {
   content: string;
   theme?: ThemeName;
@@ -297,7 +313,7 @@ export default function RichText({
     <View style={styles.container}>
       {segments.map((segment, index) => {
         if (segment.type === 'markdown') {
-          return <Markdown key={index} rules={rules} style={dynamicMarkdownStyles as any}>{segment.content}</Markdown>;
+          return <MarkdownBlock key={index} content={segment.content} rules={rules} style={dynamicMarkdownStyles as any} />;
         } else if (segment.type === 'latex-inline') {
           if (isStreaming) {
             return (

@@ -194,13 +194,8 @@ def test_google_authorize_missing_token():
 @patch("agent.main.Flow")
 @patch("agent.main.DBClient")
 def test_google_authorize_state_encoding(mock_db_client_class, mock_flow_class):
-    """Verify the state parameter contains base64-encoded JSON with cid and ruri."""
+    """Verify the state parameter is base64 JSON carrying only the redirect URI."""
     _set_env_vars()
-
-    expected_cid = "00000000-0000-0000-0000-000000000001"
-    mock_db = MagicMock()
-    mock_db.create_client_conversation.return_value.id = expected_cid
-    mock_db_client_class.return_value = mock_db
 
     mock_flow = MagicMock()
     captured_state = {}
@@ -226,11 +221,11 @@ def test_google_authorize_state_encoding(mock_db_client_class, mock_flow_class):
     )
     assert response.status_code == 307
 
-    # Decode state and verify contents
+    # Decode state: the redirect URI is kept, the conversation id is gone.
     decoded = base64.urlsafe_b64decode(captured_state["state"].encode()).decode()
     state_data = json.loads(decoded)
-    assert state_data["cid"] == expected_cid
     assert state_data["ruri"] == CLIENT_REDIRECT_URI
+    assert "cid" not in state_data
 
 
 # ---------------------------------------------------------------------------
@@ -288,12 +283,11 @@ def test_callback_mobile_flow_success(mock_db, mock_httpx):
         timeout=10,
     )
 
-    # Verify tokens were stored (with user_info merged)
-    mock_db.store_oauth_tokens.assert_called_once()
-    call_args = mock_db.store_oauth_tokens.call_args
-    assert call_args[0][0] == "00000000-0000-0000-0000-000000000001"
-    assert call_args[0][1] == "google"
-    stored = call_args[0][2]
+    # Verify tokens were stored Owner-scoped (with user_info merged)
+    mock_db.store_owner_oauth_tokens.assert_called_once()
+    call_args = mock_db.store_owner_oauth_tokens.call_args
+    assert call_args[0][0] == "google"
+    stored = call_args[0][1]
     assert stored["access_token"] == "at-test-abc"
     assert stored["refresh_token"] == "rt-test-xyz"
     assert stored["user_info"]["email"] == "test@gmail.com"
@@ -394,10 +388,8 @@ def test_callback_legacy_telegram_flow(mock_db, mock_httpx):
     # Legacy flow returns HTML page, not redirect
     assert "Authorization Successful" in response.text
 
-    # Verify tokens were stored for the Telegram conversation
-    mock_db.store_oauth_tokens.assert_called_once_with(
-        "00000000-0000-0000-0000-000000000001", "google", ANY
-    )
+    # Verify tokens were stored Owner-scoped
+    mock_db.store_owner_oauth_tokens.assert_called_once_with("google", ANY)
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +401,7 @@ def test_callback_legacy_telegram_flow(mock_db, mock_httpx):
 def test_token_status_not_connected(mock_db_client_class):
     """When no tokens exist, returns connected: False."""
     mock_db = MagicMock()
-    mock_db.get_oauth_token.return_value = None
+    mock_db.get_owner_oauth_tokens.return_value = None
     mock_db_client_class.return_value = mock_db
 
     response = client.get(
@@ -426,8 +418,7 @@ def test_token_status_not_connected(mock_db_client_class):
 def test_token_status_connected(mock_db_client_class):
     """When tokens exist, returns connected: True with user info."""
     mock_db = MagicMock()
-    token_record = MagicMock()
-    token_record.token = {
+    mock_db.get_owner_oauth_tokens.return_value = {
         "access_token": "at-abc",
         "refresh_token": "rt-xyz",
         "expiry": "2027-01-01T00:00:00+00:00",
@@ -438,7 +429,6 @@ def test_token_status_connected(mock_db_client_class):
             "picture": "https://pic.url",
         },
     }
-    mock_db.get_oauth_token.return_value = token_record
     mock_db_client_class.return_value = mock_db
 
     response = client.get(
@@ -461,15 +451,13 @@ def test_token_status_never_leaks_raw_tokens(mock_db_client_class):
     """Audit fix regression guard: raw token values must not appear anywhere
     in the /oauth/token/status response body."""
     mock_db = MagicMock()
-    token_record = MagicMock()
-    token_record.token = {
+    mock_db.get_owner_oauth_tokens.return_value = {
         "access_token": "ya29.super-secret-access-value",
         "refresh_token": "1//super-secret-refresh-value",
         "id_token": "eyJ.super-secret-id-value",
         "expiry": "2027-01-01T00:00:00+00:00",
         "user_info": {"name": "Leak Check", "email": "leak@gmail.com"},
     }
-    mock_db.get_oauth_token.return_value = token_record
     mock_db_client_class.return_value = mock_db
 
     response = client.get(
@@ -488,15 +476,13 @@ def test_token_status_never_leaks_raw_tokens(mock_db_client_class):
 def test_token_status_empty_token_fields_are_blank_not_placeholder(mock_db_client_class):
     """Missing/empty token fields return '' — '[REDACTED]' only when a value exists."""
     mock_db = MagicMock()
-    token_record = MagicMock()
-    token_record.token = {
+    mock_db.get_owner_oauth_tokens.return_value = {
         "access_token": "",
         "refresh_token": None,
         # id_token absent entirely
         "expiry": "",
         "user_info": {"name": "Partial User", "email": ""},
     }
-    mock_db.get_oauth_token.return_value = token_record
     mock_db_client_class.return_value = mock_db
 
     response = client.get(
@@ -519,7 +505,7 @@ def test_token_status_empty_token_fields_are_blank_not_placeholder(mock_db_clien
 @patch.dict(os.environ, {"VELA_API_KEY": TEST_API_KEY})
 @patch("agent.main.DBClient")
 def test_store_oauth_token_endpoint(mock_db_client_class):
-    """POST /oauth/token should store tokens for a conversation."""
+    """POST /oauth/token stores tokens Owner-scoped."""
     mock_db = MagicMock()
     mock_db_client_class.return_value = mock_db
 
@@ -540,8 +526,7 @@ def test_store_oauth_token_endpoint(mock_db_client_class):
     assert response.json()["status"] == "success"
 
     # Verify the token was stored with correct data
-    mock_db.store_oauth_token.assert_called_once()
-    call_args = mock_db.store_oauth_token.call_args
-    assert call_args[0][0] == "conv-store-test"
-    assert call_args[0][1] == "google"
-    assert call_args[0][2]["access_token"] == "at-stored"
+    mock_db.store_owner_oauth_tokens.assert_called_once()
+    call_args = mock_db.store_owner_oauth_tokens.call_args
+    assert call_args[0][0] == "google"
+    assert call_args[0][1]["access_token"] == payload["access_token"]
