@@ -65,3 +65,11 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Swarm coverage specs (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Reminder hour/minute, weekday, and mute settings persist across a reload after Save. |
+| Message share | `client/e2e/ui/specs/share-message.spec.ts` | Share on an assistant reply hands the exact full reply text (markdown included) to the web share sheet; user messages do not offer Share. |
+| Raw markdown view | `client/e2e/ui/specs/raw-markdown.spec.ts` | Show Raw Markdown replaces the rendered reply with its verbatim source, Show Rendered Markdown restores it, and the toggle only affects the message it was opened on. |

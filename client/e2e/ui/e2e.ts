@@ -10,8 +10,23 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-export const BACKEND_URL = process.env.E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+export const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT || 8123);
+export const BACKEND_URL = process.env.E2E_BACKEND_URL || `http://127.0.0.1:${BACKEND_PORT}`;
 export const BACKEND_API_KEY = 'test-api-key';
+
+/**
+ * App URL that seeds the chat fixture and points the client at this thread's
+ * assigned backend. Without the explicit `e2e_api_url`, the loader falls back
+ * to port 8123 and parallel swarm threads talk to the wrong server.
+ */
+export function appUrl(seed: string = 'chat'): string {
+  const params = new URLSearchParams({
+    e2e_seed: seed,
+    e2e_api_url: BACKEND_URL,
+    e2e_api_key: BACKEND_API_KEY,
+  });
+  return `/?${params.toString()}`;
+}
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
 export const COMPOSER = /Ask Vela anything|Ask a question or request a task/;
