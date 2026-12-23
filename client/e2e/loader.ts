@@ -35,7 +35,8 @@ import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
-import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { messages, operationLog, tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { flushPendingMessages } from '../utils/offlineSync';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
@@ -146,6 +147,25 @@ export interface E2EOfflineState {
   isBackendReachable: boolean;
   syncState: string;
   pendingQueueCount: number;
+}
+
+export interface E2ESyncQueueState {
+  /** Rows in `operation_log`, i.e. what the next flush would push. */
+  pendingOperations: Array<{
+    id: string;
+    conversation_id: string;
+    content: string;
+    created_at: number;
+  }>;
+  /** Local SQLite `messages` rows, for conflict-resolution assertions. */
+  messages: Array<{
+    id: string;
+    conversation_id: string;
+    role: string;
+    content: string;
+    pending: boolean;
+    server_id: string | null;
+  }>;
 }
 
 export interface E2ESafetyInput {
@@ -569,6 +589,47 @@ export function getOfflineState(): E2EOfflineState {
 }
 
 /**
+ * Inspect the local sync queue: operation_log rows plus messages rows.
+ */
+export async function getSyncQueueState(): Promise<E2ESyncQueueState> {
+  await initializeDatabase();
+  const operations = await db.select().from(operationLog);
+  const messageRows = await db.select().from(messages);
+  return {
+    pendingOperations: operations.map((op: any) => {
+      let content = '';
+      try {
+        content = JSON.parse(op.payload)?.content ?? '';
+      } catch {
+        content = '';
+      }
+      return {
+        id: op.id,
+        conversation_id: op.conversation_id,
+        content,
+        created_at: op.created_at,
+      };
+    }),
+    messages: messageRows.map((message: any) => ({
+      id: message.id,
+      conversation_id: message.conversation_id,
+      role: message.role,
+      content: message.content,
+      pending: Boolean(message.pending),
+      server_id: message.server_id ?? null,
+    })),
+  };
+}
+
+/**
+ * Run one real offline-queue flush (pull remote changes, push pending ops).
+ */
+export async function flushSync(): Promise<E2EOfflineState> {
+  await flushPendingMessages();
+  return getOfflineState();
+}
+
+/**
  * Seed Safety Approval dialog state.
  */
 export function seedSafety(options: E2ESafetyInput = {}): E2ESafetyState {
@@ -802,6 +863,8 @@ const api = {
   getBrowserState,
   seedOffline,
   getOfflineState,
+  getSyncQueueState,
+  flushSync,
   seedSafety,
   getSafetyState,
   simulatePushNotification,
