@@ -266,3 +266,9 @@ Each entry:
 - Measured after: same hydration profile 103 ms / 0 AsyncStorage writes (the final snapshot is coalesced by slice 1).
 - Verification: `chatFeed` + `chatRepository` 39/39; related suites green; `npx tsc --noEmit` clean; eslint 0 errors on changed files.
 - Council: same round as slice 1 (DeepSeek V4.1 Flash Free 6/10, HY4 Flash Free 7/10) asked for the streaming guard, `activeThreadId` preservation, persist `version`/`migrate` preservation and identity tests; all addressed.
+
+## 2026-12-23 — E2E swarm: image generation, RAM auto-config, quiet hours (branch t3/e2e-swarm-image-ram-quiet)
+- Status: Review. Added three Playwright UI specs from the E2E coverage backlog: `image-generation.spec.ts` (B06), `ram-auto-config.spec.ts` (B22), `quiet-hours.spec.ts` (B24).
+- Harness: extended `client/e2e/loader.ts` with `seedGalleryImages`/`getGalleryState`, `getNotificationState`/`evaluateNotification` (runs the shipping delivery gate), RAM/preset fields on `seedSettings`, attachments on `seedChat`, and gallery/notification resets in `resetWorld`. `client/e2e/ui/e2e.ts` gained the matching wrappers and now derives the backend URL from `E2E_BACKEND_PORT`; `playwright.config.ts` passes the backend port to Expo as `EXPO_PUBLIC_E2E_API_URL` so parallel swarm threads can use assigned ports.
+- Gaps recorded in COVERAGE.md: the image-generation consent dialog and in-progress card state are not mounted by any app screen (Jest-only), RNW `Alert` is a no-op so gallery clear-all can only be proven non-destructive on web, and real SD inference, RAM detection and OS notification delivery remain ADB-harness items.
+- Verification: each spec green against the real Expo web + FastAPI stack on ports 8271/8272 (`image-generation` 3/3, `ram-auto-config` 6/6, `quiet-hours` 3/3); adjacent existing specs re-run green (chat, first-run-empty, local-ai, notifications-settings, settings: 12/12); `npx tsc --noEmit` clean; eslint clean on every changed file.

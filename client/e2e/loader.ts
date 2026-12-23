@@ -27,13 +27,20 @@
  */
 import { router } from 'expo-router';
 import { useChatStore } from '../store/useChatStore';
-import type { Message, Thread } from '../types/chat';
-import { useConfigStore } from '../store/useConfigStore';
+import type { ChatAttachment, Message, Thread } from '../types/chat';
+import { useConfigStore, type ModelOverrideConfig } from '../store/useConfigStore';
 import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogleAuthStore';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
+import { useImageGalleryStore, type GeneratedImageItem } from '../store/useImageGalleryStore';
+import {
+  useNotificationStore,
+  type ChannelSettings,
+  type QuietHoursConfig,
+} from '../store/useNotificationStore';
+import { evaluateNotificationDelivery } from '../utils/notificationGate';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
 import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
@@ -41,7 +48,8 @@ import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
-export const E2E_DEFAULT_API_URL = 'http://127.0.0.1:8123';
+export const E2E_DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_E2E_API_URL || 'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
 export const E2E_THREAD_ID = '00000000-0000-4000-a000-000000000495';
 export const E2E_THREAD_TITLE = 'E2E Chat';
@@ -74,6 +82,13 @@ export interface E2EConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  detectedRamBytes?: number | null;
+  localModelName?: string;
+  localContextSize?: number;
+  localMaxTokens?: number;
+  localConfigAutoApplied?: boolean;
+  gpuBackendPreference?: string;
+  modelOverrides?: Record<string, ModelOverrideConfig>;
 }
 
 export interface E2EThreadInput {
@@ -174,6 +189,32 @@ export interface E2ESettingsInput {
   connectionMode?: ConnectionMode;
   apiUrl?: string;
   apiKey?: string;
+  detectedRamBytes?: number;
+  localModelName?: string;
+  localContextSize?: number;
+  localMaxTokens?: number;
+  localConfigAutoApplied?: boolean;
+  gpuBackendPreference?: 'auto' | 'opencl' | 'vulkan' | 'cpu';
+  modelOverrides?: Record<string, ModelOverrideConfig>;
+}
+
+export interface E2EGalleryState {
+  count: number;
+  images: GeneratedImageItem[];
+  unlimitedStorage: boolean;
+}
+
+export interface E2ENotificationState {
+  quietHours: QuietHoursConfig;
+  channels: ChannelSettings;
+}
+
+export interface E2EDeliveryEvaluation {
+  shouldDeliver: boolean;
+  isDeferred: boolean;
+  deferredDate: string | null;
+  channel: string | null;
+  reason: string;
 }
 
 function queryParams(): URLSearchParams {
@@ -223,7 +264,7 @@ export function seedChat(options: {
   threadId?: string;
   title?: string;
   agent?: string;
-  messages?: Array<Pick<Message, 'role' | 'content'> & { id?: string }>;
+  messages?: Array<Pick<Message, 'role' | 'content'> & { id?: string; attachments?: ChatAttachment[] }>;
   clearFirst?: boolean;
 } = {}): E2EChatState {
   const threadId = options.threadId || E2E_THREAD_ID;
@@ -247,6 +288,7 @@ export function seedChat(options: {
         role: message.role,
         content: message.content,
         created_at: '2026-01-01T12:00:00.000Z',
+        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
       })),
     );
   }
@@ -335,6 +377,13 @@ export function getConfigState(): E2EConfigState {
     modelName: state.modelName,
     userName: state.userName,
     deviceAgentPermissions: state.deviceAgentPermissions,
+    detectedRamBytes: state.detectedRamBytes,
+    localModelName: state.localModelName,
+    localContextSize: state.localContextSize,
+    localMaxTokens: state.localMaxTokens,
+    localConfigAutoApplied: state.localConfigAutoApplied,
+    gpuBackendPreference: state.gpuBackendPreference,
+    modelOverrides: state.modelOverrides,
   };
 }
 
@@ -352,6 +401,22 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
   if (settings.apiUrl !== undefined && settings.apiKey !== undefined) {
     store.setConfig(settings.apiUrl, settings.apiKey);
     store.setHasCompletedOnboarding(true);
+  }
+  // RAM auto-config (#612): seed the detected device tier and its local preset
+  // so the capability card and recommendation banner render deterministically
+  // on web, where expo-device cannot report real memory.
+  if (settings.detectedRamBytes !== undefined) store.setDetectedRamBytes(settings.detectedRamBytes);
+  if (settings.localModelName) store.setLocalModelName(settings.localModelName);
+  if (settings.localContextSize !== undefined) store.setLocalContextSize(settings.localContextSize);
+  if (settings.localMaxTokens !== undefined) store.setLocalMaxTokens(settings.localMaxTokens);
+  if (settings.gpuBackendPreference) store.setGpuBackendPreference(settings.gpuBackendPreference);
+  if (settings.modelOverrides) {
+    for (const [modelName, override] of Object.entries(settings.modelOverrides)) {
+      store.setModelOverride(modelName, override);
+    }
+  }
+  if (settings.localConfigAutoApplied !== undefined) {
+    store.setLocalConfigAutoApplied(settings.localConfigAutoApplied);
   }
   return getConfigState();
 }
@@ -600,6 +665,92 @@ export function getSafetyState(): E2ESafetyState {
 }
 
 /**
+ * Seed generated images into the gallery store (#B06). Uses the store's own
+ * item shape with lightweight data URIs so no native file I/O is needed on web.
+ */
+export function seedGalleryImages(
+  imagesList?: Array<Partial<GeneratedImageItem>>,
+  clearFirst = true,
+): E2EGalleryState {
+  if (clearFirst) {
+    useImageGalleryStore.setState({ images: [] });
+  }
+  const defaults: GeneratedImageItem[] = [
+    {
+      id: 'gen_e2e_001',
+      prompt: 'A serene bamboo forest at dawn',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_000_000,
+      width: 512,
+      height: 512,
+      steps: 20,
+      seed: 999,
+      uri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="100%" height="100%" fill="%232c3e50"/></svg>',
+      isPinned: false,
+    },
+    {
+      id: 'gen_e2e_002',
+      prompt: 'A neon city skyline in the rain',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_100_000,
+      width: 512,
+      height: 512,
+      steps: 12,
+      seed: 42,
+      uri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="100%" height="100%" fill="%231e293b"/></svg>',
+      isPinned: false,
+    },
+  ];
+  const constructed: GeneratedImageItem[] = (imagesList && imagesList.length > 0 ? imagesList : defaults).map(
+    (item, index) => ({
+      ...defaults[index % defaults.length],
+      ...item,
+      id: item.id ?? `gen_e2e_${index + 1}`,
+    }),
+  );
+  useImageGalleryStore.setState({ images: constructed, hasHydrated: true });
+  return getGalleryState();
+}
+
+export function getGalleryState(): E2EGalleryState {
+  const state = useImageGalleryStore.getState();
+  return {
+    count: state.images.length,
+    images: state.images,
+    unlimitedStorage: state.unlimitedStorage,
+  };
+}
+
+/** Read the notification store (quiet hours + channel switches). */
+export function getNotificationState(): E2ENotificationState {
+  const state = useNotificationStore.getState();
+  return {
+    quietHours: { ...state.quietHours },
+    channels: { ...state.channels },
+  };
+}
+
+/**
+ * Run the real delivery gate for a channel at a given local time. Returns a
+ * plain object so Playwright can serialize it across the bridge.
+ */
+export function evaluateNotification(
+  rawType?: string,
+  localIsoDate?: string,
+  isAlreadyDeferred = false,
+): E2EDeliveryEvaluation {
+  const targetDate = localIsoDate ? new Date(localIsoDate) : new Date();
+  const evaluation = evaluateNotificationDelivery(rawType, targetDate, isAlreadyDeferred);
+  return {
+    shouldDeliver: evaluation.shouldDeliver,
+    isDeferred: evaluation.isDeferred,
+    deferredDate: evaluation.deferredDate ? evaluation.deferredDate.toISOString() : null,
+    channel: evaluation.channel ?? null,
+    reason: evaluation.reason,
+  };
+}
+
+/**
  * Simulate push notification payload delivery and routing.
  */
 export async function simulatePushNotification(data: Record<string, string>): Promise<void> {
@@ -689,6 +840,8 @@ export async function resetWorld(): Promise<void> {
   useOfflineStore.getState().reset();
   usePluginStore.getState().reset();
   useConfigStore.getState().clearConfig();
+  useImageGalleryStore.setState({ images: [], unlimitedStorage: false, searchQuery: '' });
+  useNotificationStore.getState().resetToDefaults();
 
   await resetE2EDatabase();
   await configure();
@@ -804,6 +957,10 @@ const api = {
   getOfflineState,
   seedSafety,
   getSafetyState,
+  seedGalleryImages,
+  getGalleryState,
+  getNotificationState,
+  evaluateNotification,
   simulatePushNotification,
   simulateDeviceTokenRegistration,
   loadFixture,

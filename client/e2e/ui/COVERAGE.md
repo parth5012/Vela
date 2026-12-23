@@ -65,3 +65,13 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Backlog coverage (added 2026-12-23)
+
+Specs for `docs/e2e-coverage-backlog.md` items, runnable via `python vela_ci.py e2e`:
+
+| Backlog | Area | Spec Path | What is Asserted |
+|---|---|---|---|
+| B06 | Image generation | `client/e2e/ui/specs/image-generation.spec.ts` | A persisted generated-image message renders the card with prompt, 512x512/20-step metadata and its gallery action; gallery clear-all deletes nothing without confirmation; a plain attachment never renders the generation card. The consent dialog and in-progress card state are not mounted by any screen yet, and model inference stays native. |
+| B22 | RAM auto-config | `client/e2e/ui/specs/ram-auto-config.spec.ts` | Seeded Entry/Mid-Tier/Performance/Flagship RAM values render the matching `DeviceCapabilityCard` badge and recommendation (model, context, max outputs); applying the recommendation persists the preset and one model can be overridden; unreadable RAM shows the unknown fallback and no banner. Real detection stays an ADB-harness item. |
+| B24 | Quiet hours | `client/e2e/ui/specs/quiet-hours.spec.ts` | The quiet-hours toggle reveals steppers, a changed 23:00-06:00 window survives reload, and the real notification gate defers alerts inside the window, delivers outside it, pre-approves deferred deliveries, drops disabled channels, and never mutes a zero-duration window. OS delivery stays an ADB-harness item. |
