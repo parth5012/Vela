@@ -64,3 +64,11 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Chat & history surface specs (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
+| Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
+| Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |

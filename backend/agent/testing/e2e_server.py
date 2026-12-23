@@ -93,7 +93,11 @@ def _install_provider() -> Any:
     from utils.llm import set_embeddings_provider, set_llm_provider
 
     if _provider is None:
-        _provider = FakeProvider()
+        # The fake replays scripted turns, but its model identity still gates
+        # real capability checks: `is_vision_supported()` inspects the model
+        # name, so a text-only identity would stop every image send before the
+        # attachment plumbing is exercised. Advertise a vision-capable name.
+        _provider = FakeProvider(model="gemini-e2e-fake")
     provider = _provider
     provider.clear()
     set_llm_provider(provider)
