@@ -386,12 +386,29 @@ export function getMetricDefinition(name: string): MetricDefinition | undefined 
   return undefined;
 }
 
+const GENERIC_SECRET_KV =
+  /((?:api[_-]?key|secret|password|passwd|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|token|cookie|credential|private[_-]?key|jwt)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\s"',}\\]+)/gi;
+
+function redactGenericSecrets(input: string): string {
+  return input.replace(GENERIC_SECRET_KV, (match, prefix: string, value: string) => {
+    if (value.length < 8) return match;
+    return `${prefix}[REDACTED]`;
+  });
+}
+
 export function redactSecrets(input: string): string {
-  return input
-    .replace(/(Authorization(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\r\n,;}"'\\]+)/gi, '$1[REDACTED]')
-    .replace(/(Bearer\s+)[^\s"',;}\\]+/gi, '$1[REDACTED]')
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{6,}|AIza[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{6,}|xai-[A-Za-z0-9_-]{6,}|hf_[A-Za-z0-9_-]{6,}|ghp_[A-Za-z0-9_-]{6,}|pk_[A-Za-z0-9_-]{6,}|vela_[A-Za-z0-9_-]{6,})\b/g, '[REDACTED]')
-    .replace(/([?&](?:api_?key|token|secret|password|auth|key)=)([^&\s"']+)/gi, '$1[REDACTED]')
-    .replace(/((?:https?|wss?):\/\/)([^:@\s/"'<>]+):([^@\s/"'<>]+)@/gi, '$1[REDACTED]@')
-    .replace(/((?:api[_-]?key|secret|password|auth[_-]?token|access[_-]?token)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\s"',}\\]+)/gi, '$1[REDACTED]');
+  const cookieHeader = input.replace(/((?:set-)?cookie\s*[:=]\s*)([^\r\n]+)/gi, '$1[REDACTED]');
+  const jwt = cookieHeader.replace(
+    /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+    '[REDACTED_JWT]'
+  );
+  return redactGenericSecrets(
+    jwt
+      .replace(/(Authorization(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\r\n,;}"'\\]+)/gi, '$1[REDACTED]')
+      .replace(/(Bearer\s+)[^\s"',;}\\]+/gi, '$1[REDACTED]')
+      .replace(/\b(?:sk-[A-Za-z0-9_-]{6,}|AIza[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{6,}|xai-[A-Za-z0-9_-]{6,}|hf_[A-Za-z0-9_-]{6,}|ghp_[A-Za-z0-9_-]{6,}|pk_[A-Za-z0-9_-]{6,}|vela_[A-Za-z0-9_-]{6,})\b/g, '[REDACTED]')
+      .replace(/([?&](?:api_?key|token|secret|password|auth|key)=)([^&\s"']+)/gi, '$1[REDACTED]')
+      .replace(/((?:https?|wss?):\/\/)([^:@\s/"'<>]+):([^@\s/"'<>]+)@/gi, '$1[REDACTED]@')
+      .replace(/((?:api[_-]?key|secret|password|auth[_-]?token|access[_-]?token)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\s"',}\\]+)/gi, '$1[REDACTED]')
+  );
 }

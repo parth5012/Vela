@@ -134,4 +134,23 @@ describe('metrics privacy and secret redaction', () => {
     const benignHostPortEmail = '{"url":"https://api.example.com:8443","email":"alice@example.com"}';
     expect(redactSecrets(benignHostPortEmail)).toBe(benignHostPortEmail);
   });
+
+  it('redacts generic token fields, cookie headers and bare JWTs', () => {
+    const jsonTokens =
+      '{"refresh_token":"generic-refresh-value-123456","token":"generic-token-value-123456"}';
+    const redactedJson = redactSecrets(jsonTokens);
+    expect(redactedJson).not.toContain('generic-refresh-value-123456');
+    expect(redactedJson).not.toContain('generic-token-value-123456');
+
+    const cookieHeader = 'Cookie: session=xyz789secret; csrftoken=abc123def';
+    const redactedCookie = redactSecrets(cookieHeader);
+    expect(redactedCookie).not.toContain('xyz789secret');
+    expect(redactedCookie).not.toContain('abc123def');
+
+    const jwt =
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+    expect(redactSecrets(jwt)).toBe('[REDACTED_JWT]');
+
+    expect(redactSecrets('Tap to first token: 255 ms')).toBe('Tap to first token: 255 ms');
+  });
 });
