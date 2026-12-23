@@ -64,3 +64,13 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Lifecycle specs (added 2026-12-22)
+
+Multi-step state lifecycles for settings, tasks, and the in-app browser, each runnable via `python vela_ci.py e2e`:
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Cloud provider key lifecycle | `client/e2e/ui/specs/settings-cloud-keys.spec.ts` | A bad key shows the inline `/models` 401 error; a good key lists models, stays masked (password field), and persists across reload; an empty key is not saved. |
+| Tasks run then delete | `client/e2e/ui/specs/tasks-run-now.spec.ts` | Run Now executes a task against the backend, records a terminal run row (completed/failed) shown in the card, banner, and history modal, and deleting the task leaves no run in progress. |
+| Browser quick links | `client/e2e/ui/specs/browser-quick-links.spec.ts` | A quick link URL is saved and restored after reload, the URL bar follows URL-bar navigation (with scheme normalization), and Back/Forward enabled state follows the history flags. |

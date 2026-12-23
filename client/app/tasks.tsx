@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput } from 'react-native';
+import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import PressableScale from '../components/ui/PressableScale';
@@ -301,26 +301,31 @@ export default function TasksScreen() {
   };
 
   const handleDeleteTask = (taskId: string) => {
+    const deleteTask = async () => {
+      try {
+        if (db) {
+          await db.delete(tasks).where(eq(tasks.id, taskId));
+          loadTasks();
+          if (selectedTaskIdRef.current === taskId) {
+            selectedTaskIdRef.current = null;
+            setSelectedTask(null);
+          }
+        }
+      } catch (err) {
+        Alert.alert('Error', 'Failed to delete task.');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function' || window.confirm('Are you sure you want to delete this task?')) {
+        void deleteTask();
+      }
+      return;
+    }
+
     Alert.alert('Delete Task', 'Are you sure you want to delete this task?', [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (db) {
-              await db.delete(tasks).where(eq(tasks.id, taskId));
-              loadTasks();
-              if (selectedTaskIdRef.current === taskId) {
-                selectedTaskIdRef.current = null;
-                setSelectedTask(null);
-              }
-            }
-          } catch (err) {
-            Alert.alert('Error', 'Failed to delete task.');
-          }
-        },
-      },
+      { text: 'Delete', style: 'destructive', onPress: () => { void deleteTask(); } },
     ]);
   };
 
