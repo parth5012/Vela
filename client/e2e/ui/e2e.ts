@@ -43,6 +43,7 @@ export interface ConfigState {
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 export interface VelaE2EApi {

@@ -67,8 +67,9 @@ function MessageMetricsChipContent({
 
 export default function MessageMetricsChip({ messageId, colors, sizes }: MessageMetricsChipProps) {
   const showMessagePerfChip = useConfigStore((s) => s.showMessagePerfChip);
+  const perfUiEnabled = useConfigStore((s) => s.perfUiEnabled);
 
-  if (!showMessagePerfChip || !messageId) {
+  if (!perfUiEnabled || !showMessagePerfChip || !messageId) {
     return null;
   }
 

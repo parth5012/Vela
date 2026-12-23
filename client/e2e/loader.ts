@@ -88,6 +88,7 @@ export interface E2EConfigState {
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 export interface E2EThreadInput {
@@ -191,6 +192,7 @@ export interface E2ESettingsInput {
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 function queryParams(): URLSearchParams {
@@ -355,6 +357,7 @@ export function getConfigState(): E2EConfigState {
     showMessagePerfChip: state.showMessagePerfChip,
     perfHudMode: state.perfHudMode,
     perfDetailLevel: state.perfDetailLevel,
+    perfUiEnabled: state.perfUiEnabled,
   };
 }
 
@@ -377,6 +380,9 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
   }
   if (settings.perfDetailLevel !== undefined) {
     store.setPerfDetailLevel(settings.perfDetailLevel);
+  }
+  if (settings.perfUiEnabled !== undefined) {
+    store.setPerfUiEnabled(settings.perfUiEnabled);
   }
   if (settings.apiUrl !== undefined && settings.apiKey !== undefined) {
     store.setConfig(settings.apiUrl, settings.apiKey);

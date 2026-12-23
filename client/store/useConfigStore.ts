@@ -276,9 +276,11 @@ interface ConfigState {
   showMessagePerfChip: boolean;
   perfHudMode: 'off' | 'compact' | 'expanded';
   perfDetailLevel: 'basic' | 'detailed';
+  perfUiEnabled: boolean;
   setShowMessagePerfChip: (val: boolean) => void;
   setPerfHudMode: (mode: 'off' | 'compact' | 'expanded') => void;
   setPerfDetailLevel: (level: 'basic' | 'detailed') => void;
+  setPerfUiEnabled: (enabled: boolean) => void;
 }
 
 const SECURE_KEY = 'vela-api-key';
@@ -434,6 +436,7 @@ export const useConfigStore = create<ConfigState>()(
       showMessagePerfChip: false,
       perfHudMode: 'off',
       perfDetailLevel: 'basic',
+      perfUiEnabled: false,
 
       setConfig: (url, key) => {
         set((state) => ({
@@ -514,6 +517,7 @@ export const useConfigStore = create<ConfigState>()(
           showMessagePerfChip: false,
           perfHudMode: 'off',
           perfDetailLevel: 'basic',
+          perfUiEnabled: false,
           suggestionStarters: [
             { label: '👩🏫 Teach Concept', text: 'Teach intuition behind binary search trace example', agent: 'teacher' },
             { label: '📊 Data Analyst', text: 'Analyze key features 2026 FIFA World Cup matches', agent: 'analyst' },
@@ -777,6 +781,7 @@ export const useConfigStore = create<ConfigState>()(
       setShowMessagePerfChip: (showMessagePerfChip) => set({ showMessagePerfChip }),
       setPerfHudMode: (perfHudMode) => set({ perfHudMode }),
       setPerfDetailLevel: (perfDetailLevel) => set({ perfDetailLevel }),
+      setPerfUiEnabled: (perfUiEnabled) => set({ perfUiEnabled }),
     }),
     {
       name: 'vela-config-storage',
@@ -934,6 +939,9 @@ export const useConfigStore = create<ConfigState>()(
           }
           if (persistedState.showMessagePerfChip === undefined) {
             persistedState.showMessagePerfChip = false;
+          }
+          if (persistedState.perfUiEnabled === undefined) {
+            persistedState.perfUiEnabled = false;
           }
           if (
             persistedState.perfHudMode !== 'off' &&

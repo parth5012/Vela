@@ -17,6 +17,7 @@ import { useAurora } from '../../hooks/useAurora';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { triggerHaptic } from '../../utils/haptics';
 import { useTurnMetrics } from '../../hooks/useTurnMetrics';
+import { useConfigStore } from '../../store/useConfigStore';
 import type { ChatTurnMetrics } from '../../utils/chatTurnMetrics';
 import { redactSecrets } from '../../utils/metricsCatalog';
 import { formatDurationMs, formatRate } from '../../utils/metricsFormat';
@@ -405,7 +406,8 @@ export default function MessageOptionsModal(props: MessageOptionsModalProps) {
   const reducedMotion = useReducedMotion();
   const { sizes, theme } = useAurora();
   const tones = getStatusTones(isDarkTheme(theme));
-  const turnMetrics = useTurnMetrics(!isUser ? messageId : undefined);
+  const perfUiEnabled = useConfigStore((s) => s.perfUiEnabled);
+  const turnMetrics = useTurnMetrics(!isUser && perfUiEnabled ? messageId : undefined);
   const resetCopied = useCallback(() => setCopiedId(null), []);
   const { overlayOpacity, sheetTranslateY, handleDismiss: handleDismissRaw } = useModalSheetAnimation(
     visible,

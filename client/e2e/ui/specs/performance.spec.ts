@@ -22,6 +22,7 @@ test.describe('Performance & Diagnostics UI', () => {
   test('renders honest empty state when reset and updates after scripted chat turn', async ({ page, request }) => {
     await page.goto('/?e2e_seed=chat');
     await waitForControlHook(page);
+    await expect(page.getByLabel(/Performance overlay/)).not.toBeVisible();
 
     await goTo(page, '/settings');
     await page.getByText('Performance & Diagnostics').first().click();
@@ -32,11 +33,13 @@ test.describe('Performance & Diagnostics UI', () => {
     await page.getByLabel('Refresh performance snapshot').click();
     await expect(page.getByText('No data recorded yet')).toBeVisible();
 
+    await page.getByLabel('Performance metrics', { exact: true }).click();
     await page.getByLabel('Show speed on messages').click();
     await page.getByRole('button', { name: 'Compact', exact: true }).click();
     await page.getByRole('button', { name: 'Detailed', exact: true }).click();
 
     const cfg = await configState(page);
+    expect(cfg.perfUiEnabled).toBe(true);
     expect(cfg.showMessagePerfChip).toBe(true);
     expect(cfg.perfHudMode).toBe('compact');
     expect(cfg.perfDetailLevel).toBe('detailed');
@@ -106,5 +109,8 @@ test.describe('Performance & Diagnostics UI', () => {
     const afterClearReload = await metricsState(page);
     expect(afterClearReload.recentTurns).toHaveLength(0);
     expect(afterClearReload.snapshot.stats[METRIC_NAMES.CHAT_TURN_SETTLE_MS]).toBeUndefined();
+
+    await page.getByLabel('Performance metrics', { exact: true }).click();
+    await expect(page.getByLabel(/Performance overlay/)).not.toBeVisible();
   });
 });

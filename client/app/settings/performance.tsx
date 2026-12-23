@@ -355,6 +355,8 @@ export default function PerformanceSettingsScreen() {
   const setPerfHudMode = useConfigStore((s) => s.setPerfHudMode);
   const perfDetailLevel = useConfigStore((s) => s.perfDetailLevel);
   const setPerfDetailLevel = useConfigStore((s) => s.setPerfDetailLevel);
+  const perfUiEnabled = useConfigStore((s) => s.perfUiEnabled);
+  const setPerfUiEnabled = useConfigStore((s) => s.setPerfUiEnabled);
 
   const diag = usePerformanceDiagnosticsState();
   const { totalEvaluated, violations } = useMemo(
@@ -381,6 +383,8 @@ export default function PerformanceSettingsScreen() {
         onRefresh={diag.refreshSnapshot}
       />
       <DisplayControlsCard
+        perfUiEnabled={perfUiEnabled}
+        onTogglePerfUi={setPerfUiEnabled}
         showMessagePerfChip={showMessagePerfChip}
         onToggleChip={setShowMessagePerfChip}
         perfHudMode={perfHudMode}

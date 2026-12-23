@@ -24,6 +24,7 @@ export function useMessageActions() {
   const connectionMode = useConfigStore((state) => state.connectionMode);
   const isLocalMode = connectionMode === 'local';
   const localModelName = useConfigStore((state) => state.localModelName);
+  const perfUiEnabled = useConfigStore((state) => state.perfUiEnabled);
 
   const handleCopyText = useCallback(async (text: string) => {
     await Clipboard.setStringAsync(text);
@@ -71,7 +72,7 @@ export function useMessageActions() {
   const handleShowInfo = useCallback((message: Message) => {
     const wordCount = message.content.trim().split(/\s+/).filter(Boolean).length;
     const charCount = message.content.length;
-    const metrics = getMessageMetrics(message.id);
+    const metrics = perfUiEnabled ? getMessageMetrics(message.id) : null;
     if (!metrics) {
       Alert.alert(
         'Response Metadata',
@@ -98,7 +99,7 @@ export function useMessageActions() {
       `Tools: ${metrics.toolCount ?? 0} | Retries: ${metrics.retries}`,
     ];
     Alert.alert('Response Metadata', lines.join('\n'));
-  }, [modelName, isLocalMode, localModelName]);
+  }, [modelName, isLocalMode, localModelName, perfUiEnabled]);
 
   return { handleCopyText, handleShareText, handleDownloadMd, handleCopyCodeBlocks, handleShowInfo };
 }

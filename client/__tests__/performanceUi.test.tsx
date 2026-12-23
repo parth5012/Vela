@@ -212,7 +212,41 @@ describe('User-facing performance UI', () => {
       act(() => tree.unmount());
     });
 
+    it('stays hidden until the master performance switch is enabled', () => {
+      useConfigStore.getState().setShowMessagePerfChip(true);
+      useConfigStore.getState().setPerfHudMode('compact');
+      setTurnMetrics(makeTurn());
+
+      let chipTree!: renderer.ReactTestRenderer;
+      act(() => {
+        chipTree = renderer.create(
+          <MessageMetricsChip messageId="msg-1" colors={THEME_COLORS.berry} />
+        );
+      });
+      expect(chipTree.toJSON()).toBeNull();
+      act(() => chipTree.unmount());
+
+      let hudTree!: renderer.ReactTestRenderer;
+      act(() => {
+        hudTree = renderer.create(<PerformanceHud />);
+      });
+      expect(hudTree.toJSON()).toBeNull();
+      act(() => hudTree.unmount());
+
+      act(() => {
+        useConfigStore.getState().setPerfUiEnabled(true);
+      });
+      act(() => {
+        chipTree = renderer.create(
+          <MessageMetricsChip messageId="msg-1" colors={THEME_COLORS.berry} />
+        );
+      });
+      expect(collectText(chipTree)).toContain('420 ms');
+      act(() => chipTree.unmount());
+    });
+
     it('renders compact metrics and simulated provenance when enabled', () => {
+      useConfigStore.getState().setPerfUiEnabled(true);
       useConfigStore.getState().setShowMessagePerfChip(true);
       setTurnMetrics(makeTurn({ isSimulated: true, tokensPerSec: null, charsPerSec: 180 }));
       let tree!: renderer.ReactTestRenderer;
@@ -229,6 +263,7 @@ describe('User-facing performance UI', () => {
     });
 
     it('hides empty-outcome turns and renders extra details when detailed mode is active', () => {
+      useConfigStore.getState().setPerfUiEnabled(true);
       useConfigStore.getState().setShowMessagePerfChip(true);
       useConfigStore.getState().setPerfDetailLevel('detailed');
       setTurnMetrics(makeTurn({ outcome: 'empty' }));
@@ -259,6 +294,7 @@ describe('User-facing performance UI', () => {
     const aurora = getAurora(undefined, 'berry');
 
     it('skips MessageMetricsChip completely when showPerfChip is false or message is user', () => {
+      useConfigStore.getState().setPerfUiEnabled(true);
       useConfigStore.getState().setShowMessagePerfChip(true);
       setTurnMetrics(makeTurn({ messageId: 'msg-gated', ttftMs: 310 }));
 
@@ -320,6 +356,7 @@ describe('User-facing performance UI', () => {
   describe('MessageOptionsModal stats section', () => {
     it('shows message stats for assistant messages and copies stats to clipboard', async () => {
       jest.useFakeTimers();
+      useConfigStore.getState().setPerfUiEnabled(true);
       setTurnMetrics(makeTurn({ model: 'gemini-2.5-pro', retries: 1, toolCount: 2 }));
       let tree!: renderer.ReactTestRenderer;
       act(() => {
@@ -361,6 +398,35 @@ describe('User-facing performance UI', () => {
         tree.unmount();
       });
       jest.useRealTimers();
+    });
+
+    it('hides message stats and copy when the master performance switch is off', () => {
+      setTurnMetrics(makeTurn({ model: 'gemini-2.5-pro' }));
+      let tree!: renderer.ReactTestRenderer;
+      act(() => {
+        tree = renderer.create(
+          <MessageOptionsModal
+            visible={true}
+            onClose={jest.fn()}
+            onDownloadMd={jest.fn()}
+            onRegenerate={jest.fn()}
+            onToggleRaw={jest.fn()}
+            onBranch={jest.fn()}
+            onCopyText={jest.fn()}
+            onCopyCode={jest.fn()}
+            onShare={jest.fn()}
+            onShowInfo={jest.fn()}
+            messageId="msg-1"
+            messageContent="Hello world"
+            themeColors={THEME_COLORS.berry}
+            isRaw={false}
+            isUser={false}
+          />
+        );
+      });
+      expect(collectText(tree)).not.toContain('Message stats');
+      expect(tree.root.findAllByProps({ accessibilityLabel: 'Copy message stats' })).toHaveLength(0);
+      act(() => tree.unmount());
     });
 
     it('hides Message stats and assistant-only actions when isUser is true', () => {
@@ -454,6 +520,7 @@ describe('User-facing performance UI', () => {
       expect(offTree.toJSON()).toBeNull();
       act(() => offTree.unmount());
 
+      useConfigStore.getState().setPerfUiEnabled(true);
       useConfigStore.getState().setPerfHudMode('compact');
       setTurnMetrics(makeTurn({ ttftMs: 250 }));
 
@@ -508,6 +575,7 @@ describe('User-facing performance UI', () => {
           return { remove: removeSub } as unknown as ReturnType<typeof AppState.addEventListener>;
         });
 
+      useConfigStore.getState().setPerfUiEnabled(true);
       useConfigStore.getState().setPerfHudMode('compact');
       record(METRIC_NAMES.UI_FPS, 60);
       record(METRIC_NAMES.UI_FPS, 42);

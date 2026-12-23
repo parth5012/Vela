@@ -181,6 +181,7 @@ export default function RootLayout() {
   const currentTheme = useConfigStore((state) => state.theme);
   const currentAccent = useConfigStore((state) => state.accentColor);
   const perfHudMode = useConfigStore((state) => state.perfHudMode);
+  const perfUiEnabled = useConfigStore((state) => state.perfUiEnabled);
   const isStreaming = useActiveStreamStore((state) => state.isStreaming);
   const firstFrameRecordedRef = useRef(false);
   const startupRecordedRef = useRef(false);
@@ -258,14 +259,14 @@ export default function RootLayout() {
   }, [hasHydrated, chatHasHydrated, isRouterReady]);
 
   useEffect(() => {
-    if (!isStreaming && perfHudMode === 'off') {
+    if (!perfUiEnabled || (!isStreaming && perfHudMode === 'off')) {
       return;
     }
     const session = startFrameTracking({ expectedFrameMs: 1000 / 60 });
     return () => {
       stopFrameTracking(session);
     };
-  }, [isStreaming, perfHudMode]);
+  }, [isStreaming, perfHudMode, perfUiEnabled]);
 
   useEffect(() => {
     if (hasHydrated && chatHasHydrated) {

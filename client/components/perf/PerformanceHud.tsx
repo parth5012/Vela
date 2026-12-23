@@ -237,6 +237,7 @@ function useHudLifecycle(
 
 export default function PerformanceHud({ suppressed = false }: PerformanceHudProps) {
   const perfHudMode = useConfigStore((s) => s.perfHudMode);
+  const perfUiEnabled = useConfigStore((s) => s.perfUiEnabled);
   const setPerfHudMode = useConfigStore((s) => s.setPerfHudMode);
   const isStreaming = useActiveStreamStore((s) => s.isStreaming);
   const recentTurns = useRecentTurnMetrics(1);
@@ -247,7 +248,7 @@ export default function PerformanceHud({ suppressed = false }: PerformanceHudPro
   const reducedMotion = useReducedMotion();
   const revealOpacity = useRef(new Animated.Value(0)).current;
   const [hudMetrics, setHudMetrics] = useState<HudMetrics>(() => readHudMetrics());
-  const isActive = perfHudMode !== 'off' && !suppressed;
+  const isActive = perfUiEnabled && perfHudMode !== 'off' && !suppressed;
 
   useHudLifecycle(isActive, reducedMotion, revealOpacity, setHudMetrics);
 

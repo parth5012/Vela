@@ -108,6 +108,8 @@ export function StatusSummaryCard({
 }
 
 export function DisplayControlsCard({
+  perfUiEnabled,
+  onTogglePerfUi,
   showMessagePerfChip,
   onToggleChip,
   perfHudMode,
@@ -115,6 +117,8 @@ export function DisplayControlsCard({
   perfDetailLevel,
   onChangeDetailLevel,
 }: {
+  perfUiEnabled: boolean;
+  onTogglePerfUi: (next: boolean) => void;
   showMessagePerfChip: boolean;
   onToggleChip: (next: boolean) => void;
   perfHudMode: 'off' | 'compact' | 'expanded';
@@ -125,6 +129,12 @@ export function DisplayControlsCard({
   return (
     <Card>
       <Label>Display Controls</Label>
+      <ToggleRow
+        label="Performance metrics"
+        subtitle="Master switch for the speed chip, live overlay, and turn details"
+        value={perfUiEnabled}
+        onValueChange={onTogglePerfUi}
+      />
       <ToggleRow
         label="Show speed on messages"
         subtitle="Display compact latency and rate below completed AI replies"
