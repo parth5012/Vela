@@ -10,7 +10,7 @@
  * Maintenance: Update this block when exports, invariants, side effects, or ownership change.
  */
 import { useCallback } from 'react';
-import { Alert, Share } from 'react-native';
+import { Alert, Platform, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -69,10 +69,12 @@ export function useMessageActions() {
   const handleShowInfo = useCallback((message: Message) => {
     const wordCount = message.content.trim().split(/\s+/).filter(Boolean).length;
     const charCount = message.content.length;
-    Alert.alert(
-      'Response Metadata',
-      `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`
-    );
+    const metadata = `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`Response Metadata\n\n${metadata}`);
+      return;
+    }
+    Alert.alert('Response Metadata', metadata);
   }, [modelName, isLocalMode, localModelName]);
 
   return { handleCopyText, handleShareText, handleDownloadMd, handleCopyCodeBlocks, handleShowInfo };

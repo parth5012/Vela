@@ -65,3 +65,11 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Swarm coverage (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Daily briefing interactions | `client/e2e/ui/specs/briefing-daily.spec.ts` | A section toggle and a watch item round-trip through `/api/briefing/config` and survive a fresh app load; deleting a watch item persists; the history screen renders the seeded briefing with its section badges. |
+| Personas & response info | `client/e2e/ui/specs/personas.spec.ts` | Selecting Teacher sets the active thread's agent and attributes the reply to Teacher; Response Info reports the configured model plus word/character counts; the action is offered for assistant replies only. |
+| Thread lifecycle | `client/e2e/ui/specs/thread-lifecycle.spec.ts` | Deleting the active thread from the drawer asks for confirmation: cancelling keeps it locally and on the server; confirming removes it and the chat returns to the empty state. |

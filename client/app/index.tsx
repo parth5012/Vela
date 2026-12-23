@@ -2443,6 +2443,7 @@ export default function ChatScreen() {
 
         <MessageOptionsModal
           visible={activeMenuMessage !== null}
+          isUser={activeMenuMessage?.role === 'user'}
           isRaw={activeMenuMessage ? !!showRawMap[activeMenuMessage.id] : false}
           onClose={() => setActiveMenuMessage(null)}
           onDownloadMd={() => activeMenuMessage && handleDownloadMd(activeMenuMessage)}
