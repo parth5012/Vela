@@ -64,3 +64,11 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Secondary-screen specs (added 2026-12-22)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Populated Journal | `client/e2e/ui/specs/journal.spec.ts` | Check-ins created through `/api/checkins` render their date/win/carrying/note details, pattern cards come from the summary endpoint, a same-day save replaces the row, and entries survive a full reload. The Journal screen has no separate detail route and the backend has no check-in delete endpoint, so those are not asserted. |
+| Gallery CRUD | `client/e2e/ui/specs/gallery.spec.ts` | Seeded images render in the grid, the viewer exposes prompt/model/dimensions/steps/seed, pinning survives a reload, deleting returns the empty state, and search filters then clears. Delete is driven through the store action because `Alert.alert` is a no-op on web; the confirm dialog stays an ADB-harness item. |
+| Liquid Decisions | `client/e2e/ui/specs/decisions.spec.ts` | The d1 workbench switches question types and execution targets, submitting a choice opens the consent dialog, cancelling updates the card to `Decision Cancelled` with Retry, Clear resets the empty state, and a completed d1 card seeded in chat opens the results screen. |

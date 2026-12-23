@@ -10,7 +10,11 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-export const BACKEND_URL = process.env.E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+export const BACKEND_URL =
+  process.env.E2E_BACKEND_URL ||
+  (process.env.E2E_BACKEND_PORT
+    ? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT}`
+    : 'http://127.0.0.1:8123');
 export const BACKEND_API_KEY = 'test-api-key';
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
@@ -68,6 +72,9 @@ export interface VelaE2EApi {
   getOfflineState(): any;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
+  seedGallery(images?: any[], clearFirst?: boolean): Promise<any>;
+  getGalleryState(): any;
+  deleteGalleryImage(id: string): Promise<any>;
   simulatePushNotification(data: Record<string, string>): Promise<void>;
   simulateDeviceTokenRegistration(token: string): Promise<boolean>;
   loadFixture(name: string): Promise<any>;
@@ -313,6 +320,37 @@ export async function seedSafety(page: Page, safety?: any): Promise<any> {
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.seedSafety(s);
   }, safety);
+}
+
+export async function galleryState(page: Page): Promise<any> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getGalleryState();
+  });
+}
+
+export async function seedGallery(page: Page, imagesList?: any[], clearFirst?: boolean): Promise<any> {
+  return page.evaluate(async ({ list, clear }) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.seedGallery(list, clear);
+  }, { list: imagesList, clear: clearFirst });
+}
+
+export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
+  return page.evaluate(async (imageId) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.deleteGalleryImage(imageId);
+  }, id);
+}
+
+/** App URL that seeds the client and points it at this run's E2E backend port. */
+export function appUrl(seed?: string): string {
+  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
+  if (seed) params.set('e2e_seed', seed);
+  return `/?${params.toString()}`;
 }
 
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {
