@@ -65,3 +65,11 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Swarm coverage additions (2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Browser depth | `client/e2e/ui/specs/browser-depth.spec.ts` | URL-bar navigation syncs the browser store; Back/Forward affordances track history flags and stay clickable; an AI takeover turn opens `/browser` with the "Vela is browsing" banner; a sensitive takeover action shows the Action Approval modal and Deny dismisses it; the persistent WebView is concealed (opacity 0, 1x1, off-screen, pointer-events none) after leaving for chat. **Native-boundary caveat**: Expo web renders an unsupported-WebView notice, so real page loads and history traversal stay an ADB-harness item (B36). |
+| Onboarding tour | `client/e2e/ui/specs/onboarding-tour.spec.ts` | Replaying onboarding from Settings keeps the saved connection, opens and closes the local-model step, walks all four feature-tour cards to completion, and a single-card Skip shrinks the deck; saved config survives the replay. |
+| JSON extraction settings | `client/e2e/ui/specs/json-extraction.spec.ts` | `/settings/extract` labels the mock engine, disables Extract until schema and source exist, and renders the INVALID SCHEMA, INPUT TOO LARGE and MOCK status badges; a mock run never shows extraction JSON or a confidence badge. **Native-boundary caveat**: success/refusal/parse-failure/engine-error badges need the on-device Needle engine (B27). |
