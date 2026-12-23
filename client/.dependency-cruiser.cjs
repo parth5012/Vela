@@ -200,10 +200,10 @@ module.exports = {
     {
       name: 'not-to-dev-dep',
       severity: 'error',
-      comment: 'Production code must not import devDependencies (db/e2eAdapter.ts exempted for web sql.js)',
+      comment: 'Production code must not import devDependencies (db/e2eAdapter.ts exempted for web sql.js; perf/bench/ is Jest-only benchmark tooling)',
       from: {
         path: '^(app|components|store|utils|db|types|modules|hooks|styles|perf)',
-        pathNot: '^db/e2eAdapter\\.ts$',
+        pathNot: '^(db/e2eAdapter\\.ts|perf/bench/)',
       },
       to: { dependencyTypes: ['npm-dev'] },
     },

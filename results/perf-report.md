@@ -1,15 +1,15 @@
 # Performance Ratchet Benchmark Report
 
-Generated: 2026-12-22T08:23:02.362Z
+Generated: 2026-12-23T15:40:56.291Z
 Runtime: Node v26.8.2 / Jest on linux
 
 | Metric | Value | Target | Status |
 |---|---:|---:|:---:|
 | stream_render_commits | 10 commits | 10 | PASS |
 | redundant_cell_rerenders | 0 commits | 0 | PASS |
-| stream_total_parse_ms | 1.54 ms | 2.5 | PASS |
-| parse_quadratic_ratio | 1.81 ratio | 2.2 | PASS |
-| js_event_loop_lag_ms | 1 ms | 4 | PASS |
+| stream_total_parse_ms | 1.17 ms | 2.5 | PASS |
+| parse_quadratic_ratio | 1.66 ratio | 2.2 | PASS |
+| js_event_loop_lag_ms | 0 ms | 4 | PASS |
 | sqlite_insert_duration_ms | 0 ms | 3 | PASS |
 | sqlite_query_duration_ms | 1 ms | 5 | PASS |
 | sqlite_write_batch_efficiency | 1 writes | 5 | PASS |
