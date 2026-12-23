@@ -683,6 +683,23 @@ async function runLoadStartersFromServer(
   });
 }
 
+function patchSkillEnabled<T extends { skills?: PluginSkillEntry[] }>(
+  items: T[],
+  skillName: string,
+  enabled: boolean
+): T[] {
+  return items.map((item) =>
+    Array.isArray(item.skills)
+      ? {
+          ...item,
+          skills: item.skills.map((skill) =>
+            skill.name === skillName ? { ...skill, enabled } : skill
+          ),
+        }
+      : item
+  );
+}
+
 async function runToggleSkill(
   set: StoreSet,
   get: StoreGet,
@@ -708,26 +725,8 @@ async function runToggleSkill(
     );
     const nextEnabled =
       isObjectRecord(raw) && typeof raw.enabled === 'boolean' ? raw.enabled : enabled;
-    const nextCatalog = get().catalog.map((plugin) =>
-      Array.isArray(plugin.skills)
-        ? {
-            ...plugin,
-            skills: plugin.skills.map((skill) =>
-              skill.name === skillName ? { ...skill, enabled: nextEnabled } : skill
-            ),
-          }
-        : plugin
-    );
-    const nextInstalled = get().installed.map((entry) =>
-      Array.isArray(entry.skills)
-        ? {
-            ...entry,
-            skills: entry.skills.map((skill) =>
-              skill.name === skillName ? { ...skill, enabled: nextEnabled } : skill
-            ),
-          }
-        : entry
-    );
+    const nextCatalog = patchSkillEnabled(get().catalog, skillName, nextEnabled);
+    const nextInstalled = patchSkillEnabled(get().installed, skillName, nextEnabled);
     mutationGeneration += 1;
     set({ catalog: nextCatalog, installed: nextInstalled, busySkillName: null, error: null });
   } catch (err) {

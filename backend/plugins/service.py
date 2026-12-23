@@ -115,9 +115,19 @@ def _upsert_skill_registry_rows(
 
 
 @lru_cache(maxsize=1)
-def _cached_bundled_skills_map(mtime_ns: int) -> dict[str, str]:
+def _cached_bundled_skills_map(path_str: str, mtime_ns: int) -> dict[str, str]:
     bundled = build_skills_bundle()
     return {entry.name: entry.prompt for entry in bundled.skills}
+
+
+def _extract_skill_names(payload: object) -> set[str]:
+    if not isinstance(payload, dict):
+        return set()
+    return {
+        skill.get("name")
+        for skill in payload.get("skills", [])
+        if isinstance(skill, dict) and isinstance(skill.get("name"), str)
+    }
 
 
 def _find_skill_prompt_in_payload(payload: object, skill_name: str) -> str | None:
@@ -161,7 +171,10 @@ def get_active_skill_prompt(session: Session, skill_name: str) -> str | None:
             return prompt
 
     if BUNDLED_SKILLS_PATH.is_file():
-        return _cached_bundled_skills_map(BUNDLED_SKILLS_PATH.stat().st_mtime_ns).get(skill_name)
+        return _cached_bundled_skills_map(
+            str(BUNDLED_SKILLS_PATH),
+            BUNDLED_SKILLS_PATH.stat().st_mtime_ns,
+        ).get(skill_name)
     return None
 
 
@@ -581,24 +594,15 @@ class PluginCatalogService:
         if row is None:
             msg = f"Plugin '{plugin_id}' is not installed"
             raise PluginNotFoundError(msg)
-        payload = row.manifest_json if isinstance(row.manifest_json, dict) else {}
-        skill_names = [
-            skill.get("name")
-            for skill in payload.get("skills", [])
-            if isinstance(skill, dict) and isinstance(skill.get("name"), str)
-        ]
+        skill_names = _extract_skill_names(row.manifest_json)
         other_installed_rows = (
             session.query(InstalledPlugin)
             .filter(InstalledPlugin.enabled.is_(True), InstalledPlugin.plugin_id != plugin_id)
             .all()
         )
-        still_provided_skills = {
-            skill.get("name")
-            for other in other_installed_rows
-            if isinstance(other.manifest_json, dict)
-            for skill in other.manifest_json.get("skills", [])
-            if isinstance(skill, dict) and isinstance(skill.get("name"), str)
-        }
+        still_provided_skills: set[str] = set()
+        for other in other_installed_rows:
+            still_provided_skills.update(_extract_skill_names(other.manifest_json))
         for skill_name in skill_names:
             if skill_name in still_provided_skills:
                 continue
