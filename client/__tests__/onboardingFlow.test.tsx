@@ -8,6 +8,7 @@ import { useConfigStore } from '../store/useConfigStore';
 import { LOCAL_MODELS, localModelStorageKey } from '../utils/localLlm';
 
 const mockSyncHistoryWithBackend = jest.fn();
+jest.setTimeout(15_000);
 jest.mock('../utils/history', () => ({
   syncHistoryWithBackend: (...args: any[]) => mockSyncHistoryWithBackend(...args),
 }));

@@ -156,7 +156,7 @@ describe('message_vectors schema (#299)', () => {
     expect(messageVectors.created_at.notNull).toBe(true);
   });
 
-  it('registers migrations through 0010 in the drizzle bundle and journal', () => {
+  it('registers migrations through 0011 in the drizzle bundle and journal', () => {
     const keys = migrationKeys();
     expect(keys).toContain('m0005');
     expect(keys).toContain('m0006');
@@ -164,10 +164,11 @@ describe('message_vectors schema (#299)', () => {
     expect(keys).toContain('m0008');
     expect(keys).toContain('m0009');
     expect(keys).toContain('m0010');
-    expect(keys[keys.length - 1]).toBe('m0010');
+    expect(keys).toContain('m0011');
+    expect(keys[keys.length - 1]).toBe('m0011');
 
     const tags = migrationTags();
-    expect(tags[tags.length - 1]).toMatch(/^0010_/);
+    expect(tags[tags.length - 1]).toMatch(/^0011_/);
   });
 
   it('creates message_vectors in the 0005 migration SQL', () => {

@@ -154,12 +154,12 @@ describe('drizzle migration bundle (#147)', () => {
     }
   });
 
-  it('includes 0010_message_metrics in journal and migrations bundle with cascade FK and index', () => {
-    const entry = journal.entries.find((e) => e.tag === '0010_message_metrics');
+  it('includes 0011_message_metrics in journal and migrations bundle with cascade FK and index', () => {
+    const entry = journal.entries.find((e) => e.tag === '0011_message_metrics');
     expect(entry).toBeDefined();
-    expect(entry?.idx).toBe(10);
+    expect(entry?.idx).toBe(11);
 
-    const sql = config.migrations.m0010;
+    const sql = config.migrations.m0011;
     expect(sql).toBeDefined();
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS message_metrics');
     expect(sql).toContain('PRIMARY KEY');
