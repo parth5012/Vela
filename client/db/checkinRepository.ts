@@ -1,7 +1,8 @@
 import { db } from './client';
-import { checkIns } from './schema';
+import { checkIns, type CheckInEntity } from './schema';
 import { eq, desc } from 'drizzle-orm';
-import { instrumentQuery } from '../utils/storageMetrics';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { normalizeBaseUrl } from '../utils/url';
 import { useOfflineStore } from '../store/useOfflineStore';
 
@@ -68,21 +69,23 @@ export async function saveCheckinLocal(input: CheckInInput) {
     created_at: Date.now(),
   };
   if (!db) return row;
-  await db
-    .insert(checkIns)
-    .values(row)
-    .onConflictDoUpdate({
-      target: checkIns.id,
-      set: {
-        mood: row.mood,
-        energy: row.energy,
-        win: row.win,
-        carrying: row.carrying,
-        note: row.note,
-        synced: false,
-        created_at: row.created_at,
-      },
-    });
+  await instrumentWrite('checkin_save', async () => {
+    await db
+      .insert(checkIns)
+      .values(row)
+      .onConflictDoUpdate({
+        target: checkIns.id,
+        set: {
+          mood: row.mood,
+          energy: row.energy,
+          win: row.win,
+          carrying: row.carrying,
+          note: row.note,
+          synced: false,
+          created_at: row.created_at,
+        },
+      });
+  });
   useOfflineStore.getState().incrementPendingQueue();
   return row;
 }
@@ -94,14 +97,18 @@ export async function loadCheckins(limit: number = 30) {
   );
 }
 
-export async function loadUnsyncedCheckins() {
+export async function loadUnsyncedCheckins(): Promise<CheckInEntity[]> {
   if (!db) return [];
-  return db.select().from(checkIns).where(eq(checkIns.synced, false));
+  return instrumentQuery<CheckInEntity[]>('checkins.loadUnsynced', () =>
+    db.select().from(checkIns).where(eq(checkIns.synced, false))
+  );
 }
 
 export async function markCheckinSynced(id: string): Promise<void> {
   if (!db) return;
-  await db.update(checkIns).set({ synced: true }).where(eq(checkIns.id, id));
+  await instrumentWrite('checkin_mark_synced', async () => {
+    await db.update(checkIns).set({ synced: true }).where(eq(checkIns.id, id));
+  });
 }
 
 /**
@@ -125,23 +132,27 @@ export async function flushUnsyncedCheckins(
   let failedCount = 0;
   for (const row of pending) {
     try {
-      const response = await fetch(`${base}/api/checkins`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey.trim()}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
+      const response = await fetchWithTimeout(
+        `${base}/api/checkins`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey.trim()}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            conversation_id: conversationId,
+            date: row.date,
+            mood: row.mood,
+            energy: row.energy,
+            win: row.win,
+            carrying: row.carrying,
+            note: row.note,
+          }),
         },
-        body: JSON.stringify({
-          conversation_id: conversationId,
-          date: row.date,
-          mood: row.mood,
-          energy: row.energy,
-          win: row.win,
-          carrying: row.carrying,
-          note: row.note,
-        }),
-      });
+        15000
+      );
       if (!response.ok) {
         throw new Error(`Check-in sync failed with status ${response.status}`);
       }

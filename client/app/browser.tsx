@@ -18,6 +18,9 @@ import { useConfigStore } from '../store/useConfigStore';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../utils/theme';
 import CookieSyncCard from '../components/ui/CookieSyncCard';
 import { styles } from '../styles/browserStyles';
+import { latestSample } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { formatDurationMs } from '../utils/metricsFormat';
 
 const QUICK_LINKS: { label: string; url: string }[] = [
   { label: 'Google', url: 'https://www.google.com' },
@@ -78,6 +81,8 @@ export default function BrowserScreen() {
   const isEmpty = currentUrl === 'about:blank' && !isLoading && !webError;
   const showError = !!webError;
   const showLoading = isLoading && !showError && !isEmpty;
+  const lastPageLoadMs = latestSample(METRIC_NAMES.BROWSER_PAGE_LOAD_MS);
+  const lastPageLoadLabel = formatDurationMs(lastPageLoadMs);
 
   // Hide persistent WebView (white about:blank) when native overlay is shown;
   // the offscreen WebView still loads but the dark Aurora overlay avoids the flash.
@@ -309,6 +314,33 @@ export default function BrowserScreen() {
       </View>
 
       {/* WebView area — the actual WebView is mounted in _layout.tsx and made visible here */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 14,
+          paddingVertical: 6,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+          backgroundColor: colors.card,
+        }}
+      >
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+          Last page load
+        </Text>
+        <Text
+          accessibilityLabel={`Last page load: ${lastPageLoadLabel}`}
+          style={{
+            color: colors.text,
+            fontSize: sizes.sub,
+            fontWeight: '700',
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {lastPageLoadLabel}
+        </Text>
+      </View>
       <View style={styles.webviewArea}>
         {isEmpty ? (
           <LinearGradient

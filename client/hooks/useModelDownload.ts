@@ -36,6 +36,7 @@ import {
 import {
   downloadResumableWithFallback,
   resolveModelDownloadSpec,
+  sanitizeModelFilename,
   verifyDownloadedModelArtifact,
 } from '../utils/modelGate';
 import { hashLocalFileSha256 } from '../utils/sha256';
@@ -99,6 +100,9 @@ const setSharedCancelHandler = (handler: (() => Promise<void>) | null) => {
     listener();
   }
 };
+
+const buildStoredModelUri = (filename: string): string =>
+  `${FileSystem.documentDirectory}models/${sanitizeModelFilename(filename)}`;
 
 export function useModelDownload({ customModels, needleHasNative, isMounted }: UseModelDownloadArgs) {
   const localModelName = useConfigStore((s) => s.localModelName);
@@ -342,11 +346,13 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
         activeDownloadModelRef.current = targetModelName;
         setSharedActiveDownloadModel(targetModelName);
         const modelDir = `${FileSystem.documentDirectory}models/`;
-        const modelUri = `${modelDir}${selectedModel.filename}`;
-        const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
-        const mmprojUri = mmprojFilename ? `${modelDir}${mmprojFilename}` : null;
+        let modelUri = '';
+        let mmprojUri: string | null = null;
 
         try {
+          modelUri = buildStoredModelUri(selectedModel.filename);
+          const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
+          mmprojUri = mmprojFilename ? buildStoredModelUri(mmprojFilename) : null;
           const dirInfo = await FileSystem.getInfoAsync(modelDir);
           if (!dirInfo.exists) {
             await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
@@ -561,7 +567,11 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
           }
           const failureCleanupPromise = (async () => {
             try {
-              for (const uri of mmprojUri ? [modelUri, mmprojUri] : [modelUri]) {
+              const uris = [
+                ...(modelUri ? [modelUri] : []),
+                ...(mmprojUri ? [mmprojUri] : []),
+              ];
+              for (const uri of uris) {
                 const partial = await FileSystem.getInfoAsync(uri);
                 if (partial.exists && downloadGenerationRef.current === generation) {
                   await FileSystem.deleteAsync(uri, { idempotent: true });
@@ -679,9 +689,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
             ]);
             if (selectedModel) {
               const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
-              const uris = [`${FileSystem.documentDirectory}models/${selectedModel.filename}`];
+              const uris = [buildStoredModelUri(selectedModel.filename)];
               if (mmprojFilename) {
-                uris.push(`${FileSystem.documentDirectory}models/${mmprojFilename}`);
+                uris.push(buildStoredModelUri(mmprojFilename));
               }
               for (const uri of uris) {
                 const partial = await FileSystem.getInfoAsync(uri);
@@ -750,9 +760,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
               const selectedModel = LOCAL_MODELS.find((m) => m.name === targetModelName);
               if (selectedModel) {
                 const mmprojFilename = getLocalModelMmprojFilename(selectedModel);
-                const uris = [`${FileSystem.documentDirectory}models/${selectedModel.filename}`];
+                const uris = [buildStoredModelUri(selectedModel.filename)];
                 if (mmprojFilename) {
-                  uris.push(`${FileSystem.documentDirectory}models/${mmprojFilename}`);
+                  uris.push(buildStoredModelUri(mmprojFilename));
                 }
                 for (const uri of uris) {
                   const fileInfo = await FileSystem.getInfoAsync(uri);
@@ -791,10 +801,8 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
       return;
     }
 
-    const modelDir = `${FileSystem.documentDirectory}models/`;
-    const modelUri = `${modelDir}${selectedModel.filename}`;
-
     try {
+      const modelUri = buildStoredModelUri(selectedModel.filename);
       const fileInfo = await FileSystem.getInfoAsync(modelUri);
       if (!fileInfo.exists) {
         Alert.alert('File Not Found', 'The model file could not be found in internal storage.');
@@ -878,9 +886,9 @@ export function useModelDownload({ customModels, needleHasNative, isMounted }: U
 
   const copyAndSaveImport = async (pickedUri: string, selectedModel: typeof LOCAL_MODELS[0]) => {
     const modelDir = `${FileSystem.documentDirectory}models/`;
-    const modelUri = `${modelDir}${selectedModel.filename}`;
 
     try {
+      const modelUri = buildStoredModelUri(selectedModel.filename);
       setModelBusy(true);
 
       const dirInfo = await FileSystem.getInfoAsync(modelDir);
