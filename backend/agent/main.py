@@ -2475,6 +2475,8 @@ def _apply_sync_message_op(
     conv_by_id: dict[str, Conversation],
     msg_by_id: dict[str, SyncMessage],
 ) -> tuple[bool, Conversation | None, SyncMessage | None]:
+    if not op.conversation_id:
+        return False, None, None
     conv = conv_by_id.get(op.conversation_id)
     if conv is not None and conv.source != "android_client":
         return False, None, None
