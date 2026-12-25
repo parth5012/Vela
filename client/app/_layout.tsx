@@ -1,5 +1,5 @@
 import '@stardazed/streams-text-encoding';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSegments, useRootNavigationState, useGlobalSearchParams, Slot } from 'expo-router';
 import { Drawer } from 'expo-router/drawer';
 import { ActivityIndicator, View, StyleSheet, Pressable, Text, AppState, InteractionManager, Animated } from 'react-native';
@@ -160,8 +160,24 @@ export default function RootLayout() {
   // Rules of Hooks and crashes ContextNavigator on remount.
   const currentUrl = useBrowserStore((s) => s.currentUrl);
   const isBrowserVisible = useBrowserStore((s) => s.isVisible);
+  const hasPendingBrowserAction = useBrowserStore((s) => s.pendingAction !== null);
   const currentTheme = useConfigStore((state) => state.theme);
   const currentAccent = useConfigStore((state) => state.accentColor);
+  const [hasMountedWebView, setHasMountedWebView] = useState(false);
+
+  const isBrowserRoute = segments[0] === 'browser';
+  const shouldShowWebview = isBrowserVisible && isBrowserRoute;
+  const shouldActivateWebView =
+    isBrowserRoute ||
+    (Boolean(currentUrl) && currentUrl !== 'about:blank') ||
+    hasPendingBrowserAction;
+  const shouldMountWebView = hasMountedWebView || shouldActivateWebView;
+
+  useEffect(() => {
+    if (shouldActivateWebView && !hasMountedWebView) {
+      setHasMountedWebView(true);
+    }
+  }, [shouldActivateWebView, hasMountedWebView]);
 
   useEffect(() => {
     if (hasHydrated && chatHasHydrated) {
@@ -361,9 +377,6 @@ export default function RootLayout() {
     return <Slot />;
   }
 
-  const isBrowserRoute = segments[0] === 'browser';
-  const shouldShowWebview = isBrowserVisible && isBrowserRoute;
-
   const currentColors = THEME_COLORS[currentTheme] || THEME_COLORS.berry;
   const currentAurora = getAurora(currentAccent, currentTheme);
 
@@ -484,30 +497,32 @@ export default function RootLayout() {
         />
       </Drawer>
 
-      {/* Persistent WebView — always mounted, visibility toggled by offscreen positioning */}
-      <View
-        style={persistentWebviewContainerStyle(shouldShowWebview)}
-        pointerEvents={persistentWebviewPointerEvents(shouldShowWebview)}
-      >
-        <WebView
-          ref={webViewRef}
-          source={{ uri: currentUrl }}
-          style={{ flex: 1 }}
-          onLoadEnd={handleWebViewLoadEnd}
-          onMessage={handleWebViewMessage}
-          onNavigationStateChange={(navState) => {
-            useBrowserStore.getState().setNavState(
-              navState.canGoBack,
-              navState.canGoForward,
-              navState.url,
-              navState.title || ''
-            );
-          }}
-          javaScriptEnabled
-          domStorageEnabled
-          startInLoadingState
-        />
-      </View>
+      {/* Persistent WebView — lazily mounted on first browser use, then kept offscreen */}
+      {shouldMountWebView && (
+        <View
+          style={persistentWebviewContainerStyle(shouldShowWebview)}
+          pointerEvents={persistentWebviewPointerEvents(shouldShowWebview)}
+        >
+          <WebView
+            ref={webViewRef}
+            source={{ uri: currentUrl }}
+            style={{ flex: 1 }}
+            onLoadEnd={handleWebViewLoadEnd}
+            onMessage={handleWebViewMessage}
+            onNavigationStateChange={(navState) => {
+              useBrowserStore.getState().setNavState(
+                navState.canGoBack,
+                navState.canGoForward,
+                navState.url,
+                navState.title || ''
+              );
+            }}
+            javaScriptEnabled
+            domStorageEnabled
+            startInLoadingState
+          />
+        </View>
+      )}
       <SafetyDialog />
       <DecisionConsentDialog />
       <SyncConflictModal />
