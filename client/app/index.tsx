@@ -370,80 +370,82 @@ export const streamCloudChatResponse = async (
       });
 
       const pendingDecisionArgsQueue: Record<string, unknown>[] = [];
-      const cloudTools = buildVercelCloudTools(
-        {},
-        {
-          evaluateSafety,
-          signal,
-          memoryStore: {
-            saveMemory: (_convId, fact) => saveMemory(threadId, fact),
-            deleteMemory: (_convId, fact) => deleteMemory(threadId, fact),
+      try {
+        const cloudTools = await buildVercelCloudTools(
+          {},
+          {
+            evaluateSafety,
+            signal,
+            memoryStore: {
+              saveMemory: (_convId, fact) => saveMemory(threadId, fact),
+              deleteMemory: (_convId, fact) => deleteMemory(threadId, fact),
+            },
           },
-        },
-        {
-          onToolCall: (call) => {
-            if (signal.aborted) {
-              const err = new Error('AbortError');
-              err.name = 'AbortError';
-              throw err;
-            }
-            if (call.toolName === 'liquid_decision') {
-              pendingDecisionArgsQueue.push(call.args || {});
-            }
-            streamController.appendChunk(threadId, `\n\n🔧 *Executing ${call.toolName}...*\n`);
-          },
-          onToolResult: (res) => {
-            if (signal.aborted) {
-              const err = new Error('AbortError');
-              err.name = 'AbortError';
-              throw err;
-            }
-            if (res.toolName === 'liquid_decision') {
-              let matchedArgs: Record<string, unknown> = {};
-              if (pendingDecisionArgsQueue.length > 0) {
-                let envelopeQuestionsKey: string | null = null;
-                try {
-                  const parsed = JSON.parse(String(res.result?.output || ''));
-                  if (parsed?.questions && typeof parsed.questions === 'object') {
-                    envelopeQuestionsKey = JSON.stringify(parsed.questions);
-                  }
-                } catch {
-                  // fallback to FIFO dequeue
-                }
-                const idx = envelopeQuestionsKey
-                  ? pendingDecisionArgsQueue.findIndex((candidate) => {
-                      let normalizedCandidateQ: unknown = candidate.questions ?? null;
-                      if (typeof normalizedCandidateQ === 'string') {
-                        try {
-                          normalizedCandidateQ = JSON.parse(normalizedCandidateQ);
-                        } catch {
-                          return false;
-                        }
-                      }
-                      return JSON.stringify(normalizedCandidateQ) === envelopeQuestionsKey;
-                    })
-                  : -1;
-                matchedArgs =
-                  idx >= 0
-                    ? pendingDecisionArgsQueue.splice(idx, 1)[0]
-                    : (pendingDecisionArgsQueue.shift() ?? {});
+          {
+            onToolCall: (call) => {
+              if (signal.aborted) {
+                const err = new Error('AbortError');
+                err.name = 'AbortError';
+                throw err;
               }
-              if (res.result?.output) {
-                streamController.appendChunk(
-                  threadId,
-                  `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
-                );
-              } else {
+              if (call.toolName === 'liquid_decision') {
+                pendingDecisionArgsQueue.push(call.args || {});
+              }
+              streamController.appendChunk(threadId, `\n\n🔧 *Executing ${call.toolName}...*\n`);
+            },
+            onToolResult: (res) => {
+              if (signal.aborted) {
+                const err = new Error('AbortError');
+                err.name = 'AbortError';
+                throw err;
+              }
+              if (res.toolName === 'liquid_decision') {
+                let matchedArgs: Record<string, unknown> = {};
+                if (pendingDecisionArgsQueue.length > 0) {
+                  let envelopeQuestionsKey: string | null = null;
+                  try {
+                    const parsed = JSON.parse(String(res.result?.output || ''));
+                    if (parsed?.questions && typeof parsed.questions === 'object') {
+                      envelopeQuestionsKey = JSON.stringify(parsed.questions);
+                    }
+                  } catch {
+                    // fallback to FIFO dequeue
+                  }
+                  const idx = envelopeQuestionsKey
+                    ? pendingDecisionArgsQueue.findIndex((candidate) => {
+                        let normalizedCandidateQ: unknown = candidate.questions ?? null;
+                        if (typeof normalizedCandidateQ === 'string') {
+                          try {
+                            normalizedCandidateQ = JSON.parse(normalizedCandidateQ);
+                          } catch {
+                            return false;
+                          }
+                        }
+                        return JSON.stringify(normalizedCandidateQ) === envelopeQuestionsKey;
+                      })
+                    : -1;
+                  matchedArgs =
+                    idx >= 0
+                      ? pendingDecisionArgsQueue.splice(idx, 1)[0]
+                      : (pendingDecisionArgsQueue.shift() ?? {});
+                }
+                if (res.result?.output) {
+                  streamController.appendChunk(
+                    threadId,
+                    `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
+                  );
+                } else {
+                  streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
+                }
+              } else if (!res.result?.success) {
                 streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
               }
-            } else if (!res.result?.success) {
-              streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
-            }
-          },
-        }
-      );
+            },
+          }
+        );
 
-      try {
+        if (signal.aborted) return;
+
         await streamCloudResponse({
           provider,
           apiKey,
