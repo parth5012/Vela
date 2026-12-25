@@ -107,6 +107,89 @@ export interface FormatDateOptions {
   hour12?: boolean;
 }
 
+const MAX_CACHE_SIZE = 64;
+
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+const zonedDateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+const dividerSameYearFormatters = new Map<string, Intl.DateTimeFormat>();
+const dividerPriorYearFormatters = new Map<string, Intl.DateTimeFormat>();
+const previousDateKeyCache = new Map<string, string>();
+
+function setBounded<V>(cache: Map<string, V>, key: string, value: V): V {
+  if (cache.size >= MAX_CACHE_SIZE) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) {
+      cache.delete(oldest.value);
+    }
+  }
+  cache.set(key, value);
+  return value;
+}
+
+function getTimeFormatter(
+  locale: string | undefined,
+  timeZone: string | undefined,
+  hour12: boolean | undefined,
+): Intl.DateTimeFormat {
+  const key =
+    locale === undefined && timeZone === undefined && hour12 === undefined
+      ? ''
+      : `${locale ?? ''}\0${timeZone ?? ''}\0${hour12 === undefined ? '' : hour12 ? '1' : '0'}`;
+  const cached = timeFormatters.get(key);
+  if (cached) return cached;
+  return setBounded(
+    timeFormatters,
+    key,
+    new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(hour12 !== undefined ? { hour12 } : {}),
+      ...(timeZone !== undefined ? { timeZone } : {}),
+    }),
+  );
+}
+
+function getZonedDateKeyFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = zonedDateKeyFormatters.get(timeZone);
+  if (cached) return cached;
+  return setBounded(
+    zonedDateKeyFormatters,
+    timeZone,
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }),
+  );
+}
+
+function getDividerFormatter(
+  sameYear: boolean,
+  locale: string | undefined,
+  timeZone: string | undefined,
+): Intl.DateTimeFormat {
+  const cache = sameYear ? dividerSameYearFormatters : dividerPriorYearFormatters;
+  const key =
+    locale === undefined && timeZone === undefined ? '' : `${locale ?? ''}\0${timeZone ?? ''}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const options: Intl.DateTimeFormatOptions = sameYear
+    ? {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        ...(timeZone !== undefined ? { timeZone } : {}),
+      }
+    : {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        ...(timeZone !== undefined ? { timeZone } : {}),
+      };
+  return setBounded(cache, key, new Intl.DateTimeFormat(locale, options));
+}
+
 // eslint-disable-next-line no-restricted-syntax -- canonical owner (ADR-0006..0011)
 export function formatTimestamp(
   raw: string | number | undefined | null,
@@ -115,12 +198,7 @@ export function formatTimestamp(
   const date = parseSafeDate(raw);
   if (!date) return null;
   const { locale, timeZone, hour12 } = options;
-  return date.toLocaleTimeString(locale, {
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(hour12 !== undefined ? { hour12 } : {}),
-    ...(timeZone !== undefined ? { timeZone } : {}),
-  });
+  return getTimeFormatter(locale, timeZone, hour12).format(date);
 }
 
 export function toLocalDateKey(date: Date): string {
@@ -132,22 +210,19 @@ export function toLocalDateKey(date: Date): string {
 
 function zonedDateKey(date: Date, timeZone: string): string {
   // 'en-CA' YYYY-MM-DD is a stable calendar-key format across zones.
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+  return getZonedDateKeyFormatter(timeZone).format(date);
 }
 
 function previousDateKey(dateKey: string): string {
+  const cached = previousDateKeyCache.get(dateKey);
+  if (cached !== undefined) return cached;
   const [year, month, day] = dateKey.split('-').map(Number);
   const d = new Date(Date.UTC(year, month - 1, day));
   d.setUTCDate(d.getUTCDate() - 1);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const dayStr = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${dayStr}`;
+  return setBounded(previousDateKeyCache, dateKey, `${y}-${m}-${dayStr}`);
 }
 
 export function formatDateDividerLabel(
@@ -165,18 +240,5 @@ export function formatDateDividerLabel(
   const sameYear = timeZone
     ? dateKey.slice(0, 4) === nowKey.slice(0, 4)
     : date.getFullYear() === now.getFullYear();
-  if (sameYear) {
-    return date.toLocaleDateString(locale, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      ...(timeZone !== undefined ? { timeZone } : {}),
-    });
-  }
-  return date.toLocaleDateString(locale, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    ...(timeZone !== undefined ? { timeZone } : {}),
-  });
+  return getDividerFormatter(sameYear, locale, timeZone).format(date);
 }
