@@ -122,6 +122,13 @@ export const EMPTY_SUBTEXT =
   'Describe what you need. Vela answers in one composed reply and can run the task on your device.';
 export const EMPTY_CTA_LABEL = 'Ask your first question';
 const EMPTY_MESSAGES: Message[] = [];
+const INITIAL_RICH_WINDOW = 10;
+const VIEWPORT_OVERSCAN = 4;
+const EMPTY_REVEALED_IDS: ReadonlySet<string> = new Set();
+const CHAT_VIEWABILITY_CONFIG = {
+  itemVisiblePercentThreshold: 1,
+  minimumViewTime: 50,
+};
 
 const generateId = (_prefix: string) => {
   // T5 (#253): cursor-safe IDs are pure ULIDs. The prefix argument is kept so
@@ -1296,6 +1303,53 @@ export default function ChatScreen() {
     return buildChatFeedItems(activeMessages);
   }, [activeMessages]);
 
+  const [revealedViewportState, setRevealedViewportState] = useState<{
+    threadId: string | null;
+    ids: Set<string>;
+  }>(() => ({ threadId: null, ids: new Set() }));
+
+  const activeRevealedIds: ReadonlySet<string> =
+    revealedViewportState.threadId === activeThreadId
+      ? revealedViewportState.ids
+      : EMPTY_REVEALED_IDS;
+
+  const activeThreadIdRef = React.useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+  const reversedChatItemsRef = React.useRef(reversedChatItems);
+  reversedChatItemsRef.current = reversedChatItems;
+
+  const handleViewableItemsChanged = useCallback<
+    NonNullable<FlashListProps<ChatFeedItem>['onViewableItemsChanged']>
+  >(({ viewableItems }) => {
+    if (!viewableItems.length) return;
+    const items = reversedChatItemsRef.current;
+    const threadId = activeThreadIdRef.current;
+    if (!items.length || !threadId) return;
+
+    setRevealedViewportState((prev) => {
+      const currentIds = prev.threadId === threadId ? prev.ids : EMPTY_REVEALED_IDS;
+      let nextIds: Set<string> | null = null;
+      for (const token of viewableItems) {
+        if (typeof token.index !== 'number' || !token.item || items[token.index] !== token.item) {
+          continue;
+        }
+        const start = Math.max(INITIAL_RICH_WINDOW, token.index - VIEWPORT_OVERSCAN);
+        const end = Math.min(items.length - 1, token.index + VIEWPORT_OVERSCAN);
+        for (let i = start; i <= end; i++) {
+          const candidate = items[i];
+          if (candidate?.type === 'message' && !currentIds.has(candidate.message.id)) {
+            if (!nextIds) {
+              nextIds = new Set(currentIds);
+            }
+            nextIds.add(candidate.message.id);
+          }
+        }
+      }
+      if (!nextIds) return prev;
+      return { threadId, ids: nextIds };
+    });
+  }, []);
+
   const {
     handleCopyText,
     handleShareText,
@@ -2176,9 +2230,12 @@ export default function ChatScreen() {
               keyExtractor={(item) => (item.type === 'date_divider' ? item.id : item.message.id)}
               onScroll={handleScroll}
               scrollEventThrottle={16}
+              extraData={activeRevealedIds}
+              viewabilityConfig={CHAT_VIEWABILITY_CONFIG}
+              onViewableItemsChanged={handleViewableItemsChanged}
               contentContainerStyle={styles.messagesList}
               keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => {
+              renderItem={({ item, index }) => {
                 // getCachedParse(message.content, isUser) delegated to memoized MessageRow (WF-455-03)
                 if (item.type === 'date_divider') {
                   return (
@@ -2197,6 +2254,11 @@ export default function ChatScreen() {
                 const isUser = message.role === 'user';
                 const showActionBar = activeMenuMessage?.id === message.id;
                 const isStreamingThis = !isUser && isCurrentThreadStreaming && activeMessages[activeMessages.length - 1]?.id === message.id;
+                const inViewport =
+                  isUser ||
+                  isStreamingThis ||
+                  index < INITIAL_RICH_WINDOW ||
+                  activeRevealedIds.has(message.id);
 
                 // WF-447-06 authored silence: while the first tokens stream, the
                 // answer holds one quiet, static single line — no spinner, no
@@ -2260,7 +2322,7 @@ export default function ChatScreen() {
                       agentName={agents.find(p => p.id === currentAgentId)?.name || 'Vela'}
                       showRaw={showRawMap[message.id]}
                       isStreamingMessage={isStreamingThis}
-                      inViewport={true}
+                      inViewport={inViewport}
                       onLongPress={handleMessageLongPress}
                       onCopyText={handleCopyText}
                       renderSegment={renderSegment}
