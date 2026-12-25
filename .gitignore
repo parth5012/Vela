@@ -41,3 +41,6 @@ client/playwright-report/
 backend/.coverage
 client/coverage/
 package-lock.json
+
+# Benchmark intermediate parts (aggregated report is results/bench-current.json)
+results/bench-parts/

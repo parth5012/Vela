@@ -1,0 +1,511 @@
+{
+  "generatedAt": "2026-12-23T15:36:04.624Z",
+  "iterations": 9,
+  "results": [
+    {
+      "module": "chat-stream",
+      "group": "chat",
+      "meta": {
+        "chunks": 100,
+        "flushes": 10,
+        "synthetic": 1
+      },
+      "stat": {
+        "key": "turn-total-ms",
+        "unit": "ms",
+        "samples": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          3,
+          3
+        ],
+        "min": 2,
+        "median": 2,
+        "mean": 2.222,
+        "p95": 3,
+        "max": 3
+      }
+    },
+    {
+      "module": "chat-stream",
+      "group": "chat",
+      "meta": {
+        "chunks": 100,
+        "flushes": 10,
+        "synthetic": 1
+      },
+      "stat": {
+        "key": "turn-ttft-ms",
+        "unit": "ms",
+        "samples": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "min": 0,
+        "median": 0,
+        "mean": 0.111,
+        "p95": 1,
+        "max": 1
+      }
+    },
+    {
+      "module": "chat-stream",
+      "group": "chat",
+      "meta": {
+        "chunks": 100,
+        "flushes": 10,
+        "synthetic": 1
+      },
+      "stat": {
+        "key": "turn-generation-ms",
+        "unit": "ms",
+        "samples": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          3
+        ],
+        "min": 2,
+        "median": 2,
+        "mean": 2.111,
+        "p95": 3,
+        "max": 3
+      }
+    },
+    {
+      "module": "chat-stream",
+      "group": "chat",
+      "meta": {
+        "chunks": 100,
+        "flushes": 10,
+        "synthetic": 1
+      },
+      "stat": {
+        "key": "turn-pipeline-chars-per-sec",
+        "unit": "chars/s",
+        "samples": [
+          533333.33,
+          800000,
+          800000,
+          800000,
+          800000,
+          800000,
+          800000,
+          800000,
+          800000
+        ],
+        "min": 533333.33,
+        "median": 800000,
+        "mean": 770370.37,
+        "p95": 800000,
+        "max": 800000
+      }
+    },
+    {
+      "module": "startup",
+      "group": "startup",
+      "meta": {
+        "storage": "async-storage",
+        "version": 13,
+        "iterations": 9
+      },
+      "stat": {
+        "key": "config-store-rehydrate",
+        "unit": "ms",
+        "samples": [
+          0.21229099994525313,
+          0.2153379999799654,
+          0.23384500003885478,
+          0.2411150000989437,
+          0.24778500001411885,
+          0.25391600001603365,
+          0.2615629999199882,
+          0.2959939999273047,
+          0.3819999999832362
+        ],
+        "min": 0.212,
+        "median": 0.248,
+        "mean": 0.26,
+        "p95": 0.382,
+        "max": 0.382
+      }
+    },
+    {
+      "module": "startup",
+      "group": "startup",
+      "meta": {
+        "samples": 1000,
+        "iterations": 9
+      },
+      "stat": {
+        "key": "metrics-load",
+        "unit": "ms",
+        "samples": [
+          1.1254200000548735,
+          1.1301590000512078,
+          1.1369050000794232,
+          1.1400569999823347,
+          1.1405710000544786,
+          1.1414980000117794,
+          1.1750140000367537,
+          1.1791690000100061,
+          1.2461630000034347
+        ],
+        "min": 1.125,
+        "median": 1.141,
+        "mean": 1.157,
+        "p95": 1.246,
+        "max": 1.246
+      }
+    },
+    {
+      "module": "startup",
+      "group": "startup",
+      "meta": {
+        "samples": 1000,
+        "iterations": 9
+      },
+      "stat": {
+        "key": "metrics-snapshot",
+        "unit": "ms",
+        "samples": [
+          0.14906700002029538,
+          0.1524409999838099,
+          0.16183799994178116,
+          0.163535000057891,
+          0.17342300002928823,
+          0.1758590000681579,
+          0.23294200003147125,
+          0.23936499992851168,
+          0.34121500002220273
+        ],
+        "min": 0.149,
+        "median": 0.173,
+        "mean": 0.199,
+        "p95": 0.341,
+        "max": 0.341
+      }
+    },
+    {
+      "module": "startup",
+      "group": "startup",
+      "meta": {
+        "samples": 1000,
+        "iterations": 9
+      },
+      "stat": {
+        "key": "metrics-to-json",
+        "unit": "ms",
+        "samples": [
+          3.6241989999543875,
+          3.663836000021547,
+          3.674202000023797,
+          3.689676000038162,
+          3.73292500001844,
+          3.7384340000571683,
+          3.780250000068918,
+          4.132654000073671,
+          5.0212689999025315
+        ],
+        "min": 3.624,
+        "median": 3.733,
+        "mean": 3.895,
+        "p95": 5.021,
+        "max": 5.021
+      }
+    },
+    {
+      "module": "startup",
+      "group": "startup",
+      "meta": {
+        "turns": 100,
+        "iterations": 9
+      },
+      "stat": {
+        "key": "turn-metrics-read",
+        "unit": "ms",
+        "samples": [
+          0.016872000065632164,
+          0.017025000066496432,
+          0.0177850000327453,
+          0.01864300004672259,
+          0.020383999915793538,
+          0.02077199995983392,
+          0.02202399994712323,
+          0.025757000083103776,
+          0.06126300001051277
+        ],
+        "min": 0.017,
+        "median": 0.02,
+        "mean": 0.025,
+        "p95": 0.061,
+        "max": 0.061
+      }
+    },
+    {
+      "module": "storage",
+      "group": "db",
+      "meta": {
+        "rows": 8
+      },
+      "stat": {
+        "key": "message_metrics.save",
+        "unit": "ms",
+        "samples": [
+          3,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          5
+        ],
+        "min": 3,
+        "median": 4,
+        "mean": 4,
+        "p95": 5,
+        "max": 5
+      }
+    },
+    {
+      "module": "storage",
+      "group": "db",
+      "meta": {
+        "limit": 100
+      },
+      "stat": {
+        "key": "message_metrics.load_recent",
+        "unit": "ms",
+        "samples": [
+          4,
+          4,
+          5,
+          5,
+          5,
+          5,
+          5,
+          5,
+          8
+        ],
+        "min": 4,
+        "median": 5,
+        "mean": 5.111,
+        "p95": 8,
+        "max": 8
+      }
+    },
+    {
+      "module": "storage",
+      "group": "db",
+      "meta": {
+        "limit": 200
+      },
+      "stat": {
+        "key": "message_metrics.load_thread",
+        "unit": "ms",
+        "samples": [
+          6,
+          6,
+          6,
+          6,
+          7,
+          7,
+          7,
+          8,
+          9
+        ],
+        "min": 6,
+        "median": 7,
+        "mean": 6.889,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    {
+      "module": "storage",
+      "group": "db",
+      "meta": {
+        "thread_messages": 540
+      },
+      "stat": {
+        "key": "chat.history_load",
+        "unit": "ms",
+        "samples": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          5,
+          9
+        ],
+        "min": 4,
+        "median": 4,
+        "mean": 4.667,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    {
+      "module": "storage",
+      "group": "db",
+      "meta": {
+        "keep": 500,
+        "overflow_rows": 40
+      },
+      "stat": {
+        "key": "message_metrics.prune",
+        "unit": "ms",
+        "samples": [
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          3
+        ],
+        "min": 1,
+        "median": 2,
+        "mean": 1.889,
+        "p95": 3,
+        "max": 3
+      }
+    },
+    {
+      "module": "ui-render",
+      "group": "render",
+      "meta": {
+        "iterations": 9,
+        "warmup": 2
+      },
+      "stat": {
+        "key": "chip-mount-ms",
+        "unit": "ms",
+        "samples": [
+          0.8448830000124872,
+          0.863065000041388,
+          0.994834000011906,
+          1.049693000037223,
+          1.1253840000135824,
+          1.1370170000009239,
+          1.394285999936983,
+          1.4168160000117496,
+          1.7033960000844672
+        ],
+        "min": 0.845,
+        "median": 1.125,
+        "mean": 1.17,
+        "p95": 1.703,
+        "max": 1.703
+      }
+    },
+    {
+      "module": "ui-render",
+      "group": "render",
+      "meta": {
+        "iterations": 9,
+        "warmup": 2
+      },
+      "stat": {
+        "key": "hud-compact-mount-ms",
+        "unit": "ms",
+        "samples": [
+          4.205631999997422,
+          4.339651999995112,
+          4.545042000012472,
+          4.644090000074357,
+          5.013539000065066,
+          5.301184999989346,
+          6.119058000040241,
+          6.435299000004306,
+          13.225198999978602
+        ],
+        "min": 4.206,
+        "median": 5.014,
+        "mean": 5.981,
+        "p95": 13.225,
+        "max": 13.225
+      }
+    },
+    {
+      "module": "ui-render",
+      "group": "render",
+      "meta": {
+        "iterations": 9,
+        "warmup": 2
+      },
+      "stat": {
+        "key": "hud-expanded-mount-ms",
+        "unit": "ms",
+        "samples": [
+          12.316834000055678,
+          12.629164999932982,
+          13.926621999940835,
+          13.991731000016443,
+          14.018767999950796,
+          14.05884299997706,
+          14.159608000074513,
+          16.49790000007488,
+          17.115301000070758
+        ],
+        "min": 12.317,
+        "median": 14.019,
+        "mean": 14.302,
+        "p95": 17.115,
+        "max": 17.115
+      }
+    },
+    {
+      "module": "ui-render",
+      "group": "render",
+      "meta": {
+        "iterations": 9,
+        "warmup": 2
+      },
+      "stat": {
+        "key": "message-row-markdown-mount-ms",
+        "unit": "ms",
+        "samples": [
+          24.191391000058502,
+          24.591833999962546,
+          27.49384699994698,
+          27.842491000075825,
+          29.1181510000024,
+          29.41897300002165,
+          30.73739000002388,
+          32.575205000001006,
+          43.59922999993432
+        ],
+        "min": 24.191,
+        "median": 29.118,
+        "mean": 29.952,
+        "p95": 43.599,
+        "max": 43.599
+      }
+    }
+  ]
+}

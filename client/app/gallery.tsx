@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -21,10 +21,71 @@ import {
 import { ImageViewerModal } from '../components/gallery/ImageViewerModal';
 import ImagePreview from '../components/media/ImagePreview';
 import PressableScale from '../components/ui/PressableScale';
+import { latestSample } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { formatDurationMs } from '../utils/metricsFormat';
+
+const GALLERY_PADDING = 16;
+const GALLERY_GAP = 8;
+const GALLERY_COLUMNS = 3;
+
+const galleryKeyExtractor = (item: GeneratedImageItem) => item.id;
+
+const GalleryItemSeparator = React.memo(function GalleryItemSeparator() {
+  return <View style={styles.gridSeparator} />;
+});
+
+interface GalleryGridCellProps {
+  item: GeneratedImageItem;
+  itemSize: number;
+  backgroundColor: string;
+  borderColor: string;
+  onSelect: (id: string) => void;
+}
+
+const GalleryGridCell = React.memo(function GalleryGridCell({
+  item,
+  itemSize,
+  backgroundColor,
+  borderColor,
+  onSelect,
+}: GalleryGridCellProps) {
+  return (
+    <PressableScale
+      scaleTo={0.95}
+      onPress={() => onSelect(item.id)}
+      accessibilityRole="button"
+      style={[
+        styles.gridCell,
+        {
+          width: itemSize,
+          height: itemSize,
+          backgroundColor,
+          borderColor,
+        },
+      ]}
+      accessibilityLabel={`View image for ${item.prompt}`}
+    >
+      <ImagePreview
+        uri={item.uri}
+        thumbnailUri={item.uri}
+        width={itemSize}
+        height={itemSize}
+        alt={item.prompt}
+        containerStyle={styles.thumbnailContainer}
+      />
+      {item.isPinned ? (
+        <View style={styles.pinBadge}>
+          <Text style={styles.pinBadgeText}>📌</Text>
+        </View>
+      ) : null}
+    </PressableScale>
+  );
+});
 
 export default function ImageGalleryScreen() {
   const router = useRouter();
-  const { colors, aurora } = useAurora();
+  const { colors, aurora, sizes } = useAurora();
   const images = useImageGalleryStore((state) => state.images);
   const searchQuery = useImageGalleryStore((state) => state.searchQuery);
   const setSearchQuery = useImageGalleryStore((state) => state.setSearchQuery);
@@ -43,15 +104,22 @@ export default function ImageGalleryScreen() {
   );
 
   const { width: screenWidth } = useWindowDimensions();
-  const padding = 16;
-  const gap = 8;
-  const numColumns = 3;
-  const itemSize = Math.floor((screenWidth - padding * 2 - gap * (numColumns - 1)) / numColumns);
+  const itemSize = Math.floor(
+    (screenWidth - GALLERY_PADDING * 2 - GALLERY_GAP * (GALLERY_COLUMNS - 1)) / GALLERY_COLUMNS
+  );
   const accent = aurora.acc1 || '#818cf8';
+  const cellBackground = colors.bubbleAssistant || 'rgba(30, 41, 59, 0.6)';
+  const cellBorder = colors.bubbleAssistantBorder || 'rgba(255, 255, 255, 0.08)';
 
   const filteredList = useMemo(() => {
     return filterGalleryImages(images, searchQuery);
   }, [images, searchQuery]);
+  const lastImageGenMs = latestSample(METRIC_NAMES.IMG_GENERATE_MS);
+  const lastImageGenLabel = formatDurationMs(lastImageGenMs);
+
+  const handleSelectImage = useCallback((id: string) => {
+    setSelectedImageId(id);
+  }, []);
 
   const handleClearAll = () => {
     Alert.alert(
@@ -71,39 +139,18 @@ export default function ImageGalleryScreen() {
     );
   };
 
-  const renderItem = ({ item }: { item: GeneratedImageItem }) => {
-    return (
-      <PressableScale
-        scaleTo={0.95}
-        onPress={() => setSelectedImageId(item.id)}
-        accessibilityRole="button"
-        style={[
-          styles.gridCell,
-          {
-            width: itemSize,
-            height: itemSize,
-            backgroundColor: colors.bubbleAssistant || 'rgba(30, 41, 59, 0.6)',
-            borderColor: colors.bubbleAssistantBorder || 'rgba(255, 255, 255, 0.08)',
-          },
-        ]}
-        accessibilityLabel={`View image for ${item.prompt}`}
-      >
-        <ImagePreview
-          uri={item.uri}
-          thumbnailUri={item.uri}
-          width={itemSize}
-          height={itemSize}
-          alt={item.prompt}
-          containerStyle={styles.thumbnailContainer}
-        />
-        {item.isPinned ? (
-          <View style={styles.pinBadge}>
-            <Text style={styles.pinBadgeText}>📌</Text>
-          </View>
-        ) : null}
-      </PressableScale>
-    );
-  };
+  const renderItem = useCallback(
+    ({ item }: { item: GeneratedImageItem }) => (
+      <GalleryGridCell
+        item={item}
+        itemSize={itemSize}
+        backgroundColor={cellBackground}
+        borderColor={cellBorder}
+        onSelect={handleSelectImage}
+      />
+    ),
+    [itemSize, cellBackground, cellBorder, handleSelectImage]
+  );
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background || '#0f172a' }]}>
@@ -192,6 +239,17 @@ export default function ImageGalleryScreen() {
           {unlimitedStorage ? 'Unlimited Storage' : 'Cap: 100 (LRU Eviction)'}
         </Text>
       </View>
+      <View style={styles.perfRow}>
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>
+          Last image generation
+        </Text>
+        <Text
+          accessibilityLabel={`Last image generation: ${lastImageGenLabel}`}
+          style={[styles.perfValue, { color: colors.text, fontSize: sizes.sub }]}
+        >
+          {lastImageGenLabel}
+        </Text>
+      </View>
 
       {/* Main Grid View */}
       {!hasHydrated ? (
@@ -228,12 +286,12 @@ export default function ImageGalleryScreen() {
         <FlatList
           testID="gallery-flat-list"
           data={filteredList}
-          keyExtractor={(item) => item.id}
+          keyExtractor={galleryKeyExtractor}
           renderItem={renderItem}
-          numColumns={numColumns}
-          contentContainerStyle={[styles.gridListContent, { padding }]}
-          columnWrapperStyle={{ gap }}
-          ItemSeparatorComponent={() => <View style={{ height: gap }} />}
+          numColumns={GALLERY_COLUMNS}
+          contentContainerStyle={styles.gridListContent}
+          columnWrapperStyle={styles.columnWrapper}
+          ItemSeparatorComponent={GalleryItemSeparator}
           showsVerticalScrollIndicator={false}
         />
       )}
@@ -418,6 +476,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 6,
   },
+  perfRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+  },
+  perfValue: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   statusText: {
     fontSize: 12,
     fontWeight: '500',
@@ -428,7 +497,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   gridListContent: {
+    padding: GALLERY_PADDING,
     paddingBottom: 24,
+  },
+  columnWrapper: {
+    gap: GALLERY_GAP,
+  },
+  gridSeparator: {
+    height: GALLERY_GAP,
   },
   gridCell: {
     borderRadius: 12,

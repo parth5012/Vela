@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,
+  Switch,
   View,
   Text,
   TextInput,
@@ -16,12 +17,12 @@ import Grain from './Grain';
 import PressableScale from './PressableScale';
 import { useRouter } from 'expo-router';
 import { useConfigStore } from '../../store/useConfigStore';
-import { ACCENT_COLORS, hexToRgba } from '../../utils/theme';
+import { ACCENT_COLORS, hexToRgba, isDarkTheme } from '../../utils/theme';
 import { useAurora } from '../../hooks/useAurora';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { SPRINGS, PRESS_SCALE } from '../../utils/motion';
 import { triggerHaptic } from '../../utils/haptics';
-import { styles } from './settingsKitStyles';
+import { getDangerButtonStyles, styles } from './settingsKitStyles';
 
 export { useAurora };
 
@@ -130,6 +131,7 @@ export function Field({ label, style, ...rest }: { label: string } & TextInputPr
     <View style={styles.fieldGroup}>
       <Text style={[styles.label, { color: colors.textMuted, fontSize: sizes.sub }]}>{label}</Text>
       <TextInput
+        accessibilityLabel={rest.accessibilityLabel ?? label}
         style={[
           styles.input,
           { backgroundColor: colors.card, borderColor: colors.border, color: colors.text, fontSize: sizes.text },
@@ -282,17 +284,21 @@ export function DangerButton({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const { theme, sizes } = useAurora();
+  const scheme = getDangerButtonStyles(isDarkTheme(theme));
   return (
     <PressableScale
       scaleTo={0.96}
+      accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || label}
       style={({ pressed }) => [
         styles.danger,
-        pressed && { backgroundColor: 'rgba(239, 68, 68, 0.22)' }
+        scheme.container,
+        pressed && { opacity: 0.85 },
       ]}
       onPress={onPress}
     >
-      <Text style={styles.dangerText}>{label}</Text>
+      <Text style={[styles.dangerText, scheme.text, { fontSize: sizes.text }]}>{label}</Text>
     </PressableScale>
   );
 }
@@ -444,6 +450,113 @@ export function AccentDots() {
           />
         ))}
       </View>
+    </View>
+  );
+}
+
+export function ToggleRow({
+  label,
+  subtitle,
+  value,
+  onValueChange,
+  accessibilityLabel,
+  disabled,
+}: {
+  label: string;
+  subtitle?: string;
+  value: boolean;
+  onValueChange: (val: boolean) => void;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+}) {
+  const { colors, sizes, aurora } = useAurora();
+  return (
+    <View style={styles.toggleRow}>
+      <View style={styles.toggleTextWrap}>
+        <Text style={[styles.toggleTitle, { color: colors.text, fontSize: sizes.text }]}>
+          {label}
+        </Text>
+        {subtitle ? (
+          <Text style={[styles.toggleSub, { color: colors.textMuted, fontSize: sizes.sub }]}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        disabled={disabled}
+        accessibilityRole="switch"
+        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
+        trackColor={{ false: colors.border, true: aurora.acc1 }}
+        thumbColor={colors.card}
+      />
+    </View>
+  );
+}
+
+export function MetricValue({
+  value,
+  accessibilityLabel,
+  color,
+  fontSize,
+}: {
+  value: string;
+  accessibilityLabel?: string;
+  color?: string;
+  fontSize?: number;
+}) {
+  const { colors, sizes } = useAurora();
+  return (
+    <Text
+      style={[
+        styles.metricValue,
+        {
+          color: color ?? colors.text,
+          fontSize: fontSize ?? sizes.text,
+        },
+      ]}
+      accessibilityLabel={accessibilityLabel ?? value}
+    >
+      {value}
+    </Text>
+  );
+}
+
+export function StatRow({
+  label,
+  value,
+  accessibilityLabel,
+  valueColor,
+  isLast,
+}: {
+  label: string;
+  value: string;
+  accessibilityLabel?: string;
+  valueColor?: string;
+  isLast?: boolean;
+}) {
+  const { colors, sizes } = useAurora();
+  return (
+    <View
+      style={[
+        styles.statRow,
+        {
+          borderBottomColor: isLast ? 'transparent' : colors.border,
+          borderBottomWidth: isLast ? 0 : 1,
+        },
+      ]}
+    >
+      <Text style={[styles.statLabel, { color: colors.textMuted, fontSize: sizes.sub }]}>
+        {label}
+      </Text>
+      <MetricValue
+        value={value}
+        accessibilityLabel={accessibilityLabel ?? `${label}: ${value}`}
+        color={valueColor}
+        fontSize={sizes.sub}
+      />
     </View>
   );
 }

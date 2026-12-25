@@ -5,6 +5,8 @@ import {
   seedThreads,
   seedBrowser,
   resetWorld,
+  resetMetrics,
+  metricsState,
   goTo,
 } from '../ui/e2e';
 
@@ -179,6 +181,21 @@ test.describe('Advisory Visual Baselines (360x640)', () => {
     await goTo(page, '/tasks');
     await expect(page.getByText('Task Scheduler').first()).toBeVisible();
     await expect(page).toHaveScreenshot('tasks-empty.png');
+  });
+
+  test('settings-performance', async ({ page }) => {
+    await page.goto(seedUrl('chat'));
+    await waitForControlHook(page);
+    await expect
+      .poll(async () => (await metricsState(page)).snapshot.samples.length, { timeout: 15_000 })
+      .toBeGreaterThan(0);
+    await goTo(page, '/settings/performance');
+    await expect(page.getByText('Status', { exact: true })).toBeVisible();
+    await resetMetrics(page);
+    await page.getByLabel('Refresh performance snapshot').click();
+    await expect(page.getByText('No data recorded yet')).toBeVisible();
+    await expect(page.getByText('0 / 1000')).toBeVisible();
+    await expect(page).toHaveScreenshot('settings-performance.png');
   });
 
   test('settings-hub', async ({ page }) => {
