@@ -34,7 +34,7 @@ from fastapi import (
     responses,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google_auth_oauthlib.flow import Flow
 from httpx import HTTPStatusError
@@ -450,11 +450,13 @@ def list_plugins(refresh: bool = Query(False)):
         with get_db_session() as session:
             starters = list_installed_starters(session)
             persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
-    return {
-        "source": persona_catalog["source"],
-        "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
-        "starters": starters,
-    }
+    return JSONResponse(
+        content={
+            "source": persona_catalog["source"],
+            "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
+            "starters": starters,
+        }
+    )
 
 
 @app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
