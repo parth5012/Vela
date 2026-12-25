@@ -17,6 +17,102 @@ let rawDbInstance: any = null;
 let drizzleDbInstance: SQLJsDatabase<typeof schema> | null = null;
 let isMigrated = false;
 
+const STORAGE_KEY = 'vela-e2e-sqljs-db';
+let persistEnabled = false;
+
+function canUseLocalStorage(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage !== null;
+  } catch {
+    return false;
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function persistDatabase(): void {
+  if (!persistEnabled || !rawDbInstance || !canUseLocalStorage()) return;
+  try {
+    const bytes: Uint8Array = rawDbInstance.export();
+    localStorage.setItem(STORAGE_KEY, bytesToBase64(bytes));
+  } catch {
+    // Persisting is best-effort; an active transaction or storage quota failure must not break queries.
+  }
+}
+
+function loadPersistedDatabase(SQL: any): any | null {
+  if (!canUseLocalStorage()) return null;
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return null;
+    const db = new SQL.Database(base64ToBytes(stored));
+    const hasDrizzleMigrationsTable = db.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'"
+    );
+    if (!hasDrizzleMigrationsTable.length || !hasDrizzleMigrationsTable[0].values.length) {
+      db.close();
+      return null;
+    }
+    return db;
+  } catch {
+    return null;
+  }
+}
+
+function wrapDatabaseForPersistence(db: any): void {
+  const originalRun = db.run.bind(db);
+  const originalExec = db.exec.bind(db);
+  const originalPrepare = db.prepare.bind(db);
+
+  db.run = (...args: any[]) => {
+    const result = originalRun(...args);
+    persistDatabase();
+    return result;
+  };
+  db.exec = (...args: any[]) => {
+    const result = originalExec(...args);
+    persistDatabase();
+    return result;
+  };
+  db.prepare = (...args: any[]) => {
+    const stmt = originalPrepare(...args);
+    if (!stmt) return stmt;
+    let dirty = false;
+    const originalStmtRun = stmt.run.bind(stmt);
+    const originalFree = stmt.free.bind(stmt);
+    stmt.run = (...runArgs: any[]) => {
+      const result = originalStmtRun(...runArgs);
+      dirty = true;
+      return result;
+    };
+    stmt.free = () => {
+      const result = originalFree();
+      if (dirty) persistDatabase();
+      return result;
+    };
+    return stmt;
+  };
+  db.execSync = function (sql: string) {
+    return db.exec(sql);
+  };
+}
+
 export function getE2EDb(): SQLJsDatabase<typeof schema> | null {
   return drizzleDbInstance;
 }
@@ -92,20 +188,29 @@ export async function initE2EDatabase(): Promise<SQLJsDatabase<typeof schema>> {
 
   const SQL = await getSqlModule();
   if (!rawDbInstance) {
-    try {
-      rawDbInstance = new SQL.Database();
-    } catch (err: any) {
-      console.error('SQL.Database creation error details:', err?.message, err?.code, err?.errcode, err);
-      throw err;
+    const hydrated = isMigrated ? null : loadPersistedDatabase(SQL);
+    if (hydrated) {
+      rawDbInstance = hydrated;
+      isMigrated = true;
+    } else {
+      try {
+        rawDbInstance = new SQL.Database();
+      } catch (err: any) {
+        console.error('SQL.Database creation error details:', err?.message, err?.code, err?.errcode, err);
+        throw err;
+      }
     }
-    rawDbInstance.execSync = function (sql: string) {
-      return rawDbInstance.exec(sql);
-    };
+    wrapDatabaseForPersistence(rawDbInstance);
   }
 
   if (!isMigrated) {
+    persistEnabled = false;
     applyMigrationsToSqlJs(rawDbInstance);
     isMigrated = true;
+    persistEnabled = true;
+    persistDatabase();
+  } else {
+    persistEnabled = true;
   }
 
   drizzleDbInstance = getDrizzle()(rawDbInstance, { schema });
@@ -122,11 +227,18 @@ export async function resetE2EDatabase(): Promise<void> {
     }
   }
 
+  try {
+    if (canUseLocalStorage()) localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore storage access failures
+  }
+
+  persistEnabled = false;
   rawDbInstance = new SQL.Database();
-  rawDbInstance.execSync = function (sql: string) {
-    return rawDbInstance.exec(sql);
-  };
+  wrapDatabaseForPersistence(rawDbInstance);
   applyMigrationsToSqlJs(rawDbInstance);
   isMigrated = true;
+  persistEnabled = true;
+  persistDatabase();
   drizzleDbInstance = getDrizzle()(rawDbInstance, { schema });
 }

@@ -65,3 +65,5 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Chat race conditions | `client/e2e/ui/specs/chat-races.spec.ts` | Double-tap Send (sequential & same-tick), Stop mid-stream, Retry twice (plus same-tick double-tap), cross-thread abort race (Thread A keeps only partial reply while Thread B stays usable), and Stop mid-stream followed immediately by a new Send. |
+| Offline queue persistence | `client/e2e/ui/specs/offline-persistence.spec.ts` | Single and multi-message offline queues persist in SQL.js across page reload while backend is unreachable, flush in a single batch on reconnect with zero duplicate pushes, and leave live chat usable online. |

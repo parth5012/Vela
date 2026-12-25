@@ -657,6 +657,9 @@ export default function ChatScreen() {
   const router = useRouter();
   const executedDeviceToolsRef = React.useRef(new Set());
   const handledDecisionConsentRef = React.useRef(new Set<string>());
+  const sendInFlightThreadsRef = React.useRef<Set<string>>(new Set());
+  const regenInFlightThreadsRef = React.useRef<Set<string>>(new Set());
+  const welcomeSendInFlightRef = React.useRef(false);
   const insets = useSafeAreaInsets();
 
   // Config State
@@ -1328,6 +1331,10 @@ export default function ChatScreen() {
       return;
     }
 
+    if (streamController.isStreaming(activeThreadId) || sendInFlightThreadsRef.current.has(activeThreadId)) {
+      return;
+    }
+
     if (!input.trim() && stagedAttachments.length === 0) return;
 
     // Skill slash command handling (standalone modes only)
@@ -1350,122 +1357,128 @@ export default function ChatScreen() {
       }
     }
 
-    Keyboard.dismiss();
+    sendInFlightThreadsRef.current.add(activeThreadId);
+    try {
+      Keyboard.dismiss();
 
-    const attachmentsToUpload = [...stagedAttachments];
-    setStagedAttachments([]);
+      const attachmentsToUpload = [...stagedAttachments];
+      setStagedAttachments([]);
 
-    const userText = input.trim() || (attachmentsToUpload.length > 0 ? (attachmentsToUpload[0].altText || `[Attached ${attachmentsToUpload.length} image(s)]`) : '');
-    setInput('');
+      const userText = input.trim() || (attachmentsToUpload.length > 0 ? (attachmentsToUpload[0].altText || `[Attached ${attachmentsToUpload.length} image(s)]`) : '');
+      setInput('');
 
-    const syncStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const syncStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    const userMsgId = generateId('msg_user');
-    const assistantMsgId = generateId('msg_assistant');
-    const nowIso = new Date().toISOString();
+      const userMsgId = generateId('msg_user');
+      const assistantMsgId = generateId('msg_assistant');
+      const nowIso = new Date().toISOString();
 
-    const originalHistory = activeMessages;
+      const originalHistory = activeMessages;
 
-    const initialAttachments: ChatAttachment[] = attachmentsToUpload.map((att) => ({
-      storage_path: '',
-      mime_type: att.compressed?.mimeType || att.mimeType,
-      file_size: att.compressed?.size || att.size || 0,
-      width: att.compressed?.width,
-      height: att.compressed?.height,
-      alt_text: att.altText,
-      url: att.compressed?.uri || att.uri,
-    }));
+      const initialAttachments: ChatAttachment[] = attachmentsToUpload.map((att) => ({
+        storage_path: '',
+        mime_type: att.compressed?.mimeType || att.mimeType,
+        file_size: att.compressed?.size || att.size || 0,
+        width: att.compressed?.width,
+        height: att.compressed?.height,
+        alt_text: att.altText,
+        url: att.compressed?.uri || att.uri,
+      }));
 
-    // Instantaneous optimistic state commit (< 4ms synchronous blocking invariant)
-    addMessage(activeThreadId, {
-      id: userMsgId,
-      role: 'user',
-      content: userText,
-      created_at: nowIso,
-      attachments: initialAttachments.length > 0 ? initialAttachments : undefined,
-    });
+      // Instantaneous optimistic state commit (< 4ms synchronous blocking invariant)
+      addMessage(activeThreadId, {
+        id: userMsgId,
+        role: 'user',
+        content: userText,
+        created_at: nowIso,
+        attachments: initialAttachments.length > 0 ? initialAttachments : undefined,
+      });
 
-    addMessage(activeThreadId, {
-      id: assistantMsgId,
-      role: 'assistant',
-      content: '',
-      created_at: nowIso,
-    });
+      addMessage(activeThreadId, {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        created_at: nowIso,
+      });
 
-    beginStreamOverlay(assistantMsgId);
-    setStreamingThread(activeThreadId, true);
-    triggerAutoScroll();
+      beginStreamOverlay(assistantMsgId);
+      setStreamingThread(activeThreadId, true);
+      sendInFlightThreadsRef.current.delete(activeThreadId);
+      triggerAutoScroll();
 
-    const syncDuration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - syncStart;
-    perfTracker.recordMetric('sync_blocking_invariant_ms', syncDuration, 'ms');
+      const syncDuration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - syncStart;
+      perfTracker.recordMetric('sync_blocking_invariant_ms', syncDuration, 'ms');
 
-    let uploadedAttachments: ChatAttachment[] = [];
-    if (attachmentsToUpload.length > 0) {
-      if (connectionMode === 'server' && apiUrl && apiKey) {
-        try {
-          uploadedAttachments = await Promise.all(
-            attachmentsToUpload.map(async (att) => {
-              const fileUri = att.compressed?.uri || att.uri;
-              return await uploadChatAttachment({
-                apiUrl,
-                apiKey,
-                threadId: activeThreadId,
-                messageId: userMsgId,
-                fileUri,
-                mimeType: att.compressed?.mimeType || att.mimeType,
-                filename: att.name,
-                altText: att.altText,
-                width: att.compressed?.width,
-                height: att.compressed?.height,
-              });
-            })
-          );
-        } catch (uploadErr) {
-          console.error('[handleSend] Attachment upload error:', uploadErr);
-          Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
-          setStreamingThread(activeThreadId, false);
+      let uploadedAttachments: ChatAttachment[] = [];
+      if (attachmentsToUpload.length > 0) {
+        if (connectionMode === 'server' && apiUrl && apiKey) {
+          try {
+            uploadedAttachments = await Promise.all(
+              attachmentsToUpload.map(async (att) => {
+                const fileUri = att.compressed?.uri || att.uri;
+                return await uploadChatAttachment({
+                  apiUrl,
+                  apiKey,
+                  threadId: activeThreadId,
+                  messageId: userMsgId,
+                  fileUri,
+                  mimeType: att.compressed?.mimeType || att.mimeType,
+                  filename: att.name,
+                  altText: att.altText,
+                  width: att.compressed?.width,
+                  height: att.compressed?.height,
+                });
+              })
+            );
+          } catch (uploadErr) {
+            console.error('[handleSend] Attachment upload error:', uploadErr);
+            Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
+            setStreamingThread(activeThreadId, false);
+            return;
+          }
+        } else {
+          uploadedAttachments = initialAttachments;
+        }
+      }
+
+      try {
+        if (isLocalMode) {
+          await streamLocalResponse(activeThreadId, userText, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
           return;
         }
-      } else {
-        uploadedAttachments = initialAttachments;
-      }
-    }
 
-    try {
-      if (isLocalMode) {
-        await streamLocalResponse(activeThreadId, userText, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
-        return;
-      }
+        if (connectionMode === 'cloud') {
+          await streamCloudChatResponse(activeThreadId, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+          return;
+        }
 
-      if (connectionMode === 'cloud') {
-        await streamCloudChatResponse(activeThreadId, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
-        return;
-      }
+        const activeThread = threads.find((t) => t.id === activeThreadId);
+        const selectedAgent = activeThread?.agent || 'personal assistant';
 
-      const activeThread = threads.find((t) => t.id === activeThreadId);
-      const selectedAgent = activeThread?.agent || 'personal assistant';
-
-      await runServerStream({
-        apiUrl,
-        apiKey,
-        threadId: activeThreadId,
-        prompt: userText,
-        agent: selectedAgent,
-        syncUserEntry: {
-          id: userMsgId,
-          role: 'user',
-          content: userText,
-          created_at: nowIso,
+        await runServerStream({
+          apiUrl,
+          apiKey,
+          threadId: activeThreadId,
+          prompt: userText,
+          agent: selectedAgent,
+          syncUserEntry: {
+            id: userMsgId,
+            role: 'user',
+            content: userText,
+            created_at: nowIso,
+            attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
+          },
+          threads,
+          setThreads,
+          setAuthRequired,
           attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
-        },
-        threads,
-        setThreads,
-        setAuthRequired,
-        attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
-        cloudPrivacyConsent,
-      });
-    } catch (err: any) {
-      console.error('[handleSend] Stream error:', err);
+          cloudPrivacyConsent,
+        });
+      } catch (err: any) {
+        console.error('[handleSend] Stream error:', err);
+      }
+    } finally {
+      sendInFlightThreadsRef.current.delete(activeThreadId);
     }
   }, [
     input,
@@ -1489,6 +1502,9 @@ export default function ChatScreen() {
 
   const handleRegenerate = useCallback(async (message: Message) => {
     if (isCurrentThreadStreaming || !activeThreadId) return;
+    if (streamController.isStreaming(activeThreadId) || regenInFlightThreadsRef.current.has(activeThreadId)) {
+      return;
+    }
 
     const threadMsgs = activeMessages;
     const index = threadMsgs.findIndex((m) => m.id === message.id);
@@ -1512,20 +1528,28 @@ export default function ChatScreen() {
 
     const originalHistoryForRegen = threadMsgs.slice(0, userIndex);
 
-    // Truncate thread history up to this assistant message
-    await truncateThreadHistory(activeThreadId, message.id);
+    regenInFlightThreadsRef.current.add(activeThreadId);
+    try {
+      // Truncate thread history up to this assistant message
+      await truncateThreadHistory(activeThreadId, message.id);
 
-    // Add empty message for streaming
-    const assistantMsgId = generateId('msg_assistant');
-    addMessage(activeThreadId, {
-      id: assistantMsgId,
-      role: 'assistant',
-      content: '',
-      created_at: new Date().toISOString(),
-    });
+      // Add empty message for streaming
+      const assistantMsgId = generateId('msg_assistant');
+      addMessage(activeThreadId, {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        created_at: new Date().toISOString(),
+      });
 
-    beginStreamOverlay(assistantMsgId);
-    setStreamingThread(activeThreadId, true);
+      beginStreamOverlay(assistantMsgId);
+      setStreamingThread(activeThreadId, true);
+    } catch (err: any) {
+      console.error('[handleRegenerate] Pre-stream error:', err);
+      return;
+    } finally {
+      regenInFlightThreadsRef.current.delete(activeThreadId);
+    }
 
     try {
       if (isLocalMode) {
@@ -1597,6 +1621,7 @@ export default function ChatScreen() {
 
   const handleSendWelcome = useCallback(async (textToSend: string, agentId?: string) => {
     if (!textToSend.trim() && stagedAttachments.length === 0) return;
+    if (welcomeSendInFlightRef.current || useChatStore.getState().activeThreadId !== null) return;
 
     // Skill slash commands are intercepted BEFORE the credential checks:
     // activation is local-only and must work without API URL/key configured
@@ -1624,114 +1649,120 @@ export default function ChatScreen() {
       }
     }
 
-    Keyboard.dismiss();
+    welcomeSendInFlightRef.current = true;
+    try {
+      Keyboard.dismiss();
 
-    const attachmentsToUpload = [...stagedAttachments];
-    setStagedAttachments([]);
+      const attachmentsToUpload = [...stagedAttachments];
+      setStagedAttachments([]);
 
-    const newThreadId = generateUuidV4();
-    const agent = resolveNewThreadAgent(agentId);
+      const newThreadId = generateUuidV4();
+      const agent = resolveNewThreadAgent(agentId);
 
-    createThread('New Conversation', newThreadId, agent);
-    setInput('');
+      createThread('New Conversation', newThreadId, agent);
+      setInput('');
 
-    const effectiveText = textToSend.trim() || (attachmentsToUpload.length > 0 ? (attachmentsToUpload[0].altText || `[Attached ${attachmentsToUpload.length} image(s)]`) : '');
-    const userMsgId = generateId('msg_user');
-    const assistantMsgId = generateId('msg_assistant');
-    const nowIso = new Date().toISOString();
+      const effectiveText = textToSend.trim() || (attachmentsToUpload.length > 0 ? (attachmentsToUpload[0].altText || `[Attached ${attachmentsToUpload.length} image(s)]`) : '');
+      const userMsgId = generateId('msg_user');
+      const assistantMsgId = generateId('msg_assistant');
+      const nowIso = new Date().toISOString();
 
-    const initialAttachments: ChatAttachment[] = attachmentsToUpload.map((att) => ({
-      storage_path: '',
-      mime_type: att.compressed?.mimeType || att.mimeType,
-      file_size: att.compressed?.size || att.size || 0,
-      width: att.compressed?.width,
-      height: att.compressed?.height,
-      alt_text: att.altText,
-      url: att.compressed?.uri || att.uri,
-    }));
+      const initialAttachments: ChatAttachment[] = attachmentsToUpload.map((att) => ({
+        storage_path: '',
+        mime_type: att.compressed?.mimeType || att.mimeType,
+        file_size: att.compressed?.size || att.size || 0,
+        width: att.compressed?.width,
+        height: att.compressed?.height,
+        alt_text: att.altText,
+        url: att.compressed?.uri || att.uri,
+      }));
 
-    addMessage(newThreadId, {
-      id: userMsgId,
-      role: 'user',
-      content: effectiveText,
-      created_at: nowIso,
-      attachments: initialAttachments.length > 0 ? initialAttachments : undefined,
-    });
+      addMessage(newThreadId, {
+        id: userMsgId,
+        role: 'user',
+        content: effectiveText,
+        created_at: nowIso,
+        attachments: initialAttachments.length > 0 ? initialAttachments : undefined,
+      });
 
-    addMessage(newThreadId, {
-      id: assistantMsgId,
-      role: 'assistant',
-      content: '',
-      created_at: nowIso,
-    });
+      addMessage(newThreadId, {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        created_at: nowIso,
+      });
 
-    beginStreamOverlay(assistantMsgId);
-    setStreamingThread(newThreadId, true);
-    triggerAutoScroll();
+      beginStreamOverlay(assistantMsgId);
+      setStreamingThread(newThreadId, true);
+      welcomeSendInFlightRef.current = false;
+      triggerAutoScroll();
 
-    let uploadedAttachments: ChatAttachment[] = [];
-    if (attachmentsToUpload.length > 0) {
-      if (connectionMode === 'server' && apiUrl && apiKey) {
-        try {
-          uploadedAttachments = await Promise.all(
-            attachmentsToUpload.map(async (att) => {
-              const fileUri = att.compressed?.uri || att.uri;
-              return await uploadChatAttachment({
-                apiUrl,
-                apiKey,
-                threadId: newThreadId,
-                messageId: userMsgId,
-                fileUri,
-                mimeType: att.compressed?.mimeType || att.mimeType,
-                filename: att.name,
-                altText: att.altText,
-                width: att.compressed?.width,
-                height: att.compressed?.height,
-              });
-            })
-          );
-        } catch (uploadErr) {
-          console.error('[handleSendWelcome] Upload error:', uploadErr);
-          Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
-          setStreamingThread(newThreadId, false);
+      let uploadedAttachments: ChatAttachment[] = [];
+      if (attachmentsToUpload.length > 0) {
+        if (connectionMode === 'server' && apiUrl && apiKey) {
+          try {
+            uploadedAttachments = await Promise.all(
+              attachmentsToUpload.map(async (att) => {
+                const fileUri = att.compressed?.uri || att.uri;
+                return await uploadChatAttachment({
+                  apiUrl,
+                  apiKey,
+                  threadId: newThreadId,
+                  messageId: userMsgId,
+                  fileUri,
+                  mimeType: att.compressed?.mimeType || att.mimeType,
+                  filename: att.name,
+                  altText: att.altText,
+                  width: att.compressed?.width,
+                  height: att.compressed?.height,
+                });
+              })
+            );
+          } catch (uploadErr) {
+            console.error('[handleSendWelcome] Upload error:', uploadErr);
+            Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
+            setStreamingThread(newThreadId, false);
+            return;
+          }
+        } else {
+          uploadedAttachments = initialAttachments;
+        }
+      }
+
+      try {
+        if (isLocalMode) {
+          await streamLocalResponse(newThreadId, effectiveText, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
           return;
         }
-      } else {
-        uploadedAttachments = initialAttachments;
-      }
-    }
 
-    try {
-      if (isLocalMode) {
-        await streamLocalResponse(newThreadId, effectiveText, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
-        return;
-      }
+        if (connectionMode === 'cloud') {
+          await streamCloudChatResponse(newThreadId, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+          return;
+        }
 
-      if (connectionMode === 'cloud') {
-        await streamCloudChatResponse(newThreadId, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
-        return;
-      }
-
-      await runServerStream({
-        apiUrl,
-        apiKey,
-        threadId: newThreadId,
-        prompt: effectiveText,
-        agent,
-        syncUserEntry: {
-          id: userMsgId,
-          role: 'user',
-          content: effectiveText,
-          created_at: nowIso,
+        await runServerStream({
+          apiUrl,
+          apiKey,
+          threadId: newThreadId,
+          prompt: effectiveText,
+          agent,
+          syncUserEntry: {
+            id: userMsgId,
+            role: 'user',
+            content: effectiveText,
+            created_at: nowIso,
+            attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
+          },
+          setThreads,
+          setAuthRequired,
           attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
-        },
-        setThreads,
-        setAuthRequired,
-        attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
-        cloudPrivacyConsent,
-      });
-    } catch (err: any) {
-      console.error('[handleSendWelcome] Stream error:', err);
+          cloudPrivacyConsent,
+        });
+      } catch (err: any) {
+        console.error('[handleSendWelcome] Stream error:', err);
+      }
+    } finally {
+      welcomeSendInFlightRef.current = false;
     }
   }, [
     apiUrl,

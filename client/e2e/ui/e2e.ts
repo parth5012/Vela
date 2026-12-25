@@ -10,7 +10,11 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-export const BACKEND_URL = process.env.E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+export const BACKEND_URL =
+  process.env.E2E_BACKEND_URL ||
+  (process.env.E2E_BACKEND_PORT
+    ? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT}`
+    : 'http://127.0.0.1:8123');
 export const BACKEND_API_KEY = 'test-api-key';
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
@@ -40,6 +44,23 @@ export interface ConfigState {
   deviceAgentPermissions?: any;
 }
 
+export interface SyncQueueState {
+  pendingOperations: Array<{
+    id: string;
+    conversation_id: string;
+    content: string;
+    created_at: number;
+  }>;
+  messages: Array<{
+    id: string;
+    conversation_id: string;
+    role: string;
+    content: string;
+    pending: boolean;
+    server_id: string | null;
+  }>;
+}
+
 export interface VelaE2EApi {
   configure(input?: { apiUrl?: string; apiKey?: string }): Promise<ConfigState>;
   seedChat(options?: {
@@ -66,6 +87,8 @@ export interface VelaE2EApi {
   getBrowserState(): any;
   seedOffline(offline?: any): any;
   getOfflineState(): any;
+  getSyncQueueState(): Promise<SyncQueueState>;
+  flushSync(): Promise<any>;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
   simulatePushNotification(data: Record<string, string>): Promise<void>;
@@ -304,6 +327,22 @@ export async function safetyState(page: Page): Promise<any> {
     const api = window.__VELA_E2E__;
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.getSafetyState();
+  });
+}
+
+export async function syncQueueState(page: Page): Promise<SyncQueueState> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getSyncQueueState();
+  });
+}
+
+export async function flushSync(page: Page): Promise<any> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.flushSync();
   });
 }
 
