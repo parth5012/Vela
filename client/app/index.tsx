@@ -36,7 +36,7 @@ import { isToolMarked, markToolExecuted } from '../db/chatRepository';
 import { useAurora } from '../hooks/useAurora';
 import RichText from '../components/chat/RichText';
 import MessageItem from '../components/chat/MessageItem';
-import MessageRow from '../components/chat/MessageRow';
+import MessageRow, { type MessageRowProps } from '../components/chat/MessageRow';
 import BubbleFooter from '../components/chat/BubbleFooter';
 import DateDividerPill from '../components/chat/DateDividerPill';
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
@@ -706,26 +706,25 @@ export function EmptyChatState({
  * the row mounts while its message is the one currently streaming, so history
  * bubbles never re-animate. Reduced motion keeps the fade, drops the rise.
  */
-function AssistantAnswerEntrance({
-  animate,
+function AnimatedAnswerEntrance({
   reducedMotion,
   children,
 }: {
-  animate: boolean;
   reducedMotion: boolean;
   children: React.ReactNode;
 }) {
-  const progress = React.useRef(new Animated.Value(animate ? 0 : 1)).current;
+  const progress = React.useRef(new Animated.Value(0)).current;
 
   React.useEffect(() => {
-    if (!animate) return;
-    Animated.timing(progress, {
+    const anim = Animated.timing(progress, {
       toValue: 1,
       duration: DURATIONS.reveal,
       easing: EASING.out,
       useNativeDriver: true,
-    }).start();
-  }, [animate, progress]);
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [progress]);
 
   return (
     <Animated.View
@@ -747,6 +746,254 @@ function AssistantAnswerEntrance({
     </Animated.View>
   );
 }
+
+function AssistantAnswerEntrance({
+  animate,
+  reducedMotion,
+  children,
+}: {
+  animate: boolean;
+  reducedMotion: boolean;
+  children: React.ReactNode;
+}) {
+  const [shouldAnimate, setShouldAnimate] = useState(animate);
+  if (animate && !shouldAnimate) {
+    setShouldAnimate(true);
+  }
+  if (!shouldAnimate) {
+    return <>{children}</>;
+  }
+  return (
+    <AnimatedAnswerEntrance reducedMotion={reducedMotion}>
+      {children}
+    </AnimatedAnswerEntrance>
+  );
+}
+
+const CHAT_FEED_DRAW_DISTANCE = Platform.OS === 'android' ? 300 : 250;
+
+const getChatFeedItemType = (item: ChatFeedItem) =>
+  item.type === 'date_divider' ? 'date_divider' : item.message.role;
+
+const getChatFeedItemKey = (item: ChatFeedItem) =>
+  item.type === 'date_divider' ? item.id : item.message.id;
+
+interface ChatActionBarHandlers {
+  onViewContent: (content: string) => void;
+  onCopyCodeBlocks: (content: string) => void | Promise<void>;
+  onRegenerate: (message: Message) => void | Promise<void>;
+  onToggleRaw: (messageId: string) => void;
+  onBranch: (message: Message) => void | Promise<void>;
+  onDownloadMd: (message: Message) => void | Promise<void>;
+  onShowInfo: (message: Message) => void;
+}
+
+function ChatMessageActionBar({
+  message,
+  isUser,
+  colors,
+  sizes,
+  onCopyText,
+  actionHandlersRef,
+}: {
+  message: Message;
+  isUser: boolean;
+  colors: AuroraBundle['colors'];
+  sizes: AuroraBundle['sizes'];
+  onCopyText: (text: string) => void;
+  actionHandlersRef: React.RefObject<ChatActionBarHandlers>;
+}) {
+  return (
+    <View style={styles.actionBar}>
+      <PressableScale accessibilityLabel="Copy message text" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => onCopyText(message.content)}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Copy</Text>
+      </PressableScale>
+      {!isUser && (
+        <>
+          <PressableScale accessibilityLabel="View message source" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onViewContent(message.content)}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>View</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Copy code blocks" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onCopyCodeBlocks(message.content)).catch((err) => console.error('[actionBar:copyCode] error:', err)); }}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Code</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Regenerate response" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onRegenerate(message)).catch((err) => console.error('[actionBar:regenerate] error:', err)); }}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Retry</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Toggle raw view" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onToggleRaw(message.id)}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Raw</Text>
+          </PressableScale>
+        </>
+      )}
+      <PressableScale accessibilityLabel="Branch conversation" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onBranch(message)).catch((err) => console.error('[actionBar:branch] error:', err)); }}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Branch</Text>
+      </PressableScale>
+      <PressableScale accessibilityLabel="Download as Markdown" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onDownloadMd(message)).catch((err) => console.error('[actionBar:download] error:', err)); }}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Download</Text>
+      </PressableScale>
+      <PressableScale accessibilityLabel="Message details" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onShowInfo(message)}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Info</Text>
+      </PressableScale>
+    </View>
+  );
+}
+
+interface ChatFeedListProps {
+  data: ChatFeedItem[];
+  colors: AuroraBundle['colors'];
+  sizes: AuroraBundle['sizes'];
+  aurora: AuroraBundle['aurora'];
+  theme: AuroraBundle['theme'];
+  accentHex: string;
+  isLocalMode: boolean;
+  agentName: string;
+  showRawMap: Record<string, boolean>;
+  activeMenuMessageId: string | null;
+  streamingMessageId: string | null;
+  reduceMotion: boolean;
+  showPerfChip?: boolean;
+  onScroll: NonNullable<FlashListProps<ChatFeedItem>['onScroll']>;
+  onLongPress: (msg: Message) => void;
+  onCopyText: (text: string) => void;
+  renderSegment: MessageRowProps['renderSegment'];
+  actionHandlersRef: React.RefObject<ChatActionBarHandlers>;
+}
+
+const ChatFeedList = React.memo(
+  React.forwardRef<FlashListRef<ChatFeedItem>, ChatFeedListProps>(function ChatFeedList(
+    {
+      data,
+      colors,
+      sizes,
+      aurora,
+      theme,
+      accentHex,
+      isLocalMode,
+      agentName,
+      showRawMap,
+      activeMenuMessageId,
+      streamingMessageId,
+      reduceMotion,
+      showPerfChip,
+      onScroll,
+      onLongPress,
+      onCopyText,
+      renderSegment,
+      actionHandlersRef,
+    },
+    ref
+  ) {
+    const renderItem = useCallback<NonNullable<FlashListProps<ChatFeedItem>['renderItem']>>(
+      ({ item }) => {
+        if (item.type === 'date_divider') {
+          return (
+            <MessageRow
+              key={item.id}
+              item={item}
+              colors={colors}
+              sizes={sizes}
+              aurora={aurora}
+              theme={theme}
+              isStreamingMessage={false}
+            />
+          );
+        }
+        const message = item.message;
+        const isUser = message.role === 'user';
+        const isStreamingThis = !isUser && streamingMessageId === message.id;
+
+        const quietStreamIntro =
+          isStreamingThis && !message.content.trim() ? (
+            <Text style={[styles.quietStreamLine, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+              {isLocalMode ? 'Composing on-device.' : 'Writing your answer.'}
+            </Text>
+          ) : null;
+
+        const actionBar =
+          activeMenuMessageId === message.id ? (
+            <ChatMessageActionBar
+              message={message}
+              isUser={isUser}
+              colors={colors}
+              sizes={sizes}
+              onCopyText={onCopyText}
+              actionHandlersRef={actionHandlersRef}
+            />
+          ) : null;
+
+        const row = (
+          <MessageRow
+            key={message.id}
+            item={item}
+            colors={colors}
+            sizes={sizes}
+            aurora={aurora}
+            theme={theme}
+            accentHex={accentHex}
+            isLocalMode={isLocalMode}
+            agentName={agentName}
+            showRaw={showRawMap[message.id]}
+            isStreamingMessage={isStreamingThis}
+            inViewport={true}
+            onLongPress={onLongPress}
+            onCopyText={onCopyText}
+            renderSegment={renderSegment}
+            actionBar={actionBar}
+            compilingIndicator={quietStreamIntro}
+            showPerfChip={showPerfChip}
+          />
+        );
+
+        if (isUser) {
+          return row;
+        }
+
+        return (
+          <AssistantAnswerEntrance
+            key={message.id}
+            animate={isStreamingThis}
+            reducedMotion={reduceMotion}
+          >
+            {row}
+          </AssistantAnswerEntrance>
+        );
+      },
+      [
+        colors,
+        sizes,
+        aurora,
+        theme,
+        accentHex,
+        isLocalMode,
+        agentName,
+        showRawMap,
+        activeMenuMessageId,
+        streamingMessageId,
+        reduceMotion,
+        showPerfChip,
+        onLongPress,
+        onCopyText,
+        renderSegment,
+        actionHandlersRef,
+      ]
+    );
+
+    return (
+      <FlashList
+        ref={ref}
+        data={data}
+        inverted
+        getItemType={getChatFeedItemType}
+        drawDistance={CHAT_FEED_DRAW_DISTANCE}
+        keyExtractor={getChatFeedItemKey}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.messagesList}
+        keyboardShouldPersistTaps="handled"
+        renderItem={renderItem}
+      />
+    );
+  })
+);
 
 export default function ChatScreen() {
   const router = useRouter();
@@ -791,6 +1038,7 @@ export default function ChatScreen() {
   const googleIsConnected = useGoogleAuthStore((state) => state.isConnected);
   const [shizukuStatusForBanner, setShizukuStatusForBanner] = React.useState<ShizukuStatus | null>(null);
   useEffect(() => {
+    if (Platform.OS !== 'android') return;
     let cancelled = false;
     const readStatus = async () => {
       try {
@@ -898,6 +1146,10 @@ export default function ChatScreen() {
     [threads, activeThreadId]
   );
   const currentAgentId = currentThread?.agent || defaultAgent;
+  const currentAgentName = useMemo(
+    () => agents.find((p) => p.id === currentAgentId)?.name || 'Vela',
+    [agents, currentAgentId]
+  );
   const [showRawMap, setShowRawMap] = useState<Record<string, boolean>>({});
   const [activeMenuMessage, setActiveMenuMessage] = useState<Message | null>(null);
   const [authRequired, setAuthRequired] = useState<Record<string, boolean>>({});
@@ -1064,6 +1316,8 @@ export default function ChatScreen() {
   const lastMsg = activeMessages[activeMessages.length - 1];
 
   const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
+  const streamingMessageId =
+    isCurrentThreadStreaming && lastMsg && lastMsg.role !== 'user' ? lastMsg.id : null;
 
   // #583: push-to-talk voice input. The transcript lands in the ordinary
   // editable composer before send; no floating overlay.
@@ -1729,6 +1983,27 @@ export default function ChatScreen() {
     threads
   ]);
 
+  const actionHandlersRef = React.useRef<ChatActionBarHandlers>({
+    onViewContent: setViewerContent,
+    onCopyCodeBlocks: handleCopyCodeBlocks,
+    onRegenerate: handleRegenerate,
+    onToggleRaw: toggleRaw,
+    onBranch: handleBranch,
+    onDownloadMd: handleDownloadMd,
+    onShowInfo: handleShowInfo,
+  });
+  useEffect(() => {
+    actionHandlersRef.current = {
+      onViewContent: setViewerContent,
+      onCopyCodeBlocks: handleCopyCodeBlocks,
+      onRegenerate: handleRegenerate,
+      onToggleRaw: toggleRaw,
+      onBranch: handleBranch,
+      onDownloadMd: handleDownloadMd,
+      onShowInfo: handleShowInfo,
+    };
+  }, [handleCopyCodeBlocks, handleRegenerate, toggleRaw, handleBranch, handleDownloadMd, handleShowInfo]);
+
   const handleSendWelcome = useCallback(async (textToSend: string, agentId?: string) => {
     if (!textToSend.trim() && stagedAttachments.length === 0) return;
 
@@ -2315,111 +2590,26 @@ export default function ChatScreen() {
               <EmptyChatState colors={colors} sizes={sizes} aurora={aurora} onPressAsk={focusComposer} />
             </View>
           ) : (
-            <FlashList
+            <ChatFeedList
               ref={flashListRef}
               data={reversedChatItems}
-              inverted
-              getItemType={(item) => (item.type === 'date_divider' ? 'date_divider' : item.message.role)}
-              estimatedItemSize={110}
-              drawDistance={Platform.OS === 'android' ? 300 : 250}
-              keyExtractor={(item) => (item.type === 'date_divider' ? item.id : item.message.id)}
+              colors={colors}
+              sizes={sizes}
+              aurora={aurora}
+              theme={theme}
+              accentHex={accentHex}
+              isLocalMode={isLocalMode}
+              agentName={currentAgentName}
+              showRawMap={showRawMap}
+              activeMenuMessageId={activeMenuMessage?.id ?? null}
+              streamingMessageId={streamingMessageId}
+              reduceMotion={reduceMotion}
+              showPerfChip={showMessagePerfChip}
               onScroll={handleScroll}
-              scrollEventThrottle={16}
-              contentContainerStyle={styles.messagesList}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => {
-                // getCachedParse(message.content, isUser) delegated to memoized MessageRow (WF-455-03)
-                if (item.type === 'date_divider') {
-                  return (
-                    <MessageRow
-                      key={item.id}
-                      item={item}
-                      colors={colors}
-                      sizes={sizes}
-                      aurora={aurora}
-                      theme={theme}
-                      isStreamingMessage={false}
-                    />
-                  );
-                }
-                const message = item.message;
-                const isUser = message.role === 'user';
-                const showActionBar = activeMenuMessage?.id === message.id;
-                const isStreamingThis = !isUser && isCurrentThreadStreaming && activeMessages[activeMessages.length - 1]?.id === message.id;
-
-                // WF-447-06 authored silence: while the first tokens stream, the
-                // answer holds one quiet, static single line — no spinner, no
-                // pulse, no competing motion. It yields to the composed block the
-                // moment content arrives. (Formal MessageRow prop keeps the old
-                // `compilingIndicator` name.)
-                const quietStreamIntro =
-                  isStreamingThis && !message.content.trim() ? (
-                    <Text style={[styles.quietStreamLine, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
-                      {isLocalMode ? 'Composing on-device.' : 'Writing your answer.'}
-                    </Text>
-                  ) : null;
-
-                const actionBar = showActionBar ? (
-                  <View style={styles.actionBar}>
-                    <PressableScale accessibilityLabel="Copy message text" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleCopyText(message.content)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Copy</Text>
-                    </PressableScale>
-                    {!isUser && (
-                      <>
-                        <PressableScale accessibilityLabel="View message source" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => setViewerContent(message.content)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>View</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Copy code blocks" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleCopyCodeBlocks(message.content)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Code</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Regenerate response" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleRegenerate(message)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Retry</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Toggle raw view" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => toggleRaw(message.id)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Raw</Text>
-                        </PressableScale>
-                      </>
-                    )}
-                    <PressableScale accessibilityLabel="Branch conversation" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleBranch(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Branch</Text>
-                    </PressableScale>
-                    <PressableScale accessibilityLabel="Download as Markdown" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleDownloadMd(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Download</Text>
-                    </PressableScale>
-                    <PressableScale accessibilityLabel="Message details" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleShowInfo(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Info</Text>
-                    </PressableScale>
-                  </View>
-                ) : null;
-
-                return (
-                  <AssistantAnswerEntrance
-                    key={message.id}
-                    animate={!isUser && isStreamingThis}
-                    reducedMotion={reduceMotion}
-                  >
-                    <MessageRow
-                      item={item}
-                      colors={colors}
-                      sizes={sizes}
-                      aurora={aurora}
-                      theme={theme}
-                      accentHex={accentHex}
-                      isLocalMode={isLocalMode}
-                      agentName={agents.find(p => p.id === currentAgentId)?.name || 'Vela'}
-                      showRaw={showRawMap[message.id]}
-                      isStreamingMessage={isStreamingThis}
-                      inViewport={true}
-                      onLongPress={handleMessageLongPress}
-                      onCopyText={handleCopyText}
-                      renderSegment={renderSegment}
-                      actionBar={actionBar}
-                      compilingIndicator={quietStreamIntro}
-                      showPerfChip={showMessagePerfChip}
-                    />
-                  </AssistantAnswerEntrance>
-                );
-              }}
+              onLongPress={handleMessageLongPress}
+              onCopyText={handleCopyText}
+              renderSegment={renderSegment}
+              actionHandlersRef={actionHandlersRef}
             />
           )}
         </View>
@@ -2591,90 +2781,100 @@ export default function ChatScreen() {
         </View>
       </View>
 
-        <MessageOptionsModal
-          visible={activeMenuMessage !== null}
-          isRaw={activeMenuMessage ? !!showRawMap[activeMenuMessage.id] : false}
-          onClose={() => setActiveMenuMessage(null)}
-          onDownloadMd={() => activeMenuMessage && handleDownloadMd(activeMenuMessage)}
-          onRegenerate={() => activeMenuMessage && handleRegenerate(activeMenuMessage)}
-          onToggleRaw={() => activeMenuMessage && toggleRaw(activeMenuMessage.id)}
-          onBranch={() => activeMenuMessage && handleBranch(activeMenuMessage)}
-          onCopyText={() => activeMenuMessage && handleCopyText(activeMenuMessage.content)}
-          onCopyCode={() => activeMenuMessage && handleCopyCodeBlocks(activeMenuMessage.content)}
-          onShare={() => activeMenuMessage && handleShareText(activeMenuMessage.content)}
-          onShowInfo={() => activeMenuMessage && handleShowInfo(activeMenuMessage)}
-          onView={(content) => setViewerContent(content)}
-          messageId={activeMenuMessage?.id}
-          messageContent={activeMenuMessage?.content}
-          themeColors={colors}
-          isUser={activeMenuMessage?.role === 'user'}
-        />
-        <MarkdownViewerOverlay
-          visible={!!viewerContent}
-          content={viewerContent || ''}
-          onClose={() => setViewerContent(null)}
-        />
+        {activeMenuMessage !== null ? (
+          <MessageOptionsModal
+            visible
+            isRaw={!!showRawMap[activeMenuMessage.id]}
+            onClose={() => setActiveMenuMessage(null)}
+            onDownloadMd={() => handleDownloadMd(activeMenuMessage)}
+            onRegenerate={() => handleRegenerate(activeMenuMessage)}
+            onToggleRaw={() => toggleRaw(activeMenuMessage.id)}
+            onBranch={() => handleBranch(activeMenuMessage)}
+            onCopyText={() => handleCopyText(activeMenuMessage.content)}
+            onCopyCode={() => handleCopyCodeBlocks(activeMenuMessage.content)}
+            onShare={() => handleShareText(activeMenuMessage.content)}
+            onShowInfo={() => handleShowInfo(activeMenuMessage)}
+            onView={(content) => setViewerContent(content)}
+            messageId={activeMenuMessage.id}
+            messageContent={activeMenuMessage.content}
+            themeColors={colors}
+            isUser={activeMenuMessage.role === 'user'}
+          />
+        ) : null}
+        {viewerContent ? (
+          <MarkdownViewerOverlay
+            visible
+            content={viewerContent}
+            onClose={() => setViewerContent(null)}
+          />
+        ) : null}
         {/* #158: in-app permission prompt for device actions requiring
             accessibility. Denying suppresses re-prompts for the session. */}
-        <Modal
-          visible={permissionPrompt !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPermissionPrompt(null)}
-        >
-          <View style={styles.permissionPromptOverlay}>
-            <PermissionRequestCard
-              permission="accessibility"
-              rationale={getRationale('accessibility')}
-              onGrant={async () => {
-                await requestPermission('accessibility');
-                setPermissionPrompt(null);
-              }}
-              onDeny={() => {
-                sessionDeniedPermissionsRef.current.add('accessibility');
-                setPermissionPrompt(null);
-              }}
-              onDontAskAgain={() => {
-                sessionDeniedPermissionsRef.current.add('accessibility');
-                setPermissionPrompt(null);
-              }}
-            />
-          </View>
-        </Modal>
+        {permissionPrompt !== null ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setPermissionPrompt(null)}
+          >
+            <View style={styles.permissionPromptOverlay}>
+              <PermissionRequestCard
+                permission="accessibility"
+                rationale={getRationale('accessibility')}
+                onGrant={async () => {
+                  await requestPermission('accessibility');
+                  setPermissionPrompt(null);
+                }}
+                onDeny={() => {
+                  sessionDeniedPermissionsRef.current.add('accessibility');
+                  setPermissionPrompt(null);
+                }}
+                onDontAskAgain={() => {
+                  sessionDeniedPermissionsRef.current.add('accessibility');
+                  setPermissionPrompt(null);
+                }}
+              />
+            </View>
+          </Modal>
+        ) : null}
         {/* #583: just-in-time microphone consent on first mic tap. */}
-        <Modal
-          visible={voicePermissionPrompt}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setVoicePermissionPrompt(false)}
-        >
-          <View style={styles.permissionPromptOverlay}>
-            <PermissionRequestCard
-              permission="microphone"
-              rationale={getRationale('microphone')}
-              onGrant={async () => {
-                setVoicePermissionPrompt(false);
-                // Do not auto-start: granting permission is a tap on a modal,
-                // not a hold on the mic. The user presses and holds again.
-                await requestPermission('microphone');
-              }}
-              onDeny={() => {
-                sessionDeniedPermissionsRef.current.add('microphone');
-                setVoicePermissionPrompt(false);
-              }}
-              onDontAskAgain={() => {
-                sessionDeniedPermissionsRef.current.add('microphone');
-                setVoicePermissionPrompt(false);
-              }}
-            />
-          </View>
-        </Modal>
-        <VoiceConsentModal
-          visible={voice.state.consentProvider !== null}
-          provider={voice.state.consentProvider ?? ''}
-          onAccept={voice.acceptCloud}
-          onDecline={voice.declineCloud}
-        />
+        {voicePermissionPrompt ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setVoicePermissionPrompt(false)}
+          >
+            <View style={styles.permissionPromptOverlay}>
+              <PermissionRequestCard
+                permission="microphone"
+                rationale={getRationale('microphone')}
+                onGrant={async () => {
+                  setVoicePermissionPrompt(false);
+                  // Do not auto-start: granting permission is a tap on a modal,
+                  // not a hold on the mic. The user presses and holds again.
+                  await requestPermission('microphone');
+                }}
+                onDeny={() => {
+                  sessionDeniedPermissionsRef.current.add('microphone');
+                  setVoicePermissionPrompt(false);
+                }}
+                onDontAskAgain={() => {
+                  sessionDeniedPermissionsRef.current.add('microphone');
+                  setVoicePermissionPrompt(false);
+                }}
+              />
+            </View>
+          </Modal>
+        ) : null}
+        {voice.state.consentProvider !== null ? (
+          <VoiceConsentModal
+            visible
+            provider={voice.state.consentProvider}
+            onAccept={voice.acceptCloud}
+            onDecline={voice.declineCloud}
+          />
+        ) : null}
     </KeyboardAvoidingView>
     </LinearGradient>
   );
