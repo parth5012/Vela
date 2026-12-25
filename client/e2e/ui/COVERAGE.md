@@ -65,3 +65,24 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Visual baseline suite (advisory)
+
+`client/e2e/visual/visual.spec.ts` runs under `client/playwright.visual.config.ts` at 360x640 in two projects: normal motion and `prefers-reduced-motion: reduce`. Baselines generated in the Linux CI container are canonical; runs on any other platform are advisory. Regenerate with `npm run e2e:visual:update` from `client/`.
+
+| Screen | Baseline name | What is captured |
+|---|---|---|
+| Setup wizard | `setup` | First-launch welcome screen |
+| Chat, empty | `chat-empty` | Composer and welcome state |
+| Chat, thread | `chat-thread` | Seeded two-message transcript |
+| Settings, appearance | `settings-appearance` | Color scheme and font controls |
+| Tasks, empty | `tasks-empty` | Empty task scheduler |
+| Settings hub | `settings-hub` | Grouped settings categories |
+| Thread drawer | `thread-drawer` | Open drawer with pinned + active threads |
+| Journal | `journal-empty` | Empty journal state |
+| Gallery | `gallery-empty` | Empty image gallery |
+| Decisions | `decisions-workbench` | Decision workbench with empty results |
+| Browser | `browser-loaded` | Browser chrome with a seeded loaded page |
+| Message options (reduced motion) | `message-options-reduced` | Bottom sheet opens with no transform while the reduced-motion preference is active |
+
+The `reduced motion: message options opens settled` and `reduced motion: setup connect cards settle immediately` tests also assert that `prefers-reduced-motion: reduce` reaches the app (`matchMedia`), that key content is visible, and that entrance animations settle immediately with zero travel (`transform: none` on the message options sheet, `opacity: 1` and `matrix(1, 0, 0, 1, 0, 0)` on the setup fork cards).
