@@ -259,7 +259,7 @@ describe('Multi-turn tool loop abortion & streamController delegation', () => {
       });
       // Capture the REAL onToolCall/onToolResult guards from app/index.tsx.
       (buildVercelCloudTools as jest.Mock).mockImplementation(
-        (_first: any, _second: any, callbacks: CapturedToolCallbacks) => {
+        async (_first: any, _second: any, callbacks: CapturedToolCallbacks) => {
           capturedCallbacks = callbacks;
           return { vercel: true } as any;
         }

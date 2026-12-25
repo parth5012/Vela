@@ -288,7 +288,7 @@ export const streamCloudChatResponse = async (
       });
 
       const pendingDecisionArgsQueue: Record<string, unknown>[] = [];
-      const cloudTools = buildVercelCloudTools(
+      const cloudTools = await buildVercelCloudTools(
         {},
         {
           evaluateSafety,
@@ -360,6 +360,8 @@ export const streamCloudChatResponse = async (
           },
         }
       );
+
+      if (signal.aborted) return;
 
       try {
         await streamCloudResponse({
