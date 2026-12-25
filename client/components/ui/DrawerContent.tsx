@@ -17,10 +17,33 @@ import ThreadOptionsModal from './ThreadOptionsModal';
 import ThreadRow from './ThreadRow';
 import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
+import { useShallow } from 'zustand/react/shallow';
 import { THEME_COLORS, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
-import { isActiveStreamPhase, StreamPhase } from '../../utils/streamPhase';
-import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
+import { isActiveStreamPhase } from '../../utils/streamPhase';
+import { useStreamPhaseStore, type StreamPhaseState } from '../../store/useStreamPhaseStore';
+
+const EMPTY_STREAM_IDS: string[] = [];
+const EMPTY_STREAM_ID_SET: ReadonlySet<string> = new Set();
+
+function selectActiveStreamIds(state: StreamPhaseState): string[] {
+  let activeIds: string[] | null = null;
+  for (const id in state.phases) {
+    if (
+      Object.prototype.hasOwnProperty.call(state.phases, id) &&
+      isActiveStreamPhase(state.phases[id])
+    ) {
+      if (activeIds === null) {
+        activeIds = [id];
+      } else {
+        activeIds.push(id);
+      }
+    }
+  }
+  if (activeIds === null) return EMPTY_STREAM_IDS;
+  if (activeIds.length > 1) activeIds.sort();
+  return activeIds;
+}
 
 type DrawerHistoryEntry = { type?: string; status?: 'open' | 'closed' };
 type DrawerNavState = { history?: DrawerHistoryEntry[]; default?: 'open' | 'closed' };
@@ -53,9 +76,8 @@ function isDrawerContentOpen(state: unknown): boolean {
 export default function DrawerContent(props?: any) {
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
-  const createThread = useChatStore((state) => state.createThread);
   const selectThread = useChatStore((state) => state.selectThread);
-  const streamPhases = useStreamPhaseStore((state) => state.phases);
+  const activeStreamIds = useStreamPhaseStore(useShallow(selectActiveStreamIds));
   const apiUrl = useConfigStore((state) => state.apiUrl);
   const theme = useConfigStore((state) => state.theme);
   const accentColor = useConfigStore((state) => state.accentColor);
@@ -84,6 +106,10 @@ export default function DrawerContent(props?: any) {
   const colors = THEME_COLORS[theme] || THEME_COLORS.berry;
   const accentHex = ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
   const aurora = getAurora(accentColor, theme);
+  const activeStreamIdSet = React.useMemo<ReadonlySet<string>>(
+    () => (activeStreamIds.length === 0 ? EMPTY_STREAM_ID_SET : new Set(activeStreamIds)),
+    [activeStreamIds]
+  );
 
   const isBrowserActive = currentUrl !== 'about:blank';
   const displayTitle = pageTitle && pageTitle.trim().length > 0 ? pageTitle : 'Browser';
@@ -278,7 +304,7 @@ const handleDecisions = () => {
               key={thread.id}
               thread={thread}
               isActive={thread.id === activeThreadId}
-              streaming={isActiveStreamPhase(streamPhases[thread.id] ?? StreamPhase.Idle)}
+              streaming={activeStreamIdSet.has(thread.id)}
               colors={colors}
               accentHex={accentHex}
               onSelect={handleSelectThread}

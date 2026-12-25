@@ -1,11 +1,5 @@
 import '@stardazed/streams-text-encoding';
-import { streamText, stepCountIs, LanguageModel } from 'ai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { createGroq } from '@ai-sdk/groq';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import type { LanguageModel } from 'ai';
 import { ProviderSlug } from '../../store/useConfigStore';
 import { classifyCloudError, CloudProviderError } from './errors';
 import { getStreamingFetch } from './fetch';
@@ -36,16 +30,17 @@ export interface StreamCloudOptions {
   turn?: TurnCapture;
 }
 
-export function getLanguageModel(
+export async function getLanguageModel(
   provider: ProviderSlug,
   apiKey: string,
   modelName: string,
   baseUrl?: string
-): LanguageModel {
+): Promise<LanguageModel> {
   const customFetch = getStreamingFetch();
 
   switch (provider) {
     case 'gemini': {
+      const { createGoogleGenerativeAI } = await import('./cloudSdk');
       const google = createGoogleGenerativeAI({
         apiKey,
         fetch: customFetch,
@@ -53,6 +48,7 @@ export function getLanguageModel(
       return google(modelName);
     }
     case 'openai': {
+      const { createOpenAI } = await import('./cloudSdk');
       const openai = createOpenAI({
         apiKey,
         fetch: customFetch,
@@ -60,6 +56,7 @@ export function getLanguageModel(
       return openai(modelName);
     }
     case 'anthropic': {
+      const { createAnthropic } = await import('./cloudSdk');
       const anthropic = createAnthropic({
         apiKey,
         fetch: customFetch,
@@ -67,6 +64,7 @@ export function getLanguageModel(
       return anthropic(modelName);
     }
     case 'openrouter': {
+      const { createOpenRouter } = await import('./cloudSdk');
       const openrouter = createOpenRouter({
         apiKey,
         fetch: customFetch,
@@ -74,6 +72,7 @@ export function getLanguageModel(
       return openrouter(modelName);
     }
     case 'groq': {
+      const { createGroq } = await import('./cloudSdk');
       const groq = createGroq({
         apiKey,
         fetch: customFetch,
@@ -81,6 +80,7 @@ export function getLanguageModel(
       return groq(modelName);
     }
     case 'liquid': {
+      const { createOpenAICompatible } = await import('./cloudSdk');
       let normalizedBaseUrl = (baseUrl || 'https://api.liquid.ai/v1').trim().replace(/\/+$/, '');
       if (!/^https?:\/\//i.test(normalizedBaseUrl)) {
         normalizedBaseUrl = `https://${normalizedBaseUrl}`;
@@ -94,6 +94,7 @@ export function getLanguageModel(
       return liquid(modelName);
     }
     case 'custom': {
+      const { createOpenAICompatible } = await import('./cloudSdk');
       let normalizedBaseUrl = (baseUrl || '').trim().replace(/\/+$/, '');
       if (normalizedBaseUrl && !/^https?:\/\//i.test(normalizedBaseUrl)) {
         normalizedBaseUrl = `https://${normalizedBaseUrl}`;
@@ -167,7 +168,13 @@ export async function streamCloudResponse(options: StreamCloudOptions): Promise<
   let toolDurationMs = 0;
 
   try {
-    const languageModel = getLanguageModel(provider, apiKey, model, baseUrl);
+    const languageModel = await getLanguageModel(provider, apiKey, model, baseUrl);
+
+    if (signal?.aborted) {
+      return;
+    }
+
+    const { streamText, stepCountIs } = await import('./cloudSdk');
 
     const streamOptions: any = {
       model: languageModel,

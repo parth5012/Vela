@@ -31,7 +31,9 @@ export default function ThreadOptionsModal({
   thread,
   onClose,
 }: ThreadOptionsModalProps) {
-  const { togglePinThread, renameThread, deleteThread, messages } = useChatStore();
+  const togglePinThread = useChatStore((state) => state.togglePinThread);
+  const renameThread = useChatStore((state) => state.renameThread);
+  const deleteThread = useChatStore((state) => state.deleteThread);
   const [isEditing, setIsEditing] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [cachedThread, setCachedThread] = useState<Thread | null>(null);
@@ -130,7 +132,7 @@ export default function ThreadOptionsModal({
 
   const handleExportMarkdown = async () => {
     try {
-      const threadMsgs = messages[activeThread.id] || [];
+      const threadMsgs = useChatStore.getState().messages[activeThread.id] || [];
       if (threadMsgs.length === 0) {
         Alert.alert('Info', 'This conversation has no messages to export.');
         return;
@@ -168,7 +170,7 @@ export default function ThreadOptionsModal({
 
   const handleExportJson = async () => {
     try {
-      const threadMsgs = messages[activeThread.id] || [];
+      const threadMsgs = useChatStore.getState().messages[activeThread.id] || [];
       if (threadMsgs.length === 0) {
         Alert.alert('Info', 'This conversation has no messages to export.');
         return;
