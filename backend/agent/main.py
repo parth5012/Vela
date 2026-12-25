@@ -34,7 +34,7 @@ from fastapi import (
     responses,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google_auth_oauthlib.flow import Flow
 from httpx import HTTPStatusError
@@ -363,7 +363,7 @@ def list_threads():
         with get_db_session() as session:
             client = DBClient(session)
             threads = client.get_client_conversations()
-            return [
+            return JSONResponse([
                 {
                     "id": t.id,
                     "title": t.title or "New Chat",
@@ -373,7 +373,7 @@ def list_threads():
                     "updated_at": t.updated_at.isoformat()
                 }
                 for t in threads
-            ]
+            ])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -573,7 +573,7 @@ def get_thread_history(
                     "content": exp.agent_response,
                     "created_at": exp.created_at.isoformat()
                 })
-            return messages
+            return JSONResponse(messages)
     except HTTPException:
         raise
     except Exception as e:
@@ -2564,11 +2564,11 @@ def sync_pull(
         android_conv_ids = [c.id for c in android_convs]
 
         if not android_conv_ids:
-            return {
+            return JSONResponse({
                 "operations": [],
                 "cursor": cursor,
                 "has_more": False
-            }
+            })
 
         query = session.query(SyncMessage).filter(
             SyncMessage.conversation_id.in_(android_conv_ids),
@@ -2600,11 +2600,11 @@ def sync_pull(
                 }
             })
 
-    return {
+    return JSONResponse({
         "operations": operations,
         "cursor": latest_ulid,
         "has_more": has_more
-    }
+    })
 
 class TaskRunPayload(BaseModel):
     task_id: str
