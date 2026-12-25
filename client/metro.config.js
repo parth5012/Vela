@@ -5,6 +5,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 const config = getDefaultConfig(__dirname);
 
 config.resolver.sourceExts.push('sql');
+config.cacheVersion = `${config.cacheVersion || ''}-e2e:${process.env.EXPO_PUBLIC_E2E === '1' ? '1' : '0'}`;
 
 // Web preview and E2E: serve wasm assets with correct application/wasm MIME type
 const prevEnhanceMiddleware = config.server?.enhanceMiddleware;
