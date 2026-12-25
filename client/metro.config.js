@@ -5,6 +5,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 const config = getDefaultConfig(__dirname);
 
 config.resolver.sourceExts.push('sql');
+config.cacheVersion = `${config.cacheVersion || ''}-e2e:${process.env.EXPO_PUBLIC_E2E === '1' ? '1' : '0'}`;
 
 // Web preview and E2E: serve wasm assets with correct application/wasm MIME type
 const prevEnhanceMiddleware = config.server?.enhanceMiddleware;
@@ -49,11 +50,21 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       filePath: path.join(__dirname, 'stubs', 'expo-sqlite.web.ts'),
     };
   }
-  // Native builds: stub out in-browser e2eAdapter so sql.js and test shims are never bundled
-  if (platform !== 'web' && (moduleName === './e2eAdapter' || moduleName.endsWith('/db/e2eAdapter'))) {
+  // Native and non-E2E builds: stub out e2eAdapter and e2e/loader so sql.js and test shims are never bundled
+  const isE2EBuild = process.env.EXPO_PUBLIC_E2E === '1';
+  if (
+    (platform !== 'web' || !isE2EBuild) &&
+    (moduleName === './e2eAdapter' || moduleName.endsWith('/db/e2eAdapter'))
+  ) {
     return {
       type: 'sourceFile',
       filePath: path.join(__dirname, 'stubs', 'e2eAdapter.native.ts'),
+    };
+  }
+  if (!isE2EBuild && (moduleName === '../e2e/loader' || moduleName.endsWith('/e2e/loader'))) {
+    return {
+      type: 'sourceFile',
+      filePath: path.join(__dirname, 'stubs', 'e2eLoader.prod.ts'),
     };
   }
   return context.resolveRequest(context, moduleName, platform);
