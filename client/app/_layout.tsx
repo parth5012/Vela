@@ -15,7 +15,9 @@ import WebView from 'react-native-webview';
 import {
   useBrowserStore,
   webViewRef,
+  handleWebViewLoadStart,
   handleWebViewLoadEnd,
+  handleWebViewLoadError,
   handleWebViewMessage,
 } from '../store/useBrowserStore';
 import { registerVelaBackgroundTask } from '../utils/backgroundTasks';
@@ -51,6 +53,22 @@ import { runAgentDataBootstrap } from '../utils/seedAgents';
 import { THEME_COLORS, getAurora, hexToRgba } from '../utils/theme';
 import { DURATIONS, EASING } from '../utils/motion';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import PerformanceHud from '../components/perf/PerformanceHud';
+import { useActiveStreamStore } from '../store/useActiveStreamStore';
+import { seedTurnMetrics, TURN_METRICS_DB_RETENTION } from '../store/useTurnMetricsStore';
+import {
+  loadRecentTurnMetrics,
+  pruneTurnMetrics,
+  saveTurnMetrics,
+} from '../db/messageMetricsRepository';
+import { registerTurnSettledListener } from '../utils/streamController';
+import { startFrameTracking, stopFrameTracking } from '../utils/frameMetrics';
+import { counter, flush as flushMetrics, load as loadMetrics, record } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { nowMs } from '../utils/monotonicClock';
+import { recordDatabaseSizeMib } from '../utils/storageMetrics';
+
+const APP_BOOT_AT_MS = nowMs();
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -162,9 +180,103 @@ export default function RootLayout() {
   const isBrowserVisible = useBrowserStore((s) => s.isVisible);
   const currentTheme = useConfigStore((state) => state.theme);
   const currentAccent = useConfigStore((state) => state.accentColor);
+  const perfHudMode = useConfigStore((state) => state.perfHudMode);
+  const perfUiEnabled = useConfigStore((state) => state.perfUiEnabled);
+  const isStreaming = useActiveStreamStore((state) => state.isStreaming);
+  const firstFrameRecordedRef = useRef(false);
+  const startupRecordedRef = useRef(false);
+  const readyRecordedRef = useRef(false);
+  const lastFlushAtRef = useRef(-Infinity);
+
+  useEffect(() => {
+    const unregister = registerTurnSettledListener((_threadId, metrics) => {
+      void saveTurnMetrics(metrics)
+        .then(() => pruneTurnMetrics(TURN_METRICS_DB_RETENTION))
+        .catch(() => {});
+    });
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        const currentAt = nowMs();
+        if (currentAt - lastFlushAtRef.current >= 5000) {
+          lastFlushAtRef.current = currentAt;
+          void loadMetrics().then(() => flushMetrics());
+          void recordDatabaseSizeMib();
+        }
+      }
+    });
+    return () => {
+      unregister();
+      appStateSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (firstFrameRecordedRef.current) return;
+    let rafId: number | null = null;
+    const recordFirstFrame = () => {
+      if (firstFrameRecordedRef.current) return;
+      firstFrameRecordedRef.current = true;
+      record(METRIC_NAMES.APP_FIRST_FRAME_MS, Math.max(0, nowMs() - APP_BOOT_AT_MS));
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(recordFirstFrame);
+      return () => {
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
+      };
+    }
+    recordFirstFrame();
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    if (!hasHydrated || !chatHasHydrated || !isRouterReady || readyRecordedRef.current) {
+      return;
+    }
+    let cancelled = false;
+    let rafId: number | null = null;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled || readyRecordedRef.current) return;
+      const finishReady = () => {
+        if (cancelled || readyRecordedRef.current) return;
+        readyRecordedRef.current = true;
+        record(METRIC_NAMES.APP_READY_TO_INPUT_MS, Math.max(0, nowMs() - APP_BOOT_AT_MS));
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(finishReady);
+      } else {
+        finishReady();
+      }
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [hasHydrated, chatHasHydrated, isRouterReady]);
+
+  useEffect(() => {
+    if (!perfUiEnabled || (!isStreaming && perfHudMode === 'off')) {
+      return;
+    }
+    const session = startFrameTracking({ expectedFrameMs: 1000 / 60 });
+    return () => {
+      stopFrameTracking(session);
+    };
+  }, [isStreaming, perfHudMode, perfUiEnabled]);
 
   useEffect(() => {
     if (hasHydrated && chatHasHydrated) {
+      if (!startupRecordedRef.current) {
+        startupRecordedRef.current = true;
+        const hydrateDuration = Math.max(0, nowMs() - APP_BOOT_AT_MS);
+        record(METRIC_NAMES.APP_COLD_START_MS, hydrateDuration);
+        counter(METRIC_NAMES.APP_SESSION_COUNT).inc();
+        void loadMetrics();
+      }
       // Preserve active thread if already selected, otherwise default to welcome/new screen
       if (!useChatStore.getState().activeThreadId) {
         useChatStore.getState().selectThread(null);
@@ -173,10 +285,20 @@ export default function RootLayout() {
       // Migrations must finish before anything touches the DB, otherwise a cold
       // start queries tables that do not exist yet.
       const task = InteractionManager.runAfterInteractions(async () => {
+        const dbStart = nowMs();
         try {
           await initializeDatabase();
         } catch (e) {
           console.warn('[Layout] Database initialization error:', e);
+        }
+        record(METRIC_NAMES.APP_HYDRATE_DB_MS, Math.max(0, nowMs() - dbStart));
+        try {
+          const recentMetrics = await loadRecentTurnMetrics(100);
+          if (recentMetrics.length > 0) {
+            seedTurnMetrics(recentMetrics);
+          }
+        } catch {
+          /* ignore non-fatal metrics hydration errors */
         }
         try {
           await useSyncConflictStore.getState().hydrateConflicts();
@@ -262,7 +384,9 @@ export default function RootLayout() {
     // Foreground: system banner via setNotificationHandler; listener only for logging
     foregroundSub = Notifications.addNotificationReceivedListener((notification: unknown) => {
       const data = (notification as { request?: { content?: { data?: unknown } } })?.request?.content?.data;
-      console.log('[notifications] foreground received', data);
+      if (__DEV__) {
+        console.log('[notifications] foreground received', data);
+      }
     });
 
     // Background: user tapped banner while app in background
@@ -272,7 +396,9 @@ export default function RootLayout() {
       if (data) {
         routeByType(data, router, selectThread);
       } else {
-        console.log('[notifications] response without data');
+        if (__DEV__) {
+          console.log('[notifications] response without data');
+        }
         router.replace('/');
       }
     });
@@ -493,7 +619,9 @@ export default function RootLayout() {
           ref={webViewRef}
           source={{ uri: currentUrl }}
           style={{ flex: 1 }}
+          onLoadStart={handleWebViewLoadStart}
           onLoadEnd={handleWebViewLoadEnd}
+          onError={handleWebViewLoadError}
           onMessage={handleWebViewMessage}
           onNavigationStateChange={(navState) => {
             useBrowserStore.getState().setNavState(
@@ -514,6 +642,7 @@ export default function RootLayout() {
       <FloatingOverlayRoot />
       <FloatingKillSwitch />
       <AccessibilityPermissionModal />
+      <PerformanceHud suppressed={isBrowserRoute || shouldShowWebview} />
     </View>
   );
 }
