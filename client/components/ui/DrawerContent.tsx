@@ -17,10 +17,33 @@ import ThreadOptionsModal from './ThreadOptionsModal';
 import ThreadRow from './ThreadRow';
 import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
-import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../../utils/theme';
+import { useShallow } from 'zustand/react/shallow';
+import { THEME_COLORS, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
-import { isActiveStreamPhase, StreamPhase } from '../../utils/streamPhase';
-import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
+import { isActiveStreamPhase } from '../../utils/streamPhase';
+import { useStreamPhaseStore, type StreamPhaseState } from '../../store/useStreamPhaseStore';
+
+const EMPTY_STREAM_IDS: string[] = [];
+const EMPTY_STREAM_ID_SET: ReadonlySet<string> = new Set();
+
+function selectActiveStreamIds(state: StreamPhaseState): string[] {
+  let activeIds: string[] | null = null;
+  for (const id in state.phases) {
+    if (
+      Object.prototype.hasOwnProperty.call(state.phases, id) &&
+      isActiveStreamPhase(state.phases[id])
+    ) {
+      if (activeIds === null) {
+        activeIds = [id];
+      } else {
+        activeIds.push(id);
+      }
+    }
+  }
+  if (activeIds === null) return EMPTY_STREAM_IDS;
+  if (activeIds.length > 1) activeIds.sort();
+  return activeIds;
+}
 
 /**
  * Wayfinder #173 Audit — Drawer
@@ -33,10 +56,11 @@ import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
 export default function DrawerContent(_props?: any) {
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
-  const createThread = useChatStore((state) => state.createThread);
   const selectThread = useChatStore((state) => state.selectThread);
-  const streamPhases = useStreamPhaseStore((state) => state.phases);
-  const { apiUrl, apiKey, theme, fontSize, accentColor, defaultAgent } = useConfigStore();
+  const activeStreamIds = useStreamPhaseStore(useShallow(selectActiveStreamIds));
+  const apiUrl = useConfigStore((state) => state.apiUrl);
+  const theme = useConfigStore((state) => state.theme);
+  const accentColor = useConfigStore((state) => state.accentColor);
   const currentUrl = useBrowserStore((s) => s.currentUrl);
   const pageTitle = useBrowserStore((s) => s.pageTitle);
   const aiStatus = useBrowserStore((s) => s.aiStatus);
@@ -49,7 +73,8 @@ export default function DrawerContent(_props?: any) {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      await syncHistoryWithBackend(apiUrl, apiKey);
+      const { apiUrl: latestApiUrl, apiKey } = useConfigStore.getState();
+      await syncHistoryWithBackend(latestApiUrl, apiKey);
     } catch (err) {
       console.error('[DrawerContent] Error refreshing chats:', err);
     } finally {
@@ -58,9 +83,12 @@ export default function DrawerContent(_props?: any) {
   };
 
   const colors = THEME_COLORS[theme] || THEME_COLORS.berry;
-  const sizes = FONT_SIZES[fontSize] || FONT_SIZES.medium;
   const accentHex = ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
   const aurora = getAurora(accentColor, theme);
+  const activeStreamIdSet = React.useMemo<ReadonlySet<string>>(
+    () => (activeStreamIds.length === 0 ? EMPTY_STREAM_ID_SET : new Set(activeStreamIds)),
+    [activeStreamIds]
+  );
 
   const isBrowserActive = currentUrl !== 'about:blank';
   const displayTitle = pageTitle && pageTitle.trim().length > 0 ? pageTitle : 'Browser';
@@ -251,7 +279,7 @@ const handleDecisions = () => {
               key={thread.id}
               thread={thread}
               isActive={thread.id === activeThreadId}
-              streaming={isActiveStreamPhase(streamPhases[thread.id] ?? StreamPhase.Idle)}
+              streaming={activeStreamIdSet.has(thread.id)}
               colors={colors}
               accentHex={accentHex}
               onSelect={handleSelectThread}
