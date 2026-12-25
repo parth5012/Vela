@@ -178,6 +178,32 @@ def get_active_skill_prompt(session: Session, skill_name: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=2)
+def _load_bundled_manifests_cached(
+    personas_path_str: str,
+    personas_mtime_ns: int | None,
+    skills_path_str: str,
+    skills_mtime_ns: int | None,
+) -> tuple[PluginManifest, ...]:
+    manifests: list[PluginManifest] = []
+    if personas_mtime_ns is not None:
+        raw = json.loads(Path(personas_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw))
+    else:
+        manifests.append(build_personas_bundle())
+    if skills_mtime_ns is not None:
+        raw_skills = json.loads(Path(skills_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_skills))
+    return tuple(manifests)
+
+
+def _file_mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 class PluginCatalogService:
     """Coordinates catalog caching, DB persistence, and agent overlay lifecycle."""
 
@@ -203,22 +229,19 @@ class PluginCatalogService:
             self._cached_at = 0.0
 
     def _bundled_manifests(self) -> list[PluginManifest]:
-        manifests: list[PluginManifest] = []
-        if BUNDLED_PERSONAS_PATH.is_file():
-            raw = json.loads(BUNDLED_PERSONAS_PATH.read_text(encoding="utf-8"))
-            manifests.append(validate_plugin_manifest(raw))
-        else:
-            manifests.append(build_personas_bundle())
-        if BUNDLED_SKILLS_PATH.is_file():
-            raw_skills = json.loads(BUNDLED_SKILLS_PATH.read_text(encoding="utf-8"))
-            manifests.append(validate_plugin_manifest(raw_skills))
-        return manifests
+        return list(
+            _load_bundled_manifests_cached(
+                str(BUNDLED_PERSONAS_PATH),
+                _file_mtime_ns(BUNDLED_PERSONAS_PATH),
+                str(BUNDLED_SKILLS_PATH),
+                _file_mtime_ns(BUNDLED_SKILLS_PATH),
+            )
+        )
 
     def get_catalog_manifests(self, force_refresh: bool = False) -> tuple[list[PluginManifest], str]:
         """Return validated plugin manifests from cache, remote store, or bundled fallback."""
-        bundled = self._bundled_manifests()
         if not self._store_client.store_url:
-            return bundled, "bundled"
+            return self._bundled_manifests(), "bundled"
 
         now = time.monotonic()
         ttl = self._store_client.cache_ttl_seconds
@@ -242,7 +265,7 @@ class PluginCatalogService:
             logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
 
         self.clear_cache()
-        return bundled, "bundled_fallback"
+        return self._bundled_manifests(), "bundled_fallback"
 
     def _upsert_plugin_row(
         self,
@@ -272,12 +295,23 @@ class PluginCatalogService:
             except IntegrityError:
                 plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
         if plugin_row is not None and update_existing:
+            capabilities = list(manifest.capabilities)
+            permissions = list(manifest.permissions)
+            if (
+                plugin_row.name == manifest.name
+                and plugin_row.description == manifest.description
+                and plugin_row.author == manifest.author
+                and plugin_row.latest_version == manifest.version
+                and list(plugin_row.capabilities or []) == capabilities
+                and list(plugin_row.permissions or []) == permissions
+            ):
+                return
             plugin_row.name = manifest.name
             plugin_row.description = manifest.description
             plugin_row.author = manifest.author
             plugin_row.latest_version = manifest.version
-            plugin_row.capabilities = list(manifest.capabilities)
-            plugin_row.permissions = list(manifest.permissions)
+            plugin_row.capabilities = capabilities
+            plugin_row.permissions = permissions
             plugin_row.updated_at = now
 
     def _upsert_version_row(
