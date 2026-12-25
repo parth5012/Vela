@@ -53,6 +53,9 @@ import { DeviceCapabilityCard } from '../../components/ui/DeviceCapabilityCard';
 import { RecommendationBanner } from '../../components/ui/RecommendationBanner';
 import { detectCpuArchitecture } from '../../utils/modelGate';
 import * as Clipboard from 'expo-clipboard';
+import { useRecentTurnMetrics } from '../../hooks/useTurnMetrics';
+import { nowMs } from '../../utils/monotonicClock';
+import { formatDurationMs, formatRate } from '../../utils/metricsFormat';
 import {
   OnDeviceBenchmarkHarness,
   type BenchmarkSuiteReport,
@@ -306,22 +309,22 @@ export default function LocalAiScreen() {
         },
         runner: {
           runInference: async (prompt, _type) => {
-            const start = Date.now();
+            const start = nowMs();
             const telemetry = await service.infer({
-              requestId: `bench_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              requestId: `bench_${Math.round(start)}`,
               prompt,
               onToken: () => {},
             });
-            const durationMs = Math.max(1, Date.now() - start);
+            const durationMs = Math.max(1, nowMs() - start);
             return {
-              ttftMs: telemetry.ttftMs || 150,
+              ttftMs: typeof telemetry.ttftMs === 'number' ? telemetry.ttftMs : 0,
               tokensGenerated: telemetry.tokensGenerated,
               durationMs,
               tokensPerSec: telemetry.tokensPerSec,
-              peakRamMb: telemetry.peakRamMb || 1850,
-              batteryDeltaPct: 0.05,
-              temperatureDeltaC: 0.2,
-              thermalStatus: 'nominal',
+              peakRamMb: typeof telemetry.peakRamMb === 'number' ? telemetry.peakRamMb : 0,
+              batteryDeltaPct: 0,
+              temperatureDeltaC: 0,
+              thermalStatus: 'not_measured',
             };
           },
         },
@@ -338,7 +341,11 @@ export default function LocalAiScreen() {
         setBenchmarkStatus('Benchmark execution failed.');
       }
     } finally {
-      await service.stop().catch(() => {});
+      try {
+        await service.stop();
+      } catch {
+        /* ignore stop failure during benchmark cleanup */
+      }
       if (isMounted.current) {
         setIsBenchmarking(false);
       }
@@ -363,6 +370,7 @@ export default function LocalAiScreen() {
     typeof detectedRamBytes === 'number' &&
     Number.isFinite(detectedRamBytes) &&
     detectedRamBytes > 0;
+  const recentLocalTurn = useRecentTurnMetrics(10).find((t) => t.engine.startsWith('local-')) ?? null;
   // When RAM is genuinely unreadable (production device, totalMemory denied),
   // don't fabricate a recommendation by substituting a simulated 6 GB value.
   const modelStatus = (modelName: string): 'recommended' | 'borderline' | 'unsupported' | 'unknown' =>
@@ -1413,21 +1421,31 @@ export default function LocalAiScreen() {
         )}
 
         {benchmarkReport && (
-          <View style={{ backgroundColor: 'rgba(0,0,0,0.3)', padding: 10, borderRadius: 8, marginBottom: 10 }}>
+          <View style={{ borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: 10, borderRadius: 10, marginBottom: 10 }}>
             <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '700', marginBottom: 4 }}>
               Latest Benchmark Results:
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
               Overall Throughput: {benchmarkReport.summary.overallMedianTokPerSec} tok/s
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
-              Peak RAM: {benchmarkReport.summary.overallPeakRamMb} MB
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              Peak RAM: {benchmarkReport.summary.overallPeakRamMb > 0 ? `${benchmarkReport.summary.overallPeakRamMb} MB` : 'Not measured on runtime'}
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
-              Median TTFT (Short Chat): {benchmarkReport.aggregated.short_chat.medianTtftMs} ms
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              Median TTFT (Short Chat): {benchmarkReport.aggregated.short_chat.medianTtftMs > 0 ? `${benchmarkReport.aggregated.short_chat.medianTtftMs} ms` : 'Not measured on runtime'}
             </Text>
           </View>
         )}
+        {recentLocalTurn ? (
+          <View style={{ borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: 10, borderRadius: 10, marginBottom: 10 }}>
+            <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '700', marginBottom: 4 }}>
+              {`Last Local Turn (${recentLocalTurn.isSimulated ? `${recentLocalTurn.engine} Simulated` : recentLocalTurn.engine})`}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              {`TTFT ${formatDurationMs(recentLocalTurn.ttftMs)} | Total ${formatDurationMs(recentLocalTurn.totalMs)} | ${recentLocalTurn.tokensPerSec !== null ? formatRate(recentLocalTurn.tokensPerSec, 'tok/s') : formatRate(recentLocalTurn.charsPerSec, 'chars/s')}`}
+            </Text>
+          </View>
+        ) : null}
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Pressable

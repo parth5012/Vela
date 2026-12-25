@@ -117,7 +117,7 @@
   },
   "app/omni.tsx": {
     "vela/no-comments": {
-      "count": 7
+      "count": 6
     }
   },
   "app/settings/_layout.tsx": {
@@ -195,7 +195,7 @@
   },
   "components/chat/BubbleFooter.tsx": {
     "vela/no-comments": {
-      "count": 2
+      "count": 1
     }
   },
   "components/chat/CollapsibleBlock.tsx": {
@@ -437,9 +437,6 @@
     }
   },
   "db/checkinRepository.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    },
     "vela/no-comments": {
       "count": 5
     }
@@ -480,9 +477,6 @@
     }
   },
   "db/syncQueue.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    },
     "vela/no-comments": {
       "count": 13
     }
@@ -552,7 +546,7 @@
   },
   "modules/needle/scripts/fetch-engine.js": {
     "vela/no-comments": {
-      "count": 10
+      "count": 9
     }
   },
   "modules/stable-diffusion/index.ts": {
@@ -738,27 +732,9 @@
       "count": 7
     }
   },
-  "utils/fetchWithTimeout.ts": {
-    "vela/no-comments": {
-      "count": 1
-    }
-  },
-  "utils/frameMetrics.ts": {
-    "vela/no-comments": {
-      "count": 22
-    }
-  },
   "utils/haptics.ts": {
     "vela/no-comments": {
       "count": 4
-    }
-  },
-  "utils/healthProbe.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    },
-    "vela/no-comments": {
-      "count": 16
     }
   },
   "utils/history.ts": {
@@ -821,17 +797,12 @@
   },
   "utils/localLlm.ts": {
     "vela/no-comments": {
-      "count": 66
+      "count": 44
     }
   },
   "utils/messageParser.ts": {
     "vela/no-comments": {
       "count": 22
-    }
-  },
-  "utils/metrics.ts": {
-    "vela/no-comments": {
-      "count": 19
     }
   },
   "utils/modelGate.ts": {
@@ -857,11 +828,6 @@
   "utils/needleDeviceTools.ts": {
     "vela/no-comments": {
       "count": 5
-    }
-  },
-  "utils/networkMetrics.ts": {
-    "vela/no-comments": {
-      "count": 1
     }
   },
   "utils/notificationGate.ts": {
@@ -897,11 +863,6 @@
   "utils/parseCache.ts": {
     "vela/no-comments": {
       "count": 5
-    }
-  },
-  "utils/perfTracker.ts": {
-    "vela/no-comments": {
-      "count": 4
     }
   },
   "utils/permissionManager.ts": {
@@ -965,7 +926,7 @@
   },
   "utils/quickChatSync.ts": {
     "vela/no-comments": {
-      "count": 5
+      "count": 4
     }
   },
   "utils/ramDetection.ts": {
@@ -990,7 +951,7 @@
   },
   "utils/serverStream.ts": {
     "vela/no-comments": {
-      "count": 5
+      "count": 3
     }
   },
   "utils/setupPermissions.ts": {
@@ -1020,7 +981,7 @@
   },
   "utils/sse.ts": {
     "vela/no-comments": {
-      "count": 13
+      "count": 9
     }
   },
   "utils/stableDiffusion.ts": {
@@ -1031,11 +992,6 @@
   "utils/standalonePrompt.ts": {
     "vela/no-comments": {
       "count": 1
-    }
-  },
-  "utils/storageMetrics.ts": {
-    "vela/no-comments": {
-      "count": 23
     }
   },
   "utils/streamController.ts": {
@@ -1049,9 +1005,6 @@
     }
   },
   "utils/syncManager.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    },
     "vela/no-comments": {
       "count": 33
     }

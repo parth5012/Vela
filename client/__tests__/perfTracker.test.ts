@@ -1,6 +1,10 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { perfTracker, useRenderCount } from '../utils/perfTracker';
+import {
+  MAX_RECORDED_METRIC_ENTRIES,
+  perfTracker,
+  useRenderCount,
+} from '../utils/perfTracker';
 
 describe('perfTracker - Zero-Allocation Telemetry & Ring Buffer', () => {
   beforeEach(() => {
@@ -144,6 +148,50 @@ describe('perfTracker - Zero-Allocation Telemetry & Ring Buffer', () => {
       const summary = perfTracker.flush();
       expect(summary.initial_heap).toBeDefined();
       expect(summary.session_memory_growth_mb).toBeDefined();
+    });
+
+    it('reports isHeapMemorySupported() accurately and returns 0 only when unsupported', () => {
+      expect(perfTracker.isHeapMemorySupported()).toBe(true);
+      const originalMemoryUsage = process.memoryUsage;
+      Object.defineProperty(process, 'memoryUsage', {
+        value: undefined,
+        configurable: true,
+      });
+      try {
+        expect(perfTracker.isHeapMemorySupported()).toBe(false);
+        expect(perfTracker.getHeapMemoryMb()).toBe(0);
+      } finally {
+        Object.defineProperty(process, 'memoryUsage', {
+          value: originalMemoryUsage,
+          configurable: true,
+        });
+      }
+    });
+  });
+
+  describe('recordedMetrics cap and monotonic clock', () => {
+    it('caps recordedMetrics per metric at 1000 entries using FIFO shift', () => {
+      for (let i = 0; i < MAX_RECORDED_METRIC_ENTRIES + 150; i++) {
+        perfTracker.recordMetric('bounded_series', i, 'ms');
+      }
+
+      const summary = perfTracker.flush();
+      expect(summary.bounded_series.count).toBe(MAX_RECORDED_METRIC_ENTRIES);
+      expect(summary.bounded_series.min).toBe(150);
+      expect(summary.bounded_series.max).toBe(MAX_RECORDED_METRIC_ENTRIES + 149);
+    });
+
+    it('uses monotonicClock nowMs() for mark and measure', () => {
+      let fakeNow = 500;
+      const clockSpy = jest.spyOn(globalThis.performance, 'now').mockImplementation(() => fakeNow);
+
+      const t0 = perfTracker.mark('req_start');
+      fakeNow = 542;
+      const elapsed = perfTracker.measure('req_duration', 'req_start');
+
+      expect(t0).toBe(500);
+      expect(elapsed).toBe(42);
+      clockSpy.mockRestore();
     });
   });
 });

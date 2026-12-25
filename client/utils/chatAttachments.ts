@@ -2,6 +2,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Platform } from 'react-native';
 import type { ChatAttachment } from '../types/chat';
 import { compressImage, CompressedImageResult, ALLOWED_MIME_TYPES } from './imageCompression';
+import { record } from './metrics';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
 
 export interface PickedImageFile {
   uri: string;
@@ -48,7 +51,9 @@ export async function pickChatImages(maxCount: number = 2): Promise<PickedImageF
       const name = asset.name || `image_${Date.now()}.jpg`;
 
       // Pre-compress asset according to Decision 4 & 5
+      const compressStartedAt = nowMs();
       const compressed = await compressImage(asset.uri, undefined, undefined, effectiveMime);
+      record(METRIC_NAMES.ATTACH_COMPRESS_MS, Math.max(0, nowMs() - compressStartedAt));
 
       files.push({
         uri: asset.uri,
@@ -110,12 +115,15 @@ export async function uploadChatAttachment(params: {
     } as any);
   }
 
+  const uploadStartedAt = nowMs();
   const res = await fetch(`${baseUrl}/chat/attachments`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
     },
     body: formData,
+  }).finally(() => {
+    record(METRIC_NAMES.ATTACH_UPLOAD_MS, Math.max(0, nowMs() - uploadStartedAt));
   });
 
   if (!res.ok) {

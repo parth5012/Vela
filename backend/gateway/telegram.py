@@ -2,12 +2,24 @@ import asyncio
 from collections import deque
 
 from langchain_core.messages import AIMessage, HumanMessage
-from telegram import Bot, Update
 
 from agent.graph import graph
 from db.database import PostgresDB
 from utils import config, env_keys
 from utils.logger import StructuredLogger
+
+Bot = None
+
+
+class _LazyUpdate:
+    @staticmethod
+    def de_json(*args, **kwargs):
+        from telegram import Update as _Update
+
+        return _Update.de_json(*args, **kwargs)
+
+
+Update = _LazyUpdate
 
 
 def _get_message_text(content) -> str:
@@ -31,11 +43,21 @@ class TelegramGateway:
     def __init__(self, db: PostgresDB):
         self.logger = StructuredLogger("TelegramGateway")
         self.db = db
-        token = config.get(env_keys.TELEGRAM_BOT_TOKEN, "mock_token")
-        self.bot = Bot(token=token)
+        self.bot = None
         self.processed_updates = set()
         self.update_history = deque(maxlen=1000)
         self.logger.info("Initialized TelegramGateway with bot client")
+
+    def _ensure_bot(self):
+        if self.bot is None:
+            global Bot
+            if Bot is None:
+                from telegram import Bot as _Bot
+
+                Bot = _Bot
+            token = config.get(env_keys.TELEGRAM_BOT_TOKEN, "mock_token")
+            self.bot = Bot(token=token)
+        return self.bot
 
     async def handle_update(self, payload: dict) -> str:
         self.logger.info("Received update webhook payload", payload=payload)
@@ -52,7 +74,8 @@ class TelegramGateway:
                 self.processed_updates = set(self.update_history)
 
         try:
-            update = Update.de_json(payload, self.bot)
+            bot = self._ensure_bot()
+            update = Update.de_json(payload, bot)
             if not update or not update.effective_chat or not update.effective_message:
                 self.logger.warning("Ignored webhook update: missing chat or message payload structure")
                 return "Ignored update: missing chat or message"
@@ -86,7 +109,7 @@ class TelegramGateway:
                 # Fallback if chatbot didn't emit any messages
                 assistant_reply = "I couldn't process that request."
                 try:
-                    await self.bot.send_message(chat_id=chat_id, text=assistant_reply)
+                    await bot.send_message(chat_id=chat_id, text=assistant_reply)
                     sent_replies.append(assistant_reply)
                 except Exception as send_err:
                     self.logger.error("Failed to send fallback message to Telegram", error=str(send_err))
@@ -115,7 +138,7 @@ class TelegramGateway:
                     msg_text = _get_message_text(msg.content)
                     if isinstance(msg, AIMessage) and msg_text.strip():
                         self.logger.info("Sending final AI message to Telegram", chat_id=chat_id)
-                        await self.bot.send_message(chat_id=chat_id, text=msg_text)
+                        await self._ensure_bot().send_message(chat_id=chat_id, text=msg_text)
                         sent_replies.append(msg_text)
         except (asyncio.CancelledError, GeneratorExit) as cancel_err:
             self.logger.info("Graph invoking task cancelled or closed gracefully", chat_id=chat_id, error=type(cancel_err).__name__)
