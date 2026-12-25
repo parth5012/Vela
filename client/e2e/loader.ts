@@ -39,6 +39,20 @@ import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
+import {
+  clearPersistedMetrics,
+  flush as flushRuntimeMetrics,
+  reset as resetRuntimeMetrics,
+  snapshot as snapshotRuntimeMetrics,
+} from '../utils/metrics';
+import { clearAllTurnMetricsDb, loadRecentTurnMetrics } from '../db/messageMetricsRepository';
+import {
+  clearAllTurnMetrics,
+  getRecentTurnMetrics,
+  seedTurnMetrics,
+} from '../store/useTurnMetricsStore';
+import type { ChatTurnMetrics } from '../utils/chatTurnMetrics';
+import type { E2EMetricsState } from './types';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
 export const E2E_DEFAULT_API_URL =
@@ -84,6 +98,10 @@ export interface E2EConfigState {
     enableVoice: boolean;
     enableImages: boolean;
   };
+  showMessagePerfChip?: boolean;
+  perfHudMode?: 'off' | 'compact' | 'expanded';
+  perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 export interface E2EThreadInput {
@@ -184,6 +202,10 @@ export interface E2ESettingsInput {
   connectionMode?: ConnectionMode;
   apiUrl?: string;
   apiKey?: string;
+  showMessagePerfChip?: boolean;
+  perfHudMode?: 'off' | 'compact' | 'expanded';
+  perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 function queryParams(): URLSearchParams {
@@ -348,6 +370,10 @@ export function getConfigState(): E2EConfigState {
     maxImagesPerMessage: state.maxImagesPerMessage,
     cloudPrivacyConsent: state.cloudPrivacyConsent,
     floatingOverlay: state.floatingOverlay,
+    showMessagePerfChip: state.showMessagePerfChip,
+    perfHudMode: state.perfHudMode,
+    perfDetailLevel: state.perfDetailLevel,
+    perfUiEnabled: state.perfUiEnabled,
   };
 }
 
@@ -362,6 +388,18 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
   if (settings.defaultAgent) store.setDefaultAgent(settings.defaultAgent);
   if (settings.userName) store.setUserName(settings.userName);
   if (settings.connectionMode) store.setConnectionMode(settings.connectionMode);
+  if (settings.showMessagePerfChip !== undefined) {
+    store.setShowMessagePerfChip(settings.showMessagePerfChip);
+  }
+  if (settings.perfHudMode !== undefined) {
+    store.setPerfHudMode(settings.perfHudMode);
+  }
+  if (settings.perfDetailLevel !== undefined) {
+    store.setPerfDetailLevel(settings.perfDetailLevel);
+  }
+  if (settings.perfUiEnabled !== undefined) {
+    store.setPerfUiEnabled(settings.perfUiEnabled);
+  }
   if (settings.apiUrl !== undefined && settings.apiKey !== undefined) {
     store.setConfig(settings.apiUrl, settings.apiKey);
     store.setHasCompletedOnboarding(true);
@@ -702,6 +740,9 @@ export async function resetWorld(): Promise<void> {
   useOfflineStore.getState().reset();
   usePluginStore.getState().reset();
   useConfigStore.getState().clearConfig();
+  await clearPersistedMetrics();
+  clearAllTurnMetrics();
+  await clearAllTurnMetricsDb();
 
   await resetE2EDatabase();
   await configure();
@@ -795,6 +836,34 @@ export async function loadFixture(name: string): Promise<any> {
   }
 }
 
+export function getMetricsState(): E2EMetricsState {
+  return {
+    snapshot: snapshotRuntimeMetrics(),
+    recentTurns: [...getRecentTurnMetrics()],
+  };
+}
+
+export async function getPersistedTurnMetrics(limit = 100): Promise<ChatTurnMetrics[]> {
+  return loadRecentTurnMetrics(limit);
+}
+
+export async function resetMetrics(): Promise<void> {
+  await clearAllTurnMetricsDb();
+  clearAllTurnMetrics();
+  await clearPersistedMetrics();
+}
+
+export async function flushMetrics(): Promise<boolean> {
+  return flushRuntimeMetrics();
+}
+
+export function seedMetrics(turns: ChatTurnMetrics[] = []): E2EMetricsState {
+  if (turns.length > 0) {
+    seedTurnMetrics(turns);
+  }
+  return getMetricsState();
+}
+
 const api = {
   configure,
   seedChat,
@@ -817,11 +886,16 @@ const api = {
   getOfflineState,
   seedSafety,
   getSafetyState,
+  getMetricsState,
+  getPersistedTurnMetrics,
+  resetMetrics,
+  flushMetrics,
+  seedMetrics,
   simulatePushNotification,
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
-  version: 2 as const,
+  version: 3 as const,
 };
 
 export type VelaE2EApi = typeof api;

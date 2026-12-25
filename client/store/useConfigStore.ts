@@ -4,6 +4,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { clearGpuCrashFlag } from '../utils/liteRtCrashFlag';
+import { record } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { nowMs } from '../utils/monotonicClock';
 import { getOptimalSettingsForRam } from '../utils/ramDetection';
 import {
   LIQUID_DECISIONS_BASE_URL,
@@ -269,6 +272,15 @@ interface ConfigState {
   setFloatingOverlay: (partial: Partial<FloatingOverlayConfig>) => void;
   setFloatingOverlayEnabled: (enabled: boolean) => void;
   setFloatingOverlayPosition: (dockSide: 'left' | 'right', dockY: number) => void;
+
+  showMessagePerfChip: boolean;
+  perfHudMode: 'off' | 'compact' | 'expanded';
+  perfDetailLevel: 'basic' | 'detailed';
+  perfUiEnabled: boolean;
+  setShowMessagePerfChip: (val: boolean) => void;
+  setPerfHudMode: (mode: 'off' | 'compact' | 'expanded') => void;
+  setPerfDetailLevel: (level: 'basic' | 'detailed') => void;
+  setPerfUiEnabled: (enabled: boolean) => void;
 }
 
 const SECURE_KEY = 'vela-api-key';
@@ -421,6 +433,11 @@ export const useConfigStore = create<ConfigState>()(
       // Floating Overlay defaults (#596, #599)
       floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
 
+      showMessagePerfChip: false,
+      perfHudMode: 'off',
+      perfDetailLevel: 'basic',
+      perfUiEnabled: false,
+
       setConfig: (url, key) => {
         set((state) => ({
           apiUrl: url,
@@ -499,6 +516,10 @@ export const useConfigStore = create<ConfigState>()(
           maxImagesPerMessage: 2,
           cloudPrivacyConsent: false,
           floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
+          showMessagePerfChip: false,
+          perfHudMode: 'off',
+          perfDetailLevel: 'basic',
+          perfUiEnabled: false,
           suggestionStarters: [
             { label: '👩🏫 Teach Concept', text: 'Teach intuition behind binary search trace example', agent: 'teacher' },
             { label: '📊 Data Analyst', text: 'Analyze key features 2026 FIFA World Cup matches', agent: 'analyst' },
@@ -759,6 +780,10 @@ export const useConfigStore = create<ConfigState>()(
         set((state) => ({
           floatingOverlay: { ...state.floatingOverlay, dockSide, dockY },
         })),
+      setShowMessagePerfChip: (showMessagePerfChip) => set({ showMessagePerfChip }),
+      setPerfHudMode: (perfHudMode) => set({ perfHudMode }),
+      setPerfDetailLevel: (perfDetailLevel) => set({ perfDetailLevel }),
+      setPerfUiEnabled: (perfUiEnabled) => set({ perfUiEnabled }),
     }),
     {
       name: 'vela-config-storage',
@@ -791,7 +816,7 @@ export const useConfigStore = create<ConfigState>()(
       // v10 (#612, #615): RAM auto-config UI & per-model overrides.
       // v11 (#620, #623): multi-step onboarding completion flag.
       // v12 (#683, #690): retire broken HTTP-401 Liquid LFM localModelName entries & default localDecisionModelName.
-      version: 12,
+      version: 13,
       migrate: (persistedState: any, fromVersion: number) => {
         if (persistedState) {
           if (fromVersion < 10) {
@@ -914,6 +939,25 @@ export const useConfigStore = create<ConfigState>()(
           ) {
             persistedState.localModelName = 'DeepSeek-R1 1.5B (GGUF)';
           }
+          if (persistedState.showMessagePerfChip === undefined) {
+            persistedState.showMessagePerfChip = false;
+          }
+          if (persistedState.perfUiEnabled === undefined) {
+            persistedState.perfUiEnabled = false;
+          }
+          if (
+            persistedState.perfHudMode !== 'off' &&
+            persistedState.perfHudMode !== 'compact' &&
+            persistedState.perfHudMode !== 'expanded'
+          ) {
+            persistedState.perfHudMode = 'off';
+          }
+          if (
+            persistedState.perfDetailLevel !== 'basic' &&
+            persistedState.perfDetailLevel !== 'detailed'
+          ) {
+            persistedState.perfDetailLevel = 'basic';
+          }
         }
         return persistedState;
       },
@@ -940,8 +984,10 @@ export const useConfigStore = create<ConfigState>()(
         };
       },
       onRehydrateStorage: () => {
+        const rehydrateStartAt = nowMs();
         lastRehydrationFailed = false;
         return (hydratedState, error) => {
+          record(METRIC_NAMES.APP_HYDRATE_STORE_MS, Math.max(0, nowMs() - rehydrateStartAt));
           if (error || !hydratedState) {
             lastRehydrationFailed = true;
             useConfigStore.getState().setHasHydrated(true);

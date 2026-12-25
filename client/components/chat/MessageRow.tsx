@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { ChatFeedItem } from '../chat/chatFeedTypes';
 import { ThemeColors, FontSizes } from '../../utils/theme';
@@ -6,8 +6,6 @@ import { AuroraTheme } from '../../hooks/useAurora';
 import type { ThemeName } from '../../utils/theme';
 import type { Message } from '../../types/chat';
 import DateDividerPill from './DateDividerPill';
-import RichText from './RichText';
-import BubbleFooter from './BubbleFooter';
 import MessageItem from './MessageItem';
 import { getCachedParse } from '../../utils/parseCache';
 
@@ -29,6 +27,65 @@ export interface MessageRowProps {
   actionBar?: React.ReactNode;
   compilingIndicator?: React.ReactNode;
   testID?: string;
+  showPerfChip?: boolean;
+}
+
+const MESSAGE_ROW_DIRECT_KEYS: ReadonlyArray<keyof MessageRowProps> = [
+  'colors',
+  'sizes',
+  'theme',
+  'isStreamingMessage',
+  'onLongPress',
+  'onCopyText',
+  'accentHex',
+  'isLocalMode',
+  'agentName',
+  'showRaw',
+  'inViewport',
+  'renderSegment',
+  'actionBar',
+  'compilingIndicator',
+  'testID',
+  'showPerfChip',
+];
+
+function isAuroraEqual(prev: AuroraTheme, next: AuroraTheme): boolean {
+  if (prev === next) return true;
+  return (
+    prev.acc1 === next.acc1 &&
+    prev.acc2 === next.acc2 &&
+    prev.glow === next.glow &&
+    prev.onAccent === next.onAccent
+  );
+}
+
+function areMessageRowPropsEqual(prev: MessageRowProps, next: MessageRowProps): boolean {
+  if (prev.item.type !== next.item.type) return false;
+  if (prev.item.type === 'date_divider' && next.item.type === 'date_divider') {
+    return prev.item.label === next.item.label && prev.colors === next.colors;
+  }
+  if (prev.item.type !== 'message' || next.item.type !== 'message') {
+    return false;
+  }
+  const prevMsg = prev.item.message;
+  const nextMsg = next.item.message;
+  if (
+    prevMsg.id !== nextMsg.id ||
+    prevMsg.content !== nextMsg.content ||
+    prevMsg.created_at !== nextMsg.created_at ||
+    prevMsg.attachments !== nextMsg.attachments
+  ) {
+    return false;
+  }
+  if (!isAuroraEqual(prev.aurora, next.aurora)) {
+    return false;
+  }
+  for (const key of MESSAGE_ROW_DIRECT_KEYS) {
+    if (prev[key] !== next[key]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export const MessageRow = React.memo(
@@ -51,7 +108,15 @@ export const MessageRow = React.memo(
       actionBar,
       compilingIndicator,
       testID,
+      showPerfChip,
     } = props;
+
+    const itemMessage = item.type === 'message' ? item.message : null;
+    const handleLongPress = useCallback(() => {
+      if (onLongPress && itemMessage) {
+        onLongPress(itemMessage);
+      }
+    }, [onLongPress, itemMessage]);
 
     if (item.type === 'date_divider') {
       return <DateDividerPill label={item.label} colors={colors} />;
@@ -83,7 +148,7 @@ export const MessageRow = React.memo(
           showRaw={showRaw}
           isStreaming={isStreamingMessage}
           inViewport={inViewport ?? true}
-          onLongPress={onLongPress ? () => onLongPress(message) : undefined}
+          onLongPress={onLongPress ? handleLongPress : undefined}
           onCopyText={onCopyText}
           renderSegment={renderSegment}
           headerSegments={headerSegments}
@@ -91,30 +156,12 @@ export const MessageRow = React.memo(
           sources={sources}
           actionBar={actionBar}
           compilingIndicator={compilingIndicator}
+          showPerfChip={showPerfChip}
         />
       </View>
     );
   },
-  (prev, next) => {
-    if (prev.item.type !== next.item.type) return false;
-    if (prev.item.type === 'date_divider' && next.item.type === 'date_divider') {
-      return prev.item.label === next.item.label;
-    }
-    const prevMsg = (prev.item as any).message;
-    const nextMsg = (next.item as any).message;
-    return (
-      prevMsg?.id === nextMsg?.id &&
-      prevMsg?.content === nextMsg?.content &&
-      prev.isStreamingMessage === next.isStreamingMessage &&
-      prev.colors === next.colors &&
-      prev.sizes === next.sizes &&
-      prev.showRaw === next.showRaw &&
-      prev.inViewport === next.inViewport &&
-      prev.actionBar === next.actionBar &&
-      prev.isLocalMode === next.isLocalMode &&
-      prev.accentHex === next.accentHex
-    );
-  }
+  areMessageRowPropsEqual
 );
 
 export default MessageRow;
