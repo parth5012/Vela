@@ -17,10 +17,30 @@ import ThreadOptionsModal from './ThreadOptionsModal';
 import ThreadRow from './ThreadRow';
 import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
-import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../../utils/theme';
+import { THEME_COLORS, ACCENT_COLORS, getAurora } from '../../utils/theme';
 import { syncHistoryWithBackend } from '../../utils/history';
 import { isActiveStreamPhase, StreamPhase } from '../../utils/streamPhase';
 import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
+
+type DrawerHistoryEntry = { type?: string; status?: 'open' | 'closed' };
+type DrawerNavState = { history?: DrawerHistoryEntry[]; default?: 'open' | 'closed' };
+
+function isDrawerContentOpen(state: unknown): boolean {
+  if (!state || typeof state !== 'object' || !('history' in state)) {
+    return true;
+  }
+  const navState = state as DrawerNavState;
+  if (!Array.isArray(navState.history)) {
+    return true;
+  }
+  for (let i = navState.history.length - 1; i >= 0; i -= 1) {
+    const entry = navState.history[i];
+    if (entry?.type === 'drawer') {
+      return entry.status === 'open';
+    }
+  }
+  return navState.default === 'open';
+}
 
 /**
  * Wayfinder #173 Audit — Drawer
@@ -30,13 +50,16 @@ import { useStreamPhaseStore } from '../../store/useStreamPhaseStore';
  * Browser top placement verified: isBrowserActive accent borderLeft aurora.acc1 — no move.
  * Spec #174: timestamp 'Xm ago' (just now/5m ago/3h ago/2d ago) as threadTimestamp 11px colors.textDark under title; threadItem flex row space-between 10/12 padding 6 radius; active bg colors.card text 500, muted textMuted, pinned 600; footer 4 items Chat/Refresh/Tasks/Settings each Pressable accessibilityRole button minHeight 48 textMuted pressed bg colors.card; sectionTitle 11px 700 uppercase textDark; WCAG AA textMuted #a9a6c8 on bg #0b0b1a >4.5:1.
  */
-export default function DrawerContent(_props?: any) {
+export default function DrawerContent(props?: any) {
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
   const createThread = useChatStore((state) => state.createThread);
   const selectThread = useChatStore((state) => state.selectThread);
   const streamPhases = useStreamPhaseStore((state) => state.phases);
-  const { apiUrl, apiKey, theme, fontSize, accentColor, defaultAgent } = useConfigStore();
+  const apiUrl = useConfigStore((state) => state.apiUrl);
+  const theme = useConfigStore((state) => state.theme);
+  const accentColor = useConfigStore((state) => state.accentColor);
+  const shouldRenderThreads = isDrawerContentOpen(props?.state);
   const currentUrl = useBrowserStore((s) => s.currentUrl);
   const pageTitle = useBrowserStore((s) => s.pageTitle);
   const aiStatus = useBrowserStore((s) => s.aiStatus);
@@ -49,7 +72,8 @@ export default function DrawerContent(_props?: any) {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      await syncHistoryWithBackend(apiUrl, apiKey);
+      const { apiUrl: latestApiUrl, apiKey } = useConfigStore.getState();
+      await syncHistoryWithBackend(latestApiUrl, apiKey);
     } catch (err) {
       console.error('[DrawerContent] Error refreshing chats:', err);
     } finally {
@@ -58,7 +82,6 @@ export default function DrawerContent(_props?: any) {
   };
 
   const colors = THEME_COLORS[theme] || THEME_COLORS.berry;
-  const sizes = FONT_SIZES[fontSize] || FONT_SIZES.medium;
   const accentHex = ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
   const aurora = getAurora(accentColor, theme);
 
@@ -68,15 +91,15 @@ export default function DrawerContent(_props?: any) {
   const [optionsVisible, setOptionsVisible] = React.useState(false);
   const [selectedThread, setSelectedThread] = React.useState<Thread | null>(null);
 
-  const handleOpenOptions = (thread: Thread) => {
+  const handleOpenOptions = React.useCallback((thread: Thread) => {
     setSelectedThread(thread);
     setOptionsVisible(true);
-  };
+  }, []);
 
-  const handleCloseOptions = () => {
+  const handleCloseOptions = React.useCallback(() => {
     setOptionsVisible(false);
     setSelectedThread(null);
-  };
+  }, []);
 
   const handleNewChat = () => {
     selectThread(null);
@@ -86,13 +109,16 @@ export default function DrawerContent(_props?: any) {
     }
   };
 
-  const handleSelectThread = (id: string) => {
-    selectThread(id);
-    router.navigate('/');
-    if (typeof navigation.closeDrawer === 'function') {
-      navigation.closeDrawer();
-    }
-  };
+  const handleSelectThread = React.useCallback(
+    (id: string) => {
+      selectThread(id);
+      router.navigate('/');
+      if (typeof navigation.closeDrawer === 'function') {
+        navigation.closeDrawer();
+      }
+    },
+    [selectThread, router, navigation]
+  );
 
   const handleSettings = () => {
     router.navigate('/settings');
@@ -144,6 +170,7 @@ const handleDecisions = () => {
 };
 
   const sortedThreads = React.useMemo(() => {
+    if (!shouldRenderThreads) return [];
     const list = Array.isArray(threads) ? threads : [];
     return [...list].sort((a, b) => {
       if (a?.is_pinned && !b?.is_pinned) return -1;
@@ -155,7 +182,7 @@ const handleDecisions = () => {
       const valB = isNaN(timeB) ? 0 : timeB;
       return valB - valA;
     });
-  }, [threads]);
+  }, [shouldRenderThreads, threads]);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -243,7 +270,7 @@ const handleDecisions = () => {
 
       <ScrollView style={styles.threadsContainer} contentContainerStyle={styles.threadsContent}>
         <Text style={[styles.sectionTitle, { color: colors.textDark }]}>Recent Chats</Text>
-        {sortedThreads.length === 0 ? (
+        {!shouldRenderThreads ? null : sortedThreads.length === 0 ? (
           <Text style={[styles.emptyText, { color: colors.textDark }]}>No chats yet</Text>
         ) : (
           sortedThreads.map((thread) => (

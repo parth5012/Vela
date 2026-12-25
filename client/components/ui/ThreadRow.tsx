@@ -27,7 +27,7 @@ type ThreadRowProps = {
   onOpenOptions: (thread: Thread) => void;
 };
 
-export default function ThreadRow({
+function ThreadRow({
   thread,
   isActive,
   streaming,
@@ -176,3 +176,5 @@ export default function ThreadRow({
     </AnimatedPressable>
   );
 }
+
+export default React.memo(ThreadRow);
