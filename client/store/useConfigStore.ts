@@ -496,6 +496,8 @@ export const useConfigStore = create<ConfigState>()(
           } as Record<OSPermission, OSPermissionStatus>,
           googleSetupPending: false,
           taskHistoryRetention: 20,
+          maxImagesPerMessage: 2,
+          cloudPrivacyConsent: false,
           floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
           suggestionStarters: [
             { label: '👩🏫 Teach Concept', text: 'Teach intuition behind binary search trace example', agent: 'teacher' },

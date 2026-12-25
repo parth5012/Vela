@@ -10,7 +10,9 @@
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
-export const BACKEND_URL = process.env.E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+export const BACKEND_URL =
+  process.env.E2E_BACKEND_URL ||
+  `http://127.0.0.1:${process.env.E2E_BACKEND_PORT || '8123'}`;
 export const BACKEND_API_KEY = 'test-api-key';
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
@@ -38,6 +40,15 @@ export interface ConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  maxImagesPerMessage?: number;
+  cloudPrivacyConsent?: boolean;
+  floatingOverlay?: {
+    enabled: boolean;
+    dockSide: 'left' | 'right';
+    dockY: number;
+    enableVoice: boolean;
+    enableImages: boolean;
+  };
 }
 
 export interface VelaE2EApi {
