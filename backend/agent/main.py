@@ -732,7 +732,7 @@ def _init_sse_turn_sync(
     agent: str,
     is_eval: bool,
     initial_message: str,
-) -> tuple[str, str | None, str, str | None]:
+) -> tuple[str, str | None, str, str | None, str | None]:
     """Blocking DB initialization for an SSE turn: find/create conversation and initial experience row.
 
     Offloaded from the async event loop via asyncio.to_thread to avoid blocking streamed replies.
@@ -748,6 +748,7 @@ def _init_sse_turn_sync(
         thread_uuid = conv.id
         thread_title = conv.title
         thread_agent = conv.agent
+        thread_active_skill = conv.active_skill
 
         experience_id = None
         if not is_eval:
@@ -761,7 +762,7 @@ def _init_sse_turn_sync(
                     experience_id = exp_row.id
             except Exception as e:  # noqa: BLE001
                 logger.error("Failed to create experience row at turn start", error=str(e))
-    return thread_uuid, thread_title, thread_agent, experience_id
+    return thread_uuid, thread_title, thread_agent, thread_active_skill, experience_id
 
 
 def _update_thread_title_sync(thread_uuid: str, new_title: str) -> None:
@@ -974,7 +975,7 @@ async def chat_message(payload: MessagePayload):
             normalized_id = normalize_thread_id(payload.thread_id)
 
             is_eval = config.get(env_keys.VELA_EVAL_MODE) == "1" or str(payload.thread_id).startswith("eval-")
-            thread_uuid, thread_title, thread_agent, experience_id = await asyncio.to_thread(
+            thread_uuid, thread_title, thread_agent, thread_active_skill, experience_id = await asyncio.to_thread(
                 _init_sse_turn_sync,
                 normalized_id,
                 payload.agent,
@@ -1056,7 +1057,8 @@ async def chat_message(payload: MessagePayload):
                 "messages": initial_messages,
                 "db_conv_id": None if is_eval else thread_uuid,
                 "next_node": "supervisor",
-                "agent": thread_agent
+                "agent": thread_agent,
+                "active_skill": None if is_eval else thread_active_skill,
             }
             if experience_id is not None:
                 initial_state["experience_id"] = experience_id

@@ -22,10 +22,10 @@ logger = StructuredLogger("GraphSupervisor")
 
 @traceable(name='Supervisor')
 def supervisor_node(state: AgentState) -> dict:
-    # 1. Load active_skill from database if valid db_conv_id is set
+    # 1. Load active_skill from database if not already supplied in state
     active_skill = state.get("active_skill")
     db_conv_id = state.get("db_conv_id")
-    if db_conv_id and db_conv_id != "conv-123":
+    if "active_skill" not in state and db_conv_id and db_conv_id != "conv-123":
         try:
             with get_db_session() as session:
                 conv = session.query(Conversation).filter_by(id=db_conv_id).first()

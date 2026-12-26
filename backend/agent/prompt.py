@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import suppress
 import os
 
 from langchain_core.messages import HumanMessage
@@ -86,45 +87,90 @@ def _extract_text(content) -> str:
     return str(content)
 
 
-def build_context(state: AgentState) -> str:
+def _memory_query_text(state: AgentState) -> str:
     db_conv_id = state.get("db_conv_id")
     if not db_conv_id or db_conv_id == "conv-123":
         return ""
-        
+
     api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     if not api_key or api_key.startswith("your_"):
         return ""
-        
+
+    user_msg = next(
+        (m for m in reversed(state.get("messages") or ()) if isinstance(m, HumanMessage)),
+        None,
+    )
+    if not user_msg or not user_msg.content:
+        return ""
+    return _extract_text(user_msg.content)
+
+
+def _fetch_memories_in_session(session, db_conv_id: str, query_vector: list[float]) -> str:
     try:
-        # 1. Get query text from last user message
-        user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
-        if not user_msg or not user_msg.content:
+        results = (
+            session.query(MemoryVector)
+            .filter_by(conversation_id=db_conv_id)
+            .order_by(MemoryVector.vector.cosine_distance(query_vector))
+            .limit(3)
+            .all()
+        )
+        if not results:
             return ""
-        query_text = _extract_text(user_msg.content)
-        if not query_text:
-            return ""
-        
-        # 2. Generate embedding for query
+        return "\n".join([f"- {r.content}" for r in results])
+    except Exception:  # noqa: BLE001
+        # Reset read-only transaction state so later/commit calls stay healthy (e.g. Postgres).
+        with suppress(Exception):
+            session.rollback()
+        return ""
+
+
+def build_context(state: AgentState) -> str:
+    query_text = _memory_query_text(state)
+    if not query_text:
+        return ""
+
+    try:
         embeddings = get_embeddings()
         query_vector = embeddings.embed_query(query_text)
-        
-        # 3. Retrieve top 3 matching memories from database using cosine distance
         with get_db_session() as session:
-            results = (
-                session.query(MemoryVector)
-                .filter_by(conversation_id=db_conv_id)
-                .order_by(MemoryVector.vector.cosine_distance(query_vector))
-                .limit(3)
-                .all()
-            )
-            if not results:
-                return ""
-                
-            formatted_memories = "\n".join([f"- {r.content}" for r in results])
-            return formatted_memories
-    except Exception:
+            return _fetch_memories_in_session(session, state["db_conv_id"], query_vector)
+    except Exception:  # noqa: BLE001
         # Fail-silent for robust runtime context assembly
         return ""
+
+
+def _load_recent_history(session, db_conv_id: str | None) -> str:
+    if not db_conv_id or db_conv_id == "conv-123":
+        return ""
+    try:
+        exps = (
+            session.query(Experience)
+            .filter_by(conversation_id=db_conv_id)
+            .order_by(Experience.created_at.desc())
+            .limit(5)
+            .all()
+        )
+        return "".join(
+            f"Human: {(exp.user_query or '')[:MAX_HISTORY_CHARS]}\n"
+            f"AI: {(exp.agent_response or '')[:MAX_HISTORY_CHARS]}\n"
+            for exp in reversed(exps)
+        )
+    except Exception:  # noqa: BLE001
+        with suppress(Exception):
+            session.rollback()
+        return ""
+
+
+def _format_current_messages(messages) -> str:
+    return "\n".join(
+        [
+            f"Human: {_extract_text(msg.content)}"
+            if isinstance(msg, HumanMessage)
+            else f"AI: {_extract_text(msg.content)}"
+            for msg in messages
+        ]
+    )
+
 
 def build_recent_messages(state: AgentState) -> str:
     # 1. Fetch last 5 experiences from DB as history
@@ -133,24 +179,46 @@ def build_recent_messages(state: AgentState) -> str:
     if db_conv_id and db_conv_id != "conv-123":
         try:
             with get_db_session() as session:
-                exps = (
-                    session.query(Experience)
-                    .filter_by(conversation_id=db_conv_id)
-                    .order_by(Experience.created_at.desc())
-                    .limit(5)
-                    .all()
-                )
-                exps.reverse()
-                for exp in exps:
-                    history_str += f"Human: {(exp.user_query or '')[:MAX_HISTORY_CHARS]}\nAI: {(exp.agent_response or '')[:MAX_HISTORY_CHARS]}\n"
-        except Exception:
+                history_str = _load_recent_history(session, db_conv_id)
+        except Exception:  # noqa: BLE001, S110
             pass
 
     # 2. Format current messages in state
-    current_str = "\n".join([f"Human: {_extract_text(msg.content)}" if isinstance(msg, HumanMessage) else f"AI: {_extract_text(msg.content)}" for msg in state['messages']])
-    
-    return history_str + current_str
+    return history_str + _format_current_messages(state["messages"])
 
+
+def _fetch_agent_and_rules_in_session(
+    session,
+    db_conv_id: str | None,
+    default_agent_id: str,
+    active_skill: str | None = None,
+    *,
+    lookup_agent: bool = True,
+) -> tuple[str, str, str | None]:
+    agent_id = default_agent_id
+    dynamic_rules_section = ""
+    skill_prompt: str | None = None
+    try:
+        if (
+            lookup_agent
+            and agent_id == "personal assistant"
+            and db_conv_id
+            and db_conv_id != "conv-123"
+        ):
+            conv = session.query(Conversation).filter_by(id=db_conv_id).first()
+            if conv and conv.agent:
+                agent_id = conv.agent
+
+        fragment = session.query(SystemPromptFragment).filter_by(key="dynamic_rules").first()
+        if fragment and fragment.content:
+            dynamic_rules_section = f"\n\n# Dynamic Rules\n{fragment.content}\n"
+
+        if active_skill:
+            skill_prompt = get_active_skill_prompt(session, active_skill)
+    except Exception:  # noqa: BLE001
+        with suppress(Exception):
+            session.rollback()
+    return agent_id, dynamic_rules_section, skill_prompt
 
 
 def _fetch_agent_and_rules(
@@ -158,38 +226,74 @@ def _fetch_agent_and_rules(
     default_agent_id: str,
     active_skill: str | None = None,
 ) -> tuple[str, str, str | None]:
+    try:
+        with get_db_session() as session:
+            return _fetch_agent_and_rules_in_session(
+                session, db_conv_id, default_agent_id, active_skill
+            )
+    except Exception:  # noqa: BLE001
+        return default_agent_id, "", None
+
+
+def _load_prompt_data(
+    state: AgentState,
+    db_conv_id: str | None,
+    default_agent_id: str,
+    active_skill: str | None,
+    *,
+    lookup_agent: bool,
+    query_text: str,
+) -> tuple[str, str, str, str, str | None]:
+    # Compute query embedding before opening the DB session so we never hold a
+    # connection/transaction open during an external embedding API call.
+    query_vector = None
+    if query_text:
+        try:
+            query_vector = get_embeddings().embed_query(query_text)
+        except Exception:  # noqa: BLE001
+            query_vector = None
+
+    context = ""
+    history_str = ""
     agent_id = default_agent_id
     dynamic_rules_section = ""
     skill_prompt: str | None = None
     try:
         with get_db_session() as session:
-            if agent_id == "personal assistant" and db_conv_id and db_conv_id != "conv-123":
-                conv = session.query(Conversation).filter_by(id=db_conv_id).first()
-                if conv and conv.agent:
-                    agent_id = conv.agent
-
-            fragment = session.query(SystemPromptFragment).filter_by(key="dynamic_rules").first()
-            if fragment and fragment.content:
-                dynamic_rules_section = f"\n\n# Dynamic Rules\n{fragment.content}\n"
-
-            if active_skill:
-                skill_prompt = get_active_skill_prompt(session, active_skill)
-    except Exception:
+            history_str = _load_recent_history(session, db_conv_id)
+            agent_id, dynamic_rules_section, skill_prompt = _fetch_agent_and_rules_in_session(
+                session,
+                db_conv_id,
+                default_agent_id,
+                active_skill,
+                lookup_agent=lookup_agent,
+            )
+            if query_vector is not None and db_conv_id:
+                context = _fetch_memories_in_session(session, db_conv_id, query_vector)
+    except Exception:  # noqa: BLE001, S110
         pass
-    return agent_id, dynamic_rules_section, skill_prompt
+
+    recent_messages = history_str + _format_current_messages(state.get("messages") or ())
+    return context, recent_messages, agent_id, dynamic_rules_section, skill_prompt
 
 
 async def build_system_prompt(state: AgentState) -> str:
     db_conv_id = state.get("db_conv_id", "")
     chat_id = state.get("telegram_chat_id", 0)
 
-    agent_id = state.get("agent") or "personal assistant"
+    explicit_agent = state.get("agent")
+    agent_id = explicit_agent or "personal assistant"
     active_skill = state.get("active_skill")
-    context, recent_messages, (agent_id, dynamic_rules_section, skill_content) = (
-        await asyncio.gather(
-            asyncio.to_thread(build_context, state),
-            asyncio.to_thread(build_recent_messages, state),
-            asyncio.to_thread(_fetch_agent_and_rules, db_conv_id, agent_id, active_skill),
+    query_text = _memory_query_text(state)
+    context, recent_messages, agent_id, dynamic_rules_section, skill_content = (
+        await asyncio.to_thread(
+            _load_prompt_data,
+            state,
+            db_conv_id,
+            agent_id,
+            active_skill,
+            lookup_agent=not explicit_agent,
+            query_text=query_text,
         )
     )
 
