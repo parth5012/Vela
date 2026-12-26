@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { View, StyleSheet, Platform, Text, Pressable, ScrollView, type TextStyle } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import Markdown, { type ASTNode, type MarkdownProps } from 'react-native-markdown-display';
+import Markdown, { MarkdownIt, type ASTNode, type MarkdownProps } from 'react-native-markdown-display';
 import { parseContent, parseContentIncremental, parseContentIncrementalFast } from '../../utils/latexExtractor';
 import { perfTracker } from '../../utils/perfTracker';
 import { THEME_COLORS, ACCENT_COLORS, getTypeScale, type ThemeName, type ThemeColors, type FontSizes } from '../../utils/theme';
@@ -383,6 +383,18 @@ function getMarkdownStyleBundle(
   return built;
 }
 
+let sharedMarkdownIt: MarkdownProps['markdownit'];
+function getSharedMarkdownIt(): MarkdownProps['markdownit'] {
+  if (sharedMarkdownIt) {
+    return sharedMarkdownIt;
+  }
+  if (typeof MarkdownIt !== 'function') {
+    return undefined;
+  }
+  sharedMarkdownIt = new MarkdownIt({ typographer: true });
+  return sharedMarkdownIt;
+}
+
 const MarkdownBlock = React.memo(function MarkdownBlock({
   content,
   rules,
@@ -392,8 +404,9 @@ const MarkdownBlock = React.memo(function MarkdownBlock({
   rules: MarkdownRules;
   style: MarkdownStyles;
 }) {
+  const markdownit = getSharedMarkdownIt();
   return (
-    <Markdown rules={rules} style={style}>
+    <Markdown rules={rules} style={style} markdownit={markdownit}>
       {content}
     </Markdown>
   );
