@@ -8,6 +8,7 @@ import {
   localModelStorageKey,
   getChatLocalModels,
   getDecisionLocalModels,
+  getLocalEngineStatus,
   isLocalDecisionRuntimeSupported,
 } from '../../utils/localLlm';
 import {
@@ -51,8 +52,10 @@ import {
 import { DeviceCapabilityCard } from '../../components/ui/DeviceCapabilityCard';
 import { RecommendationBanner } from '../../components/ui/RecommendationBanner';
 import { detectCpuArchitecture } from '../../utils/modelGate';
-import NeedleModule from '../../modules/needle';
 import * as Clipboard from 'expo-clipboard';
+import { useRecentTurnMetrics } from '../../hooks/useTurnMetrics';
+import { nowMs } from '../../utils/monotonicClock';
+import { formatDurationMs, formatRate } from '../../utils/metricsFormat';
 import {
   OnDeviceBenchmarkHarness,
   type BenchmarkSuiteReport,
@@ -92,7 +95,7 @@ const GPU_QUANT_OPTIONS = [
  * Progress lives inline under filename when isActiveDownloading (View h8 radius4 bg rgba(255,255,255,0.08) + fill aurora.acc1 width `${progress}%`) plus global Card fallback when isDownloading.
  * Spec #174: per-row inline bar + 'Downloading {name} {progress}%' textMuted sub-1 600 + right-aligned '{progress}%' aurora.acc1 700; row Pressable minHeight 48, accessibilityLabel 'Downloading {model} {progress}%' vs '{name} {status}, Downloaded/Not downloaded', no native ProgressBar, 48dp targets, AA contrast.
  * Cancel: inline 'Cancel download {name}' Pressable + global Card Cancel button; pauseAsync + delete partial + progress null (mirrors cancelCustomModelDownload). Delete: confirm Alert + remove file/keys (DangerButton).
- * Wayfinder #230 — Needle engine pill: NeedleModule.hasNativeLibrary() true → 'Accelerated' (#10b981), false → 'Mock Fallback' (#fb923c) block-with-warning, never silent mock.
+ * Wayfinder #230 — Needle engine pill: getLocalEngineStatus().native true → 'Accelerated' (#10b981), false → 'Mock Fallback' (#fb923c) block-with-warning, never silent mock.
  */
 export default function LocalAiScreen() {
   const connectionMode = useConfigStore((s) => s.connectionMode);
@@ -207,15 +210,9 @@ export default function LocalAiScreen() {
   const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkSuiteReport | null>(null);
   const [benchmarkStatus, setBenchmarkStatus] = useState<string | null>(null);
 
-  // Wayfinder #230: Needle engine runtime state. Synchronous boolean, safe on
-  // web/Jest where the native module is absent (hasNativeLibrary() → false).
-  const [needleHasNative] = useState(() => {
-    try {
-      return NeedleModule.hasNativeLibrary();
-    } catch {
-      return false;
-    }
-  });
+  // Wayfinder #230: Needle engine runtime state from the engine module's
+  // single status representation (web/Jest report the mock stub).
+  const [engineStatus] = useState(() => getLocalEngineStatus());
 
   useEffect(() => {
     if (detectedRamBytes === null) {
@@ -312,22 +309,22 @@ export default function LocalAiScreen() {
         },
         runner: {
           runInference: async (prompt, _type) => {
-            const start = Date.now();
+            const start = nowMs();
             const telemetry = await service.infer({
-              requestId: `bench_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              requestId: `bench_${Math.round(start)}`,
               prompt,
               onToken: () => {},
             });
-            const durationMs = Math.max(1, Date.now() - start);
+            const durationMs = Math.max(1, nowMs() - start);
             return {
-              ttftMs: telemetry.ttftMs || 150,
+              ttftMs: typeof telemetry.ttftMs === 'number' ? telemetry.ttftMs : 0,
               tokensGenerated: telemetry.tokensGenerated,
               durationMs,
               tokensPerSec: telemetry.tokensPerSec,
-              peakRamMb: telemetry.peakRamMb || 1850,
-              batteryDeltaPct: 0.05,
-              temperatureDeltaC: 0.2,
-              thermalStatus: 'nominal',
+              peakRamMb: typeof telemetry.peakRamMb === 'number' ? telemetry.peakRamMb : 0,
+              batteryDeltaPct: 0,
+              temperatureDeltaC: 0,
+              thermalStatus: 'not_measured',
             };
           },
         },
@@ -344,7 +341,11 @@ export default function LocalAiScreen() {
         setBenchmarkStatus('Benchmark execution failed.');
       }
     } finally {
-      await service.stop().catch(() => {});
+      try {
+        await service.stop();
+      } catch {
+        /* ignore stop failure during benchmark cleanup */
+      }
       if (isMounted.current) {
         setIsBenchmarking(false);
       }
@@ -369,6 +370,7 @@ export default function LocalAiScreen() {
     typeof detectedRamBytes === 'number' &&
     Number.isFinite(detectedRamBytes) &&
     detectedRamBytes > 0;
+  const recentLocalTurn = useRecentTurnMetrics(10).find((t) => t.engine.startsWith('local-')) ?? null;
   // When RAM is genuinely unreadable (production device, totalMemory denied),
   // don't fabricate a recommendation by substituting a simulated 6 GB value.
   const modelStatus = (modelName: string): 'recommended' | 'borderline' | 'unsupported' | 'unknown' =>
@@ -626,7 +628,7 @@ export default function LocalAiScreen() {
     handleDeleteModel,
     handleExportModel,
     handleImportModel,
-  } = useModelDownload({ customModels, needleHasNative, isMounted });
+  } = useModelDownload({ customModels, needleHasNative: engineStatus.nativeLibrary, isMounted });
 
   useEffect(() => {
     refreshFreeDiskBytes();
@@ -668,16 +670,16 @@ export default function LocalAiScreen() {
             paddingVertical: 3,
             borderRadius: 6,
             borderWidth: 1,
-            borderColor: needleHasNative ? '#10b981' : '#fb923c',
+            borderColor: engineStatus.native ? '#10b981' : '#fb923c',
           }}
           accessibilityRole="text"
-          accessibilityLabel={needleHasNative ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
+          accessibilityLabel={engineStatus.native ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
         >
-          <Text style={{ color: needleHasNative ? '#10b981' : '#fb923c', fontSize: sizes.sub - 1, fontWeight: '700' }}>
-            {needleHasNative ? '⚡ Needle Engine: Accelerated (native)' : '⚠️ Needle Engine: Mock fallback — on-device blocked'}
+          <Text style={{ color: engineStatus.native ? '#10b981' : '#fb923c', fontSize: sizes.sub - 1, fontWeight: '700' }}>
+            {engineStatus.native ? '⚡ Needle Engine: Accelerated (native)' : '⚠️ Needle Engine: Mock fallback — on-device blocked'}
           </Text>
         </View>
-        {!needleHasNative ? (
+        {!engineStatus.native ? (
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, lineHeight: 16, marginTop: 6 }}>
             Native Needle library not detected in this build. Loading a Needle model (.cact) is blocked with a warning — mock output is never served silently.
           </Text>
@@ -776,12 +778,12 @@ export default function LocalAiScreen() {
                   ) : null}
                   {model.format === 'cact' ? (
                     <View
-                      style={{ backgroundColor: 'rgba(0,0,0,0.3)', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: needleHasNative ? '#10b981' : '#fb923c' }}
+                      style={{ backgroundColor: 'rgba(0,0,0,0.3)', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: engineStatus.native ? '#10b981' : '#fb923c' }}
                       accessibilityRole="text"
-                      accessibilityLabel={needleHasNative ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
+                      accessibilityLabel={engineStatus.native ? 'Needle Engine Accelerated' : 'Needle Engine Mock fallback'}
                     >
-                      <Text style={{ color: needleHasNative ? '#10b981' : '#fb923c', fontSize: sizes.sub - 2, fontWeight: '700' }}>
-                        {needleHasNative ? 'Accelerated' : 'Mock Fallback'}
+                      <Text style={{ color: engineStatus.native ? '#10b981' : '#fb923c', fontSize: sizes.sub - 2, fontWeight: '700' }}>
+                        {engineStatus.native ? 'Accelerated' : 'Mock Fallback'}
                       </Text>
                     </View>
                   ) : null}
@@ -802,7 +804,7 @@ export default function LocalAiScreen() {
                     {model.attributionText}
                   </Text>
                 ) : null}
-                {model.format === 'cact' && !needleHasNative ? (
+                {model.format === 'cact' && !engineStatus.native ? (
                   <Text style={{ color: '#fb923c', fontSize: sizes.sub - 1, marginTop: 4, fontWeight: '600' }}>
                     Mock fallback active — loading is blocked until the native library is packaged.
                   </Text>
@@ -1419,21 +1421,31 @@ export default function LocalAiScreen() {
         )}
 
         {benchmarkReport && (
-          <View style={{ backgroundColor: 'rgba(0,0,0,0.3)', padding: 10, borderRadius: 8, marginBottom: 10 }}>
+          <View style={{ borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: 10, borderRadius: 10, marginBottom: 10 }}>
             <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '700', marginBottom: 4 }}>
               Latest Benchmark Results:
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
               Overall Throughput: {benchmarkReport.summary.overallMedianTokPerSec} tok/s
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
-              Peak RAM: {benchmarkReport.summary.overallPeakRamMb} MB
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              Peak RAM: {benchmarkReport.summary.overallPeakRamMb > 0 ? `${benchmarkReport.summary.overallPeakRamMb} MB` : 'Not measured on runtime'}
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}>
-              Median TTFT (Short Chat): {benchmarkReport.aggregated.short_chat.medianTtftMs} ms
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              Median TTFT (Short Chat): {benchmarkReport.aggregated.short_chat.medianTtftMs > 0 ? `${benchmarkReport.aggregated.short_chat.medianTtftMs} ms` : 'Not measured on runtime'}
             </Text>
           </View>
         )}
+        {recentLocalTurn ? (
+          <View style={{ borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: 10, borderRadius: 10, marginBottom: 10 }}>
+            <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '700', marginBottom: 4 }}>
+              {`Last Local Turn (${recentLocalTurn.isSimulated ? `${recentLocalTurn.engine} Simulated` : recentLocalTurn.engine})`}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, fontVariant: ['tabular-nums'] }}>
+              {`TTFT ${formatDurationMs(recentLocalTurn.ttftMs)} | Total ${formatDurationMs(recentLocalTurn.totalMs)} | ${recentLocalTurn.tokensPerSec !== null ? formatRate(recentLocalTurn.tokensPerSec, 'tok/s') : formatRate(recentLocalTurn.charsPerSec, 'chars/s')}`}
+            </Text>
+          </View>
+        ) : null}
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Pressable

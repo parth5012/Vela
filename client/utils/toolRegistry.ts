@@ -1,4 +1,4 @@
-export type ConnectionMode = 'server' | 'local' | 'cloud'
+import type { ConnectionMode } from '../types/connection';
 
 export interface ToolParameter {
   type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any'

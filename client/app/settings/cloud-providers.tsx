@@ -9,8 +9,13 @@ import {
   SecondaryButton,
   DangerButton,
   ChipGroup,
+  StatRow,
   useAurora,
 } from '../../components/ui/settingsKit';
+import { useRecentTurnMetrics } from '../../hooks/useTurnMetrics';
+import { latestSample, snapshot } from '../../utils/metrics';
+import { METRIC_NAMES } from '../../utils/metricsCatalog';
+import { formatDurationMs, formatRate } from '../../utils/metricsFormat';
 import {
   useConfigStore,
   ProviderSlug,
@@ -135,6 +140,13 @@ export default function CloudProvidersScreen() {
   const setContextCompression = useConfigStore((s) => s.setContextCompression);
   const systemPromptEnabled = useConfigStore((s) => s.systemPromptEnabled);
   const setSystemPromptEnabled = useConfigStore((s) => s.setSystemPromptEnabled);
+  const recentTurns = useRecentTurnMetrics(20);
+  const lastCloudTurn = recentTurns.find((t) => t.engine === 'cloud') ?? null;
+  const cloudSnap = snapshot();
+  const lastCloudTotalMs = lastCloudTurn?.totalMs ?? latestSample(METRIC_NAMES.CLOUD_TOTAL_MS, cloudSnap);
+  const lastCloudTtftMs = lastCloudTurn?.ttftMs ?? latestSample(METRIC_NAMES.CLOUD_TTFT_MS, cloudSnap);
+  const lastCloudTokPerSec =
+    lastCloudTurn?.tokensPerSec ?? latestSample(METRIC_NAMES.CLOUD_TOKENS_PER_SEC, cloudSnap);
 
   useEffect(() => {
     loadCloudApiKeys();
@@ -624,6 +636,13 @@ export default function CloudProvidersScreen() {
           </Card>
         );
       })}
+
+      <Card>
+        <Label>Session Cloud Speed</Label>
+        <StatRow label="Last cloud response" value={formatDurationMs(lastCloudTotalMs)} />
+        <StatRow label="Last cloud TTFT" value={formatDurationMs(lastCloudTtftMs)} />
+        <StatRow label="Last cloud speed" value={formatRate(lastCloudTokPerSec, 'tok/s')} isLast />
+      </Card>
 
       <Card>
         <Label>Inference & Prompt Controls</Label>

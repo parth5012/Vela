@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useImageGalleryStore } from '../store/useImageGalleryStore';
+import { record } from './metrics';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
 
 let SDModule: any = null;
 try {
@@ -315,7 +318,13 @@ export async function initializeSDModel(): Promise<void> {
       }
 
       const cleanPath = modelPath.startsWith('file://') ? modelPath.slice(7) : modelPath;
-      const success = await SDModule.initializeModel(cleanPath);
+      const loadStartedAt = nowMs();
+      let success: boolean;
+      try {
+        success = await SDModule.initializeModel(cleanPath);
+      } finally {
+        record(METRIC_NAMES.LOCAL_MODEL_LOAD_MS, Math.max(0, nowMs() - loadStartedAt));
+      }
       if (!success) {
         throw new Error('Native SDK failed to initialize Stable Diffusion context.');
       }
@@ -346,6 +355,7 @@ export async function generateSDImage(
     throw new Error('On-device image generation is already running. Please wait for the active generation to complete.');
   }
   isGenerating = true;
+  const startedAt = nowMs();
 
   try {
     const clampedSteps = Math.min(SD_MAX_STEPS, Math.max(SD_MIN_STEPS, Math.round(steps || SD_DEFAULT_STEPS)));
@@ -423,6 +433,7 @@ export async function generateSDImage(
     return fileUri;
   } finally {
     isGenerating = false;
+    record(METRIC_NAMES.IMG_GENERATE_MS, Math.max(0, nowMs() - startedAt));
   }
 }
 
@@ -451,7 +462,7 @@ export async function executeGenerateImageTool(
   onProgress?: (step: number, totalSteps: number) => void
 ): Promise<GenerateImageToolResult> {
   resetSDCancellation();
-  const startTime = Date.now();
+  const startTime = nowMs();
   const prompt = (args.prompt || '').trim();
   if (!prompt) {
     return {
@@ -519,7 +530,7 @@ export async function executeGenerateImageTool(
       steps,
       width,
       height,
-      durationMs: Date.now() - startTime,
+      durationMs: Math.max(0, nowMs() - startTime),
       isMockFallback: useSdFallback,
     };
   } catch (err: any) {
@@ -530,7 +541,7 @@ export async function executeGenerateImageTool(
       steps,
       width,
       height,
-      durationMs: Date.now() - startTime,
+      durationMs: Math.max(0, nowMs() - startTime),
       error: err?.message || String(err),
     };
   }

@@ -39,6 +39,7 @@ jest.mock('../db/chatRepository', () => ({
 import { useChatStore } from '../store/useChatStore';
 import { useConfigStore } from '../store/useConfigStore';
 import { streamController } from '../utils/streamController';
+import { getActiveStreamThreadIds } from '../utils/streamPhase';
 import ThreadRow from '../components/ui/ThreadRow';
 import DrawerContent from '../components/ui/DrawerContent';
 
@@ -158,7 +159,7 @@ describe('Thread Lifecycle Auto-Abort & Drawer Streaming Indicator', () => {
 
       expect(streamController.isStreaming(t1)).toBe(true);
       expect(streamController.isStreaming(t2)).toBe(true);
-      expect(useChatStore.getState().streamingThreadIds.size).toBe(2);
+      expect(getActiveStreamThreadIds().sort()).toEqual([t1, t2].sort());
 
       const abortAllSpy = jest.spyOn(streamController, 'abortAll');
 
@@ -173,7 +174,7 @@ describe('Thread Lifecycle Auto-Abort & Drawer Streaming Indicator', () => {
       expect(streamController.isStreaming(t1)).toBe(false);
       expect(streamController.isStreaming(t2)).toBe(false);
       expect(useChatStore.getState().threads).toHaveLength(0);
-      expect(useChatStore.getState().streamingThreadIds.size).toBe(0);
+      expect(getActiveStreamThreadIds()).toHaveLength(0);
 
       await Promise.all([p1, p2]);
       abortAllSpy.mockRestore();
@@ -275,7 +276,7 @@ describe('Thread Lifecycle Auto-Abort & Drawer Streaming Indicator', () => {
       loopSpy.mockRestore();
     });
 
-    it('renders the streaming indicator in DrawerContent when thread is in streamingThreadIds', () => {
+    it('renders the streaming indicator in DrawerContent when thread phase is active', () => {
       const store = useChatStore.getState();
       const t1 = 'drawer-thread-1';
       act(() => {
@@ -288,7 +289,7 @@ describe('Thread Lifecycle Auto-Abort & Drawer Streaming Indicator', () => {
         component = renderer.create(<DrawerContent />);
       });
 
-      const threadRow = component!.root.findByType(ThreadRow);
+      const threadRow = component!.root.findByType(ThreadRow.type);
       expect(threadRow.props.streaming).toBe(true);
 
       const indicator = component!.root.findByProps({ testID: 'thread-streaming-indicator' });

@@ -105,6 +105,7 @@ export async function initE2EDatabase(): Promise<SQLJsDatabase<typeof schema>> {
 
   if (!isMigrated) {
     applyMigrationsToSqlJs(rawDbInstance);
+    rawDbInstance.execSync('PRAGMA foreign_keys = ON;');
     isMigrated = true;
   }
 
@@ -127,6 +128,7 @@ export async function resetE2EDatabase(): Promise<void> {
     return rawDbInstance.exec(sql);
   };
   applyMigrationsToSqlJs(rawDbInstance);
+  rawDbInstance.execSync('PRAGMA foreign_keys = ON;');
   isMigrated = true;
   drizzleDbInstance = getDrizzle()(rawDbInstance, { schema });
 }

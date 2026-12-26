@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { AuroraScreen, Card, useAurora } from '../../components/ui/settingsKit';
 import { useConfigStore } from '../../store/useConfigStore';
@@ -36,6 +37,7 @@ const GROUPS: CategoryGroup[] = [
     title: 'Agent',
     rows: [
       { icon: '🤖', label: 'Agent Prompt', hint: 'Agent, model, temperature, system prompt', route: '/settings/agent' },
+      { icon: '🧩', label: 'Plugins', hint: 'Browse and install plugin packs', route: '/settings/plugins' },
       { icon: '🛡️', label: 'Device Agent Permissions', hint: 'Auto/Ask/Block safety settings', route: '/settings/device-agent' }
     ]
   },
@@ -69,6 +71,12 @@ const GROUPS: CategoryGroup[] = [
     ],
   },
   {
+    title: 'Diagnostics',
+    rows: [
+      { icon: 'perf', label: 'Performance & Diagnostics', hint: 'Response speeds, smoothness, storage stats', route: '/settings/performance' },
+    ],
+  },
+  {
     title: 'About & Danger',
     rows: [
       { icon: '🧭', label: 'Replay Onboarding', hint: 'Walk through setup and feature tour', route: '/setup?replay=true' },
@@ -93,6 +101,8 @@ export default function SettingsIndexScreen() {
             {group.rows.map((row, i) => (
               <Pressable
                 key={row.label}
+                accessibilityRole="button"
+                accessibilityLabel={row.label}
                 style={({ pressed }) => [
                   styles.row,
                   i > 0 && { borderTopWidth: 1, borderTopColor: colors.glassBorder },
@@ -105,8 +115,20 @@ export default function SettingsIndexScreen() {
                   router.push(row.route as never);
                 }}
               >
-                <View style={[styles.rowIcon, { borderColor: colors.glassBorder, backgroundColor: 'rgba(0, 0, 0, 0.2)' }]}>
-                  <Text style={{ fontSize: sizes.sub + 4 }}>{row.icon}</Text>
+                <View style={[styles.rowIcon, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}>
+                  {row.icon === 'perf' ? (
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                      <Path
+                        d="M12 4a8 8 0 0 0-8 8c0 2.2.9 4.2 2.3 5.7M12 4a8 8 0 0 1 8 8c0 2.2-.9 4.2-2.3 5.7M12 12l4-4M12 12v.01"
+                        stroke={colors.text}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </Svg>
+                  ) : (
+                    <Text style={{ fontSize: sizes.sub + 4 }}>{row.icon}</Text>
+                  )}
                 </View>
                 <View style={styles.rowBody}>
                   <Text style={[styles.rowLabel, { color: colors.text, fontSize: sizes.text }]}>

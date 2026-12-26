@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput } from 'react-native';
+import { View, Text, ScrollView, Modal, Switch, ActivityIndicator, Alert, TextInput, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import PressableScale from '../components/ui/PressableScale';
 import db, { initializeDatabase } from '../db/client';
 import { tasks, taskRuns, TaskEntity, TaskRunEntity } from '../db/schema';
+import { ConnectionMode, resolveConnectionMode } from '../types/connection';
 import { eq } from 'drizzle-orm';
 import { AuroraScreen, Card, PrimaryButton } from '../components/ui/settingsKit';
 import { useAurora } from '../hooks/useAurora';
@@ -17,10 +18,11 @@ import { useAgents } from '../hooks/useAgents';
 import { useConfigStore } from '../store/useConfigStore';
 import { styles } from '../styles/tasksStyles';
 import { generateUuidV4 } from '../utils/uuid';
+import { formatDurationMs } from '../utils/metricsFormat';
 
 const RECENT_RUN_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RETENTION_OPTIONS = [10, 20, 50, 100] as const;
-const CONNECTION_MODE_OPTIONS: readonly { value: 'server' | 'local' | 'cloud' | null; label: string }[] = [
+const CONNECTION_MODE_OPTIONS: readonly { value: ConnectionMode | null; label: string }[] = [
   { value: null, label: 'App default' },
   { value: 'server', label: 'Server' },
   { value: 'local', label: 'Local' },
@@ -107,7 +109,7 @@ export default function TasksScreen() {
   const [customCronInput, setCustomCronInput] = useState('0 9 * * 1-5');
   const [formPrompt, setFormPrompt] = useState('');
   const [formAgent, setFormAgent] = useState('personal assistant');
-  const [formConnectionMode, setFormConnectionMode] = useState<'server' | 'local' | 'cloud' | null>(null);
+  const [formConnectionMode, setFormConnectionMode] = useState<ConnectionMode | null>(null);
   // #357: shared DB-backed agent selector — no local copy, no second fetch.
   const agents = useAgents();
 
@@ -300,26 +302,31 @@ export default function TasksScreen() {
   };
 
   const handleDeleteTask = (taskId: string) => {
+    const deleteTask = async () => {
+      try {
+        if (db) {
+          await db.delete(tasks).where(eq(tasks.id, taskId));
+          loadTasks();
+          if (selectedTaskIdRef.current === taskId) {
+            selectedTaskIdRef.current = null;
+            setSelectedTask(null);
+          }
+        }
+      } catch (err) {
+        Alert.alert('Error', 'Failed to delete task.');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function' || window.confirm('Are you sure you want to delete this task?')) {
+        void deleteTask();
+      }
+      return;
+    }
+
     Alert.alert('Delete Task', 'Are you sure you want to delete this task?', [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (db) {
-              await db.delete(tasks).where(eq(tasks.id, taskId));
-              loadTasks();
-              if (selectedTaskIdRef.current === taskId) {
-                selectedTaskIdRef.current = null;
-                setSelectedTask(null);
-              }
-            }
-          } catch (err) {
-            Alert.alert('Error', 'Failed to delete task.');
-          }
-        },
-      },
+      { text: 'Delete', style: 'destructive', onPress: () => { void deleteTask(); } },
     ]);
   };
 
@@ -656,8 +663,14 @@ export default function TasksScreen() {
                   🤖 {task.linked_agent || 'personal assistant'}
                 </Text>
                 <Text style={[styles.metaText, { color: colors.textMuted }]}>
-                  🌐 {task.connection_mode || 'default'}
+                  🌐 {resolveConnectionMode(task.connection_mode, appConnectionMode)}
+                  {task.connection_mode ? '' : ' (app default)'}
                 </Text>
+                {latestRunsByTask[task.id]?.completed_at ? (
+                  <Text style={[styles.metaText, { color: colors.textMuted, fontVariant: ['tabular-nums'] }]}>
+                    {`${latestRunsByTask[task.id].status === 'failed' ? 'Failed after' : 'Ran in'} ${formatDurationMs(Math.max(0, (latestRunsByTask[task.id].completed_at ?? 0) - latestRunsByTask[task.id].started_at))}`}
+                  </Text>
+                ) : null}
               </View>
 
               <View style={styles.cardActions}>
@@ -937,7 +950,8 @@ export default function TasksScreen() {
                     Agent: <Text style={{ color: colors.text }}>{selectedTask.linked_agent || 'personal assistant'}</Text>
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 13 }}>
-                    Mode: <Text style={{ color: colors.text }}>{selectedTask.connection_mode || `App default (${appConnectionMode})`}</Text>
+                    Mode: <Text style={{ color: colors.text }}>{resolveConnectionMode(selectedTask.connection_mode, appConnectionMode)}</Text>
+                    {selectedTask.connection_mode ? '' : ' (app default)'}
                   </Text>
                 </View>
               </View>
@@ -1008,8 +1022,8 @@ export default function TasksScreen() {
                         })()}
                       </View>
                       {run.completed_at ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 8 }}>
-                          Duration: {Math.round((run.completed_at - run.started_at) / 1000)} seconds
+                        <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 8, fontVariant: ['tabular-nums'] }}>
+                          {`Duration: ${formatDurationMs(Math.max(0, run.completed_at - run.started_at))}`}
                         </Text>
                       ) : null}
                       {run.output ? (

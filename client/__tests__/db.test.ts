@@ -14,6 +14,8 @@ jest.mock('drizzle-orm/expo-sqlite/migrator', () => ({
   migrate: jest.fn(async () => Promise.resolve()),
 }));
 
+import { reset as resetMetrics, snapshot as metricSnapshot } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
 import { threads, messages, operationLog, tasks, taskRuns, messageVectors } from '../db/schema';
 import db, {
   initializeDatabase,
@@ -85,6 +87,15 @@ describe('Database client schema', () => {
     expect(p1).toBe(p2);
     await p1;
   });
+
+  it('records STORAGE_MIGRATION_DURATION_MS when initializeDatabase runs', async () => {
+    resetMetrics();
+    _resetInitPromiseForTest();
+    await initializeDatabase();
+
+    const snap = metricSnapshot();
+    expect(snap.stats[METRIC_NAMES.STORAGE_MIGRATION_DURATION_MS]).toMatchObject({ count: 1 });
+  });
 });
 
 describe('migration parsing and safety', () => {
@@ -145,17 +156,19 @@ describe('message_vectors schema (#299)', () => {
     expect(messageVectors.created_at.notNull).toBe(true);
   });
 
-  it('registers migrations through 0009 in the drizzle bundle and journal', () => {
+  it('registers migrations through 0011 in the drizzle bundle and journal', () => {
     const keys = migrationKeys();
     expect(keys).toContain('m0005');
     expect(keys).toContain('m0006');
     expect(keys).toContain('m0007');
     expect(keys).toContain('m0008');
     expect(keys).toContain('m0009');
-    expect(keys[keys.length - 1]).toBe('m0009');
+    expect(keys).toContain('m0010');
+    expect(keys).toContain('m0011');
+    expect(keys[keys.length - 1]).toBe('m0011');
 
     const tags = migrationTags();
-    expect(tags[tags.length - 1]).toMatch(/^0009_/);
+    expect(tags[tags.length - 1]).toMatch(/^0011_/);
   });
 
   it('creates message_vectors in the 0005 migration SQL', () => {
@@ -213,5 +226,64 @@ describe('migrations apply to a real SQLite database (#299)', () => {
     sqlite.prepare('DELETE FROM messages WHERE id = ?').run('m1');
     const after = sqlite.prepare('SELECT * FROM message_vectors').all();
     expect(after).toHaveLength(0);
+
+    sqlite
+      .prepare(
+        'INSERT INTO installed_plugins (plugin_id, version, manifest_json, enabled, installed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'vela-personas',
+        '1.0.0',
+        JSON.stringify({ agents: [{ id: 'research-mentor', name: 'Research Mentor' }], owned_agent_ids: ['research-mentor'] }),
+        1,
+        '2026-12-16T00:00:00Z',
+        '2026-12-16T00:00:00Z'
+      );
+    const installedRows = sqlite
+      .prepare('SELECT plugin_id, version, enabled FROM installed_plugins WHERE plugin_id = ?')
+      .all('vela-personas') as { plugin_id: string; version: string; enabled: number }[];
+    expect(installedRows).toEqual([{ plugin_id: 'vela-personas', version: '1.0.0', enabled: 1 }]);
+  });
+
+  it('applies 0010_message_metrics and cascades deletes when messages or threads are deleted', () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('PRAGMA foreign_keys = ON');
+    applyMigrations(sqlite);
+
+    sqlite
+      .prepare(
+        'INSERT INTO threads (id, title, agent, updated_at, is_pinned) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run('t1', 'title', 'personal assistant', '2026-01-01', 0);
+    sqlite
+      .prepare(
+        'INSERT INTO messages (id, conversation_id, role, content, provider, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('m1', 't1', 'assistant', 'hello', 'local', 1);
+    sqlite
+      .prepare(
+        'INSERT INTO messages (id, conversation_id, role, content, provider, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('m2', 't1', 'assistant', 'world', 'local', 2);
+
+    sqlite
+      .prepare(
+        'INSERT INTO message_metrics (message_id, conversation_id, turn_id, engine, created_at, data) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('m1', 't1', 'm1', 'local-gguf', 100, JSON.stringify({ messageId: 'm1' }));
+    sqlite
+      .prepare(
+        'INSERT INTO message_metrics (message_id, conversation_id, turn_id, engine, created_at, data) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('m2', 't1', 'm2', 'local-gguf', 200, JSON.stringify({ messageId: 'm2' }));
+
+    sqlite.prepare('DELETE FROM messages WHERE id = ?').run('m1');
+    expect(sqlite.prepare('SELECT message_id FROM message_metrics').all()).toEqual([
+      { message_id: 'm2' },
+    ]);
+
+    sqlite.prepare('DELETE FROM threads WHERE id = ?').run('t1');
+    expect(sqlite.prepare('SELECT * FROM message_metrics').all()).toHaveLength(0);
   });
 });

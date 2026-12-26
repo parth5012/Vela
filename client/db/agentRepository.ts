@@ -1,8 +1,10 @@
 import { db } from './client';
 import { agents, threads, AgentEntity } from './schema';
-import { eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
+import { PRESET_AGENTS } from '../utils/seedAgents';
 import {
   Agent,
   DEFAULT_AGENTS,
@@ -70,13 +72,17 @@ async function uniqueAgentId(base: string): Promise<string> {
 export async function listAgents(): Promise<Agent[]> {
   if (!db) return [];
   // Presets first, in seeded order, then user-created agents.
-  const rows = await db.select().from(agents).orderBy(desc(agents.is_preset), sql`rowid ASC`);
+  const rows = await instrumentQuery<AgentEntity[]>('agents.list', () =>
+    db.select().from(agents).orderBy(desc(agents.is_preset), sql`rowid ASC`)
+  );
   return rows.map(toAgent);
 }
 
 export async function getAgent(id: string): Promise<Agent | null> {
   if (!db) return null;
-  const rows = await db.select().from(agents).where(eq(agents.id, id)).limit(1);
+  const rows = await instrumentQuery<AgentEntity[]>('agents.get', () =>
+    db.select().from(agents).where(eq(agents.id, id)).limit(1)
+  );
   return rows.length > 0 ? toAgent(rows[0]) : null;
 }
 
@@ -98,18 +104,20 @@ export async function insertAgent(input: AgentInput): Promise<Agent | null> {
   if (await getAgent(id)) return null;
 
   const now = new Date().toISOString();
-  await db.insert(agents).values({
-    id,
-    name,
-    description: input.description ?? null,
-    icon: input.icon ?? DEFAULT_AGENTS.find((agent) => agent.id === id)?.icon ?? '🤖',
-    system_prompt: input.system_prompt ?? '',
-    compact_prompt_instructions: input.compact_prompt_instructions ?? null,
-    model: input.model ?? null,
-    is_preset: input.is_preset ?? false,
-    created_at: now,
-    updated_at: now,
-  });
+  await instrumentWrite('agents.insert', () =>
+    db.insert(agents).values({
+      id,
+      name,
+      description: input.description ?? null,
+      icon: input.icon ?? DEFAULT_AGENTS.find((agent) => agent.id === id)?.icon ?? '🤖',
+      system_prompt: input.system_prompt ?? '',
+      compact_prompt_instructions: input.compact_prompt_instructions ?? null,
+      model: input.model ?? null,
+      is_preset: input.is_preset ?? false,
+      created_at: now,
+      updated_at: now,
+    })
+  );
   await refreshAgents();
   return getAgent(id);
 }
@@ -130,7 +138,9 @@ export async function updateAgent(id: string, patch: Partial<AgentInput>): Promi
   if (patch.model !== undefined) set.model = patch.model;
   if (patch.is_preset !== undefined) set.is_preset = patch.is_preset;
 
-  await db.update(agents).set(set).where(eq(agents.id, id));
+  await instrumentWrite('agents.update', () =>
+    db.update(agents).set(set).where(eq(agents.id, id))
+  );
   await refreshAgents();
   return getAgent(id);
 }
@@ -159,8 +169,10 @@ export async function deleteAgent(id: string): Promise<boolean> {
   }
   if (target !== config.defaultAgent) config.setDefaultAgent(target);
 
-  await db.update(threads).set({ agent: target }).where(eq(threads.agent, id));
-  await db.delete(agents).where(eq(agents.id, id));
+  await instrumentWrite('agents.delete', async () => {
+    await db.update(threads).set({ agent: target }).where(eq(threads.agent, id));
+    await db.delete(agents).where(eq(agents.id, id));
+  });
   // Keep the in-memory store in sync with the re-point above. Otherwise the
   // next addMessage -> saveThread would write the stale, now-deleted agent id
   // back into SQLite and resurrect it.
@@ -181,18 +193,20 @@ export async function duplicateAgent(id: string): Promise<Agent | null> {
 
   const now = new Date().toISOString();
   const newId = await uniqueAgentId(slugifyAgentId(`${source.name} copy`));
-  await db.insert(agents).values({
-    id: newId,
-    name: `${source.name} copy`,
-    description: source.description ?? null,
-    icon: source.icon || '🤖',
-    system_prompt: source.system_prompt ?? '',
-    compact_prompt_instructions: source.compact_prompt_instructions ?? null,
-    model: source.model ?? null,
-    is_preset: false,
-    created_at: now,
-    updated_at: now,
-  });
+  await instrumentWrite('agents.duplicate', () =>
+    db.insert(agents).values({
+      id: newId,
+      name: `${source.name} copy`,
+      description: source.description ?? null,
+      icon: source.icon || '🤖',
+      system_prompt: source.system_prompt ?? '',
+      compact_prompt_instructions: source.compact_prompt_instructions ?? null,
+      model: source.model ?? null,
+      is_preset: false,
+      created_at: now,
+      updated_at: now,
+    })
+  );
   await refreshAgents();
   return getAgent(newId);
 }
@@ -213,22 +227,28 @@ async function upsertAgentRow(agent: Agent): Promise<void> {
     created_at: now,
     updated_at: now,
   };
-  await db
-    .insert(agents)
-    .values(row)
-    .onConflictDoUpdate({
-      target: agents.id,
-      set: {
-        name: row.name,
-        description: row.description,
-        icon: row.icon,
-        system_prompt: row.system_prompt,
-        compact_prompt_instructions: row.compact_prompt_instructions,
-        model: row.model,
-        is_preset: row.is_preset,
-        updated_at: row.updated_at,
-      },
-    });
+  await instrumentWrite('agents.upsert', () =>
+    db
+      .insert(agents)
+      .values(row)
+      .onConflictDoUpdate({
+        target: agents.id,
+        set: {
+          name: row.name,
+          description: row.description,
+          icon: row.icon,
+          system_prompt: row.system_prompt,
+          compact_prompt_instructions: row.compact_prompt_instructions,
+          model: row.model,
+          is_preset: row.is_preset,
+          updated_at: row.updated_at,
+        },
+      })
+  );
+}
+
+export interface OverlayRemoteAgentsOptions {
+  preserveCustomNonPreset?: boolean;
 }
 
 /**
@@ -238,19 +258,30 @@ async function upsertAgentRow(agent: Agent): Promise<void> {
  * fields the payload does not carry (system prompt, preset flag, icon) are
  * preserved. Standalone must never call this with remote data.
  */
-export async function overlayRemoteAgents(remote: unknown[]): Promise<void> {
+export async function overlayRemoteAgents(
+  remote: unknown[],
+  options?: OverlayRemoteAgentsOptions
+): Promise<void> {
   const patches = (Array.isArray(remote) ? remote : [])
     .map(normalizeRemoteAgent)
     .filter((patch): patch is AgentPatch => patch !== null);
   if (patches.length === 0) return;
 
-  const remoteIds = new Set(patches.map((patch) => patch.id));
   const local = db ? await listAgents() : getCachedAgents();
   // Never trust `is_preset` from the server payload: a remote `false` would
   // demote a seeded preset (stopping the seeder from re-syncing it and exposing
   // Edit/Delete), and a remote `true` would lock a custom row as a preset.
   const localPreset = new Map(local.map((a) => [a.id, !!a.is_preset]));
-  const merged = mergeRemoteAgents(local, patches).map((agent) =>
+  const filteredPatches = options?.preserveCustomNonPreset
+    ? patches.filter((patch) => {
+        const existingPreset = localPreset.get(patch.id);
+        return existingPreset === undefined || existingPreset;
+      })
+    : patches;
+  if (filteredPatches.length === 0) return;
+
+  const remoteIds = new Set(filteredPatches.map((patch) => patch.id));
+  const merged = mergeRemoteAgents(local, filteredPatches).map((agent) =>
     remoteIds.has(agent.id) ? { ...agent, is_preset: localPreset.get(agent.id) ?? false } : agent
   );
 
@@ -271,4 +302,124 @@ export async function refreshAgents(): Promise<Agent[]> {
   cachedAgents = rows.length > 0 ? rows : DEFAULT_AGENTS;
   notifyAgentsChanged();
   return cachedAgents;
+}
+
+export async function installPluginAgents(
+  remote: unknown[],
+  priorOwnedAgentIds: string[] = [],
+  knownPluginAgentIds: string[] = []
+): Promise<string[]> {
+  const patches = (Array.isArray(remote) ? remote : [])
+    .map(normalizeRemoteAgent)
+    .filter((patch): patch is AgentPatch => patch !== null);
+  if (patches.length === 0) {
+    return priorOwnedAgentIds.filter((id) => !PRESET_AGENTS.some((preset) => preset.id === id));
+  }
+
+  const local = db ? await listAgents() : getCachedAgents();
+  const localById = new Map(local.map((agent) => [agent.id, agent]));
+  const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
+  const priorOwnedSet = new Set(priorOwnedAgentIds.filter((id) => !presetIds.has(id)));
+  const pluginManagedSet = new Set([
+    ...priorOwnedSet,
+    ...knownPluginAgentIds.filter((id) => !presetIds.has(id)),
+  ]);
+
+  const safePatches: AgentPatch[] = [];
+  const ownedSet = new Set<string>(priorOwnedSet);
+  for (const patch of patches) {
+    const existing = localById.get(patch.id);
+    if (existing && !existing.is_preset && !pluginManagedSet.has(patch.id)) {
+      continue;
+    }
+    safePatches.push(patch);
+    if (!presetIds.has(patch.id) && (!existing || pluginManagedSet.has(patch.id))) {
+      ownedSet.add(patch.id);
+    }
+  }
+
+  if (safePatches.length > 0) {
+    await overlayRemoteAgents(safePatches);
+  }
+  return Array.from(ownedSet);
+}
+
+async function repointThreadsAfterAgentRemoval(
+  removedIds: string[],
+  remainingAgents: Agent[]
+): Promise<void> {
+  if (removedIds.length === 0 || remainingAgents.length === 0) return;
+  const removedSet = new Set(removedIds);
+  const config = useConfigStore.getState();
+  let target = config.defaultAgent;
+  if (!target || removedSet.has(target) || !remainingAgents.some((agent) => agent.id === target)) {
+    target = remainingAgents[0].id;
+  }
+  if (target !== config.defaultAgent) {
+    config.setDefaultAgent(target);
+  }
+  if (db) {
+    await db.update(threads).set({ agent: target }).where(inArray(threads.agent, removedIds));
+  }
+  useChatStore.setState((state) => ({
+    threads: state.threads.map((thread) =>
+      thread.agent && removedSet.has(thread.agent) ? { ...thread, agent: target } : thread
+    ),
+  }));
+}
+
+export async function restoreAgentsAfterPluginUninstall(
+  ownedAgentIds: string[],
+  protectedAgentIds: string[] = []
+): Promise<void> {
+  const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
+  const protectedSet = new Set(protectedAgentIds);
+  const removableIds = ownedAgentIds.filter((id) => !presetIds.has(id) && !protectedSet.has(id));
+  const removableSet = new Set(removableIds);
+
+  if (!db) {
+    const base = cachedAgents && cachedAgents.length > 0 ? cachedAgents : DEFAULT_AGENTS;
+    const filtered = base.filter((agent) => !removableSet.has(agent.id));
+    cachedAgents = mergeRemoteAgents(
+      filtered,
+      PRESET_AGENTS.map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        description: preset.description,
+        icon: preset.icon,
+        system_prompt: preset.system_prompt,
+        compact_prompt_instructions: preset.compact_prompt_instructions,
+        is_preset: true,
+      }))
+    );
+    await repointThreadsAfterAgentRemoval(removableIds, cachedAgents);
+    notifyAgentsChanged();
+    return;
+  }
+
+  if (removableIds.length > 0) {
+    const allBefore = await listAgents();
+    const survivors = allBefore.filter((agent) => !removableSet.has(agent.id));
+    await repointThreadsAfterAgentRemoval(removableIds, survivors);
+    await db
+      .delete(agents)
+      .where(and(inArray(agents.id, removableIds), eq(agents.is_preset, false)));
+  }
+  const now = new Date().toISOString();
+  await Promise.all(
+    PRESET_AGENTS.map((preset) =>
+      db
+        .update(agents)
+        .set({
+          name: preset.name,
+          description: preset.description,
+          icon: preset.icon,
+          system_prompt: preset.system_prompt,
+          compact_prompt_instructions: preset.compact_prompt_instructions,
+          updated_at: now,
+        })
+        .where(and(eq(agents.id, preset.id), eq(agents.is_preset, true)))
+    )
+  );
+  await refreshAgents();
 }

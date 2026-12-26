@@ -93,7 +93,11 @@ def _install_provider() -> Any:
     from utils.llm import set_embeddings_provider, set_llm_provider
 
     if _provider is None:
-        _provider = FakeProvider()
+        # The fake replays scripted turns, but its model identity still gates
+        # real capability checks: `is_vision_supported()` inspects the model
+        # name, so a text-only identity would stop every image send before the
+        # attachment plumbing is exercised. Advertise a vision-capable name.
+        _provider = FakeProvider(model="gemini-e2e-fake")
     provider = _provider
     provider.clear()
     set_llm_provider(provider)
@@ -164,7 +168,7 @@ def _list_threads() -> list[dict[str, Any]]:
     with get_db_session() as session:
         rows = session.query(Conversation).order_by(Conversation.created_at).all()
         return [
-            {"id": row.id, "title": row.title, "agent": row.agent, "is_pinned": row.is_pinned}
+            {"id": row.id, "title": row.title or "New Chat", "agent": row.agent, "is_pinned": row.is_pinned}
             for row in rows
         ]
 
@@ -338,13 +342,32 @@ _FIXTURE_REGISTRY: dict[str, Any] = {
 
 def _build_router():
     """Build the test-only control-channel router (``/_e2e/*``)."""
-    from fastapi import APIRouter, HTTPException
+    from fastapi import APIRouter, Header, HTTPException
 
     router = APIRouter(prefix="/_e2e", tags=["e2e"])
 
     @router.get("/health")
     def e2e_health() -> dict[str, bool]:
         return {"ok": True}
+
+    @router.get("/provider/models")
+    def e2e_provider_models(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """OpenAI-compatible ``/models`` stub for cloud-provider key specs.
+
+        The provider settings screen fetches ``<baseUrl>/models`` with the key
+        entered by the user. Pointing the custom provider's base URL at
+        ``<backend>/_e2e/provider`` lets a spec prove the real bad-key -> inline
+        error / good-key -> model list lifecycle over HTTP, without faking fetch.
+        """
+        if authorization != f"Bearer {E2E_API_KEY}":
+            raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+        return {
+            "object": "list",
+            "data": [
+                {"id": "e2e-fast-model", "object": "model"},
+                {"id": "e2e-deep-model", "object": "model"},
+            ],
+        }
 
     @router.post("/script")
     def e2e_script(payload: ScriptPayload) -> dict[str, Any]:
@@ -373,6 +396,8 @@ def _build_router():
     def e2e_reset() -> dict[str, Any]:
         seeded = seed_e2e_db()
         _provider.clear()
+        from agent import main as _main
+        _main.plugin_service.restore_default_agents()
         return {
             "ok": True,
             "thread_id": seeded.thread_id,

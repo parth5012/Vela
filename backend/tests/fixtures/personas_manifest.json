@@ -1,0 +1,30 @@
+{
+  "id": "vela-personas-fixture",
+  "version": "1.2.0",
+  "name": "Personas Pack Fixture",
+  "description": "Test-only personas bundle fixture for PLG-01 blackbox verification.",
+  "author": "Vela",
+  "capabilities": ["personas"],
+  "permissions": [],
+  "minAppVersion": "1.0.0",
+  "agents": [
+    {
+      "id": "teacher",
+      "name": "Teacher (Plugin v1.2)",
+      "description": "Plugin-upgraded pedagogical guide.",
+      "icon": "🎓",
+      "system_prompt": "<persona_instructions>Plugin Teacher prompt</persona_instructions>",
+      "compact_prompt_instructions": "<persona><role>Plugin Teacher</role></persona>",
+      "tool_names": ["web_search", "save_user_memory"]
+    },
+    {
+      "id": "research-mentor",
+      "name": "Research Mentor",
+      "description": "Plugin-only persona added by manifest.",
+      "icon": "🔬",
+      "system_prompt": "<persona_instructions>Research Mentor prompt</persona_instructions>",
+      "compact_prompt_instructions": "<persona><role>Research Mentor</role></persona>",
+      "tool_names": ["web_search", "save_user_memory", "send_status_message"]
+    }
+  ]
+}

@@ -14,7 +14,11 @@ from typing import Any
 
 import httpx
 
-from plugins.manifest import BUNDLED_CATALOG_PATH, PluginManifest, load_manifest
+from plugins.manifest import (
+    BUNDLED_CATALOG_PATH,
+    load_manifest,
+)
+from plugins.manifest import StarterPluginManifest as PluginManifest
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
@@ -43,9 +47,10 @@ class Catalog:
     def __init__(self, plugins: list[PluginManifest]) -> None:
         self.plugins = tuple(plugins)
         self.by_id = {plugin.id: plugin for plugin in self.plugins}
+        self._dicts = tuple(manifest_to_dict(plugin) for plugin in self.plugins)
 
     def as_dicts(self) -> list[dict[str, Any]]:
-        return [manifest_to_dict(plugin) for plugin in self.plugins]
+        return [dict(item) for item in self._dicts]
 
 
 def load_catalog(raw: Any) -> Catalog:

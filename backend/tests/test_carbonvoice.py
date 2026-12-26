@@ -10,7 +10,7 @@ client = TestClient(app)
 @pytest.fixture
 def mock_db():
     db = MagicMock()
-    db.get_oauth_tokens.return_value = {
+    db.get_owner_oauth_tokens.return_value = {
         "access_token": "mock_access_token",
         "refresh_token": "mock_refresh_token",
         "expiry": "2026-07-24T12:00:00Z"
@@ -68,7 +68,7 @@ async def test_carbonvoice_gateway_success(mock_db, mock_graph_invoke, mock_goog
 @pytest.mark.asyncio
 async def test_carbonvoice_gateway_no_google_credentials(mock_db, mock_graph_invoke):
     # Setup db to return no credentials
-    mock_db.get_oauth_tokens.return_value = None
+    mock_db.get_owner_oauth_tokens.return_value = None
     
     # We patch get_google_credentials directly to return None
     with patch("gateway.carbonvoice.get_google_credentials", return_value=None):
@@ -257,15 +257,12 @@ async def test_carbonvoice_gateway_sends_reply(mock_db, mock_graph_invoke, mock_
         assert "Hello! I am Vela" in kwargs["json"]["transcript"]
 
 
-def test_get_google_credentials_fallback():
+def test_get_google_credentials_reads_owner_row_and_persists_refresh():
     from utils.google_drive import get_google_credentials
     mock_db = MagicMock()
-    # First call returns None (specific conversation has no token)
-    # Second call (attribute lookup on get_latest_oauth_tokens) returns a valid dict
-    mock_db.get_oauth_tokens.return_value = None
-    mock_db.get_latest_oauth_tokens.return_value = {
-        "access_token": "fallback-access-token",
-        "refresh_token": "fallback-refresh-token",
+    mock_db.get_owner_oauth_tokens.return_value = {
+        "access_token": "owner-access-token",
+        "refresh_token": "owner-refresh-token",
         "expiry": "2026-07-26T12:00:00Z"
     }
 
@@ -279,7 +276,7 @@ def test_get_google_credentials_fallback():
         # When construction occurs, return a mock credentials object
         mock_creds = MagicMock()
         mock_creds.expired = True
-        mock_creds.refresh_token = "fallback-refresh-token"
+        mock_creds.refresh_token = "owner-refresh-token"  # noqa: S105
         mock_creds.token = "new-access-token"
         mock_creds.expiry = MagicMock()
         mock_creds.expiry.isoformat.return_value = "2026-07-26T13:00:00Z"
@@ -288,10 +285,10 @@ def test_get_google_credentials_fallback():
 
         result = get_google_credentials("cv-conv-uuid", mock_db)
         
-        # Check that it fell back, refreshed the credentials, and saved them
+        # Check that it read the Owner row, refreshed the credentials, and saved them
         assert result == mock_creds
-        mock_db.get_latest_oauth_tokens.assert_called_with("google")
-        mock_db.store_oauth_tokens.assert_called_once()
+        mock_db.get_owner_oauth_tokens.assert_called_with("google")
+        mock_db.store_owner_oauth_tokens.assert_called_once()
 
 
 from gateway.carbonvoice import is_safe_audio_url

@@ -34,7 +34,7 @@ from fastapi import (
     responses,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google_auth_oauthlib.flow import Flow
 from httpx import HTTPStatusError
@@ -44,8 +44,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
-from agent.persona import PUBLIC_LIST as PERSONA_LIST
-from agent.registry import AGENT_REGISTRY
+from agent.registry import AGENT_REGISTRY, AgentConfig
 from cron.consolidate import run_daily_briefing, run_self_improvement
 from db.client import DBClient
 from db.database import PostgresDB
@@ -68,9 +67,11 @@ from db.storage import (
 from gateway.discord import DiscordGateway
 from gateway.omni import handle_omni_session
 from gateway.telegram import TelegramGateway
+from plugins.catalog import get_catalog_service
+from plugins.manifest import AgentManifestEntry
 from plugins.router import plugins_router
+from plugins.service import PluginCatalogService, PluginNotFoundError, list_installed_starters
 from utils import config, env_keys
-from utils.auth_gate import GLOBAL_OAUTH_CONVERSATION_ID
 from utils.helpers import get_title, to_naive_utc
 from utils.logger import StructuredLogger
 from utils.model_manifest import (
@@ -280,218 +281,28 @@ discord_gateway = DiscordGateway(db=db)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Run database migrations with individual error boundaries
-    from sqlalchemy import inspect, text
-
+    from db.migrations import run_migrations
     from db.session import engine, ensure_prod_schema
 
-    # T8: idempotent prod DDL guard FIRST so a clean Postgres boots —
-    # Base.metadata.create_all (check_first) converges both this path and
-    # migrate.py on db.models as the single source of truth (no Alembic).
+    # T8: idempotent prod DDL guard; the raw-SQL backfills live in db.migrations.
     try:
         ensure_prod_schema(engine)
     except Exception as e:
         logger.error("Failed to ensure prod schema", error=str(e))
 
-    try:
-        inspector = inspect(engine)
-    except Exception as e:
-        logger.error("Failed to inspect database engine", error=str(e))
-        inspector = None
-
-    if inspector is not None:
-        # 1. Conversations table migrations
-        try:
-            columns = [col['name'] for col in inspector.get_columns('conversations')]
-            if 'persona' in columns:
-                logger.info("Database migration: renaming 'persona' column to 'agent'")
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE conversations RENAME COLUMN persona TO agent"))
-            elif 'agent' not in columns:
-                logger.info("Database migration: adding 'agent' column to 'conversations' table")
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE conversations ADD COLUMN agent VARCHAR(50) DEFAULT 'personal assistant' NOT NULL"))
-            if 'active_skill' not in columns:
-                logger.info("Database migration: adding 'active_skill' column to 'conversations' table")
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE conversations ADD COLUMN active_skill VARCHAR(50) DEFAULT NULL"))
-            if 'is_pinned' not in columns:
-                logger.info("Database migration: adding 'is_pinned' column to 'conversations' table")
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN DEFAULT FALSE NOT NULL"))
-            if 'source' not in columns:
-                logger.info("Database migration: adding 'source' column to 'conversations' table")
-                with engine.begin() as conn:
-                    conn.execute(text("ALTER TABLE conversations ADD COLUMN source VARCHAR(50) DEFAULT 'telegram' NOT NULL"))
-        except Exception as e:
-            logger.error("Failed to run conversations table migration", error=str(e))
-
-        # 2. Create tool_invocations table if not exists
-        try:
-            table_names = inspector.get_table_names()
-            if 'tool_invocations' not in table_names:
-                logger.info("Database migration: creating 'tool_invocations' table")
-                with engine.begin() as conn:
-                    conn.execute(text("""
-                        CREATE TABLE tool_invocations (
-                            request_id VARCHAR(50) PRIMARY KEY,
-                            tool_name VARCHAR(100) NOT NULL,
-                            status VARCHAR(50) NOT NULL,
-                            result TEXT,
-                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                        )
-                    """))
-        except Exception as e:
-            logger.error("Failed to create tool_invocations table", error=str(e))
-
-        # 3. Create sync_messages table if not exists
-        try:
-            table_names = inspector.get_table_names()
-            if 'sync_messages' not in table_names:
-                logger.info("Database migration: creating 'sync_messages' table")
-                conv_id_type = "UUID" if engine.dialect.name == "postgresql" else "VARCHAR(255)"
-                with engine.begin() as conn:
-                    conn.execute(text(f"""
-                        CREATE TABLE sync_messages (
-                            id VARCHAR(50) PRIMARY KEY,
-                            conversation_id {conv_id_type} NOT NULL,
-                            role VARCHAR(50) NOT NULL,
-                            content TEXT NOT NULL,
-                            provider VARCHAR(50) NOT NULL,
-                            created_at BIGINT NOT NULL,
-                            FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-                        )
-                    """))
-        except Exception as e:
-            logger.error("Failed to create sync_messages table", error=str(e))
-
-        # 4. Create system_settings table if not exists
-        try:
-            table_names = inspector.get_table_names()
-            if 'system_settings' not in table_names:
-                logger.info("Database migration: creating 'system_settings' table")
-                with engine.begin() as conn:
-                    conn.execute(text("""
-                        CREATE TABLE system_settings (
-                            key VARCHAR(100) PRIMARY KEY,
-                            value TEXT NOT NULL,
-                            updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-                        )
-                    """))
-            else:
-                columns = [col['name'] for col in inspector.get_columns('system_settings')]
-                if 'updated_at' not in columns:
-                    logger.info("Database migration: adding 'updated_at' column to 'system_settings' table")
-                    with engine.begin() as conn:
-                        conn.execute(text("ALTER TABLE system_settings ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL"))
-        except Exception as e:
-            logger.error("Failed to create/migrate system_settings table", error=str(e))
-
-        # 5. Create briefings table if not exists
-        try:
-            table_names = inspector.get_table_names()
-            if 'briefings' not in table_names:
-                logger.info("Database migration: creating 'briefings' table")
-                created_at_default = "timezone('utc'::text, now())" if engine.dialect.name == "postgresql" else "CURRENT_TIMESTAMP"
-                with engine.begin() as conn:
-                    conn.execute(text(f"""
-                        CREATE TABLE briefings (
-                            id VARCHAR(36) PRIMARY KEY,
-                            user_id VARCHAR(255),
-                            date VARCHAR(10) NOT NULL,
-                            summary_text TEXT,
-                            sections_json JSON,
-                            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT {created_at_default} NOT NULL
-                        )
-                    """))
-        except Exception as e:
-            logger.error("Failed to create briefings table", error=str(e))
-
-        # 6. Create check_ins table if not exists
-        try:
-            table_names = inspector.get_table_names()
-            if 'check_ins' not in table_names:
-                logger.info("Database migration: creating 'check_ins' table")
-                created_at_default = "timezone('utc'::text, now())" if engine.dialect.name == "postgresql" else "CURRENT_TIMESTAMP"
-                with engine.begin() as conn:
-                    conn.execute(text(f"""
-                        CREATE TABLE check_ins (
-                            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                            conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE NOT NULL,
-                            date VARCHAR(10) NOT NULL,
-                            mood INTEGER NOT NULL CHECK (mood >= 1 AND mood <= 5),
-                            energy INTEGER NOT NULL CHECK (energy >= 1 AND energy <= 5),
-                            win TEXT,
-                            carrying TEXT,
-                            note TEXT,
-                            source VARCHAR(50) DEFAULT 'android_client' NOT NULL,
-                            created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT {created_at_default} NOT NULL,
-                            updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT {created_at_default} NOT NULL,
-                            CONSTRAINT uq_checkins_conversation_date UNIQUE (conversation_id, date)
-                        )
-                    """))
-        except Exception as e:
-            logger.error("Failed to create check_ins table", error=str(e))
-
-        # 7. Migrate oauth_tokens PK (conversation_id) -> (conversation_id, provider)
-        # so one Conversation can hold google + future providers (T2).
-        try:
-            from sqlalchemy import inspect as sa_inspect
-            fresh_inspector = sa_inspect(engine)
-            if 'oauth_tokens' in fresh_inspector.get_table_names():
-                pk_cols = set(
-                    (fresh_inspector.get_pk_constraint('oauth_tokens') or {}).get('constrained_columns', [])
-                )
-                if pk_cols == {'conversation_id'}:
-                    logger.info("Database migration: oauth_tokens PK -> (conversation_id, provider)")
-                    if engine.dialect.name == "postgresql":
-                        with engine.begin() as conn:
-                            conn.execute(text("ALTER TABLE oauth_tokens DROP CONSTRAINT IF EXISTS oauth_tokens_pkey"))
-                            conn.execute(text("ALTER TABLE oauth_tokens ALTER COLUMN provider SET NOT NULL"))
-                            conn.execute(text("ALTER TABLE oauth_tokens ADD PRIMARY KEY (conversation_id, provider)"))
-                    else:
-                        # SQLite cannot drop PK constraints; rebuild preserving rows.
-                        with engine.begin() as conn:
-                            conn.execute(text("ALTER TABLE oauth_tokens RENAME TO oauth_tokens_legacy"))
-                            conn.execute(text("""
-                                CREATE TABLE oauth_tokens (
-                                    conversation_id VARCHAR(255) NOT NULL,
-                                    provider VARCHAR(50) NOT NULL,
-                                    token_data JSON NOT NULL,
-                                    created_at TIMESTAMP,
-                                    updated_at TIMESTAMP,
-                                    PRIMARY KEY (conversation_id, provider),
-                                    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-                                )
-                            """))
-                            conn.execute(text("INSERT INTO oauth_tokens SELECT conversation_id, provider, token_data, created_at, updated_at FROM oauth_tokens_legacy"))
-                            conn.execute(text("DROP TABLE oauth_tokens_legacy"))
-        except Exception as e:
-            logger.error("Failed to migrate oauth_tokens primary key", error=str(e))
-            raise
-
-        # 8. Widen conversations chat-ID columns to BIGINT on PostgreSQL (T2):
-        # models declare BigInteger to match schema.sql; pre-existing INTEGER
-        # columns would reject Discord snowflakes above 2^31-1. SQLite needs
-        # no change (its INTEGER already stores 64-bit).
-        try:
-            if engine.dialect.name == "postgresql":
-                from sqlalchemy import inspect as sa_inspect_bigint
-                pg_cols = {c["name"]: str(c["type"]) for c in sa_inspect_bigint(engine).get_columns("conversations")}
-                for chat_col in ("telegram_chat_id", "discord_channel_id"):
-                    col_type = pg_cols.get(chat_col, "")
-                    if col_type and "BIGINT" not in col_type.upper() and "INT8" not in col_type.upper():
-                        logger.info(f"Database migration: widening conversations.{chat_col} to BIGINT")
-                        with engine.begin() as conn:
-                            conn.execute(text(f"ALTER TABLE conversations ALTER COLUMN {chat_col} TYPE BIGINT"))
-        except Exception as e:
-            logger.error("Failed to widen conversations chat-ID columns to BIGINT", error=str(e))
-            raise
+    run_migrations(engine)
 
     try:
         bootstrap_render_key()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Render API key bootstrap failed during startup", error=str(exc))
+
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                plugin_service.sync_installed_agents(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Installed plugin sync failed during startup", error=str(exc))
 
     yield
 
@@ -538,7 +349,6 @@ def verify_api_key(request: Request, credentials: HTTPAuthorizationCredentials =
 
 app.include_router(admin_page_router)
 app.include_router(admin_api_router, dependencies=[Depends(verify_api_key)])
-app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/health", dependencies=[Depends(verify_api_key)])
@@ -553,24 +363,187 @@ def list_threads():
         with get_db_session() as session:
             client = DBClient(session)
             threads = client.get_client_conversations()
-            return [
+            return JSONResponse([
                 {
                     "id": t.id,
-                    "title": t.title,
+                    "title": t.title or "New Chat",
                     "agent": t.agent,
                     "is_pinned": t.is_pinned,
                     "created_at": t.created_at.isoformat(),
                     "updated_at": t.updated_at.isoformat()
                 }
                 for t in threads
-            ]
+            ])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _apply_plugin_agents(
+    entries: list[AgentManifestEntry],
+    preserve_builtin_tools: bool = False,
+) -> None:
+    from plugins.registry import ALLOWED_PLUGIN_TOOLS
+
+    for entry in entries:
+        existing = AGENT_REGISTRY.get(entry.id)
+        if preserve_builtin_tools and existing is not None:
+            tool_names = list(existing.tool_names)
+        else:
+            tool_names = [name for name in entry.tool_names if name in ALLOWED_PLUGIN_TOOLS]
+        AGENT_REGISTRY.register(
+            AgentConfig(
+                identifier=entry.id,
+                display_name=entry.name,
+                description=entry.description,
+                prompt_instructions=entry.system_prompt,
+                compact_prompt_instructions=entry.compact_prompt_instructions,
+                tool_names=tool_names,
+            )
+        )
+
+
+plugin_service = PluginCatalogService(
+    apply_agents_fn=_apply_plugin_agents,
+    restore_agents_fn=AGENT_REGISTRY.restore_defaults,
+)
+_plugin_lifecycle_lock = threading.RLock()
+
+
+class PluginInstallRequest(BaseModel):
+    plugin_id: str
+    version: Optional[str] = None
+
+
+class SkillToggleRequest(BaseModel):
+    enabled: bool
+
+
+def _publish_committed_plugins() -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    previous_snapshot = AGENT_REGISTRY.capture_snapshot()
+    try:
+        with get_db_session() as session:
+            plugin_service.sync_installed_agents(session)
+    except (SQLAlchemyError, RuntimeError, ValueError, OSError) as exc:
+        AGENT_REGISTRY.restore_snapshot(previous_snapshot)
+        logger.error("Failed to publish committed plugins to runtime registry", error=str(exc))
+
+
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return PERSONA_LIST
+    return [
+        {
+            "id": cfg.identifier,
+            "name": cfg.display_name,
+            "description": cfg.description,
+            "compact_prompt_instructions": cfg.compact_prompt_instructions,
+        }
+        for cfg in AGENT_REGISTRY.list_agents()
+    ]
+
+
+@app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
+def list_plugins(refresh: bool = Query(False)):
+    starter_catalog = get_catalog_service().get_catalog()
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            starters = list_installed_starters(session)
+            persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
+    return JSONResponse(
+        content={
+            "source": persona_catalog["source"],
+            "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
+            "starters": starters,
+        }
+    )
+
+
+@app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def list_installed_plugins():
+    with get_db_session() as session:
+        return plugin_service.list_installed(session)
+
+
+@app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def install_plugin_route(payload: PluginInstallRequest):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                installed = plugin_service.install_plugin(
+                    session,
+                    plugin_id=payload.plugin_id,
+                    version=payload.version,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return installed
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_route(plugin_id: str):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
+def uninstall_plugin_query_route(plugin_id: str = Query(...)):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                result = plugin_service.uninstall_plugin(
+                    session,
+                    plugin_id,
+                    sync_runtime=False,
+                )
+            _publish_committed_plugins()
+            return result
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
+
+
+@app.get("/api/plugins/skills", dependencies=[Depends(verify_api_key)])
+def list_plugin_skills():
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            return plugin_service.list_skills(session)
+
+
+@app.put("/api/plugins/skills/{skill_name}", dependencies=[Depends(verify_api_key)])
+def toggle_plugin_skill(skill_name: str, payload: SkillToggleRequest):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                return plugin_service.set_skill_enabled(session, skill_name, payload.enabled)
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
+def get_plugin_detail(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            item = plugin_service.get_plugin(session, plugin_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return item
 
 
 @app.get("/chat/threads/{thread_id}", dependencies=[Depends(verify_api_key)])
@@ -602,7 +575,7 @@ def get_thread_history(
                     "content": exp.agent_response,
                     "created_at": exp.created_at.isoformat()
                 })
-            return messages
+            return JSONResponse(messages)
     except HTTPException:
         raise
     except Exception as e:
@@ -649,7 +622,7 @@ def update_thread(thread_id: str, payload: UpdateThreadPayload):
             if payload.is_pinned is not None:
                 conv.is_pinned = payload.is_pinned
                 conv.updated_at = utcnow_naive()
-            return {"status": "success", "title": conv.title, "is_pinned": conv.is_pinned}
+            return {"status": "success", "title": conv.title or "New Chat", "is_pinned": conv.is_pinned}
     except HTTPException:
         raise
     except Exception as e:
@@ -757,7 +730,7 @@ def _init_sse_turn_sync(
     agent: str,
     is_eval: bool,
     initial_message: str,
-) -> tuple[str, str, str, str | None]:
+) -> tuple[str, str | None, str, str | None]:
     """Blocking DB initialization for an SSE turn: find/create conversation and initial experience row.
 
     Offloaded from the async event loop via asyncio.to_thread to avoid blocking streamed replies.
@@ -1011,7 +984,7 @@ async def chat_message(payload: MessagePayload):
                 count_response = "A maximum of 10 image attachments per message is supported."
                 full_response = count_response
                 yield f"data: {json.dumps({'type': 'content', 'delta': count_response})}\n\n"
-                yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                 await _persist_once("too_many_attachments")
                 _release_once("too_many_attachments")
                 return
@@ -1024,7 +997,7 @@ async def chat_message(payload: MessagePayload):
                     )
                     full_response = consent_response
                     yield f"data: {json.dumps({'type': 'content', 'delta': consent_response})}\n\n"
-                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                     await _persist_once("privacy_consent_required")
                     _release_once("privacy_consent_required")
                     return
@@ -1037,7 +1010,7 @@ async def chat_message(payload: MessagePayload):
                     )
                     full_response = unsupported_response
                     yield f"data: {json.dumps({'type': 'content', 'delta': unsupported_response})}\n\n"
-                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title, 'agent': thread_agent})}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
                     await _persist_once("vision_unsupported")
                     _release_once("vision_unsupported")
                     return
@@ -1283,8 +1256,8 @@ async def chat_message(payload: MessagePayload):
                     if eval_key != normalized_id:
                         _EVAL_THREAD_HISTORY[normalized_id] = _EVAL_THREAD_HISTORY[eval_key]
 
-                # Generate a dynamic title if thread title is 'New Chat'
-                if thread_title == "New Chat":
+                # Generate a dynamic title if thread title is absent
+                if not thread_title or thread_title == "New Chat":
                     if is_eval:
                         new_title = payload.message.strip()[:30] or "Chat"
                     else:
@@ -1296,7 +1269,7 @@ async def chat_message(payload: MessagePayload):
                     title_to_send = thread_title
 
                 # Send final completed event
-                yield f"data: {json.dumps({'type': 'done', 'thread_title': title_to_send, 'agent': thread_agent})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'thread_title': title_to_send or 'New Chat', 'agent': thread_agent})}\n\n"
             else:
                 await turn.persist_once("owner-abort-consumer")
                 turn.release_once("owner-abort-consumer")
@@ -1497,28 +1470,24 @@ class ClientOAuthPayload(BaseModel):
 @app.post("/oauth/token", dependencies=[Depends(verify_api_key)])
 def store_oauth_token(payload: ClientOAuthPayload):
     """Receives Google OAuth tokens from the mobile app client and stores them.
-    
-    The Vela agent tools can later retrieve these tokens to access Google Workspace
-    APIs (Gmail, Calendar, Drive) on behalf of the user.
+
+    Credentials are Owner-scoped (single tenant), so no Conversation row is
+    created or needed. The Vela agent tools read the same Owner row to access
+    Google Workspace APIs (Gmail, Calendar, Drive) on behalf of the user.
     """
     logger.info("Storing OAuth tokens from mobile client", conversation_id=payload.conversation_id)
     try:
         with get_db_session() as session:
             client = DBClient(session)
-            # Ensure the conversation exists (create if it doesn't)
-            conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
-            if not conv:
-                conv = client.create_client_conversation(conversation_id=payload.conversation_id)
-
             token_data = {
                 "access_token": payload.access_token,
                 "refresh_token": payload.refresh_token,
                 "expiry": payload.expiry,
                 "scopes": payload.scopes,
             }
-            client.store_oauth_token(payload.conversation_id, "google", token_data)
+            client.store_owner_oauth_tokens("google", token_data)
 
-        logger.info("OAuth tokens stored successfully", conversation_id=payload.conversation_id)
+        logger.info("OAuth tokens stored successfully")
         return {"status": "success", "provider": "google"}
     except Exception as e:
         logger.error("Failed to store OAuth tokens", error=str(e))
@@ -1530,18 +1499,19 @@ class RevokePayload(BaseModel):
 
 @app.post("/oauth/token/revoke", dependencies=[Depends(verify_api_key)])
 def revoke_oauth_token(payload: RevokePayload):
-    """Revokes Google OAuth tokens for a conversation."""
-    logger.info("Revoking OAuth tokens for conversation", conversation_id=payload.conversation_id)
+    """Revokes Google OAuth credentials for the Owner.
+
+    Clears the Owner row and the legacy conversation-scoped google rows, so
+    the one-time migration cannot resurrect revoked credentials on restart.
+    """
+    logger.info("Revoking OAuth tokens", conversation_id=payload.conversation_id)
     try:
         with get_db_session() as session:
-            from db.models import OAuthToken
-            token_record = session.query(OAuthToken).filter_by(
-                conversation_id=payload.conversation_id, provider="google"
-            ).first()
-            if token_record:
-                session.delete(token_record)
-                logger.info("OAuth tokens revoked successfully", conversation_id=payload.conversation_id)
-            return {"status": "success"}
+            from db.models import OAuthToken, OwnerOAuthToken
+            session.query(OwnerOAuthToken).filter_by(provider="google").delete()
+            session.query(OAuthToken).filter_by(provider="google").delete(synchronize_session=False)
+        logger.info("OAuth tokens revoked successfully")
+        return {"status": "success"}
     except Exception as e:
         logger.error("Failed to revoke OAuth tokens", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
@@ -1549,11 +1519,10 @@ def revoke_oauth_token(payload: RevokePayload):
 
 @app.get("/oauth/token/status", dependencies=[Depends(verify_api_key)])
 def get_oauth_status(conversation_id: str = Query(default=None)):
-    """Returns Google OAuth connection status for a conversation.
+    """Returns Google OAuth connection status for the Owner.
 
-    For the mobile client flow (where conversation_id may not be known by
-    the client), the endpoint falls back to the latest Google tokens in the
-    database — acceptable for this single-tenant backend.
+    Credentials are Owner-scoped, so ``conversation_id`` is accepted only for
+    client compatibility and does not select the row.
 
     Returns:
         ``{"connected": true/false}`` plus, when connected:
@@ -1564,12 +1533,11 @@ def get_oauth_status(conversation_id: str = Query(default=None)):
         with get_db_session() as session:
             dbc = DBClient(session)
 
-            token_record = dbc.get_oauth_token(GLOBAL_OAUTH_CONVERSATION_ID, "google")
+            token_data = dbc.get_owner_oauth_tokens("google")
 
-            if not token_record:
+            if not token_data:
                 return {"connected": False}
 
-            token_data = token_record.token
             user_info = token_data.get("user_info", {})
 
             result = {
@@ -1662,14 +1630,10 @@ def oauth_google_authorize(
 
     redirect_uri = token_data.get("redirect_uri", "vela-client://oauth/callback")
 
-    # Use global conversation ID for OAuth flow instead of creating throwaway ones
-    conversation_id = GLOBAL_OAUTH_CONVERSATION_ID
-    logger.info("Using global conversation for OAuth flow", conversation_id=conversation_id)
-
-    # Encode state: conversation_id + client redirect_uri
+    # Encode state: client redirect_uri only. Credentials are Owner-scoped,
+    # so no conversation id belongs in the OAuth state.
     state_data = base64.urlsafe_b64encode(
         json.dumps({
-            "cid": str(conversation_id),
             "ruri": redirect_uri,
         }).encode()
     ).decode()
@@ -1739,7 +1703,8 @@ def oauth_callback(code: str, state: str):
     """Google OAuth callback — exchanges auth code for real tokens.
 
     Handles two state formats:
-    1. **Mobile client flow** (new): base64-encoded JSON with ``cid`` and ``ruri``.
+    1. **Mobile client flow** (new): base64-encoded JSON with ``ruri`` (older
+       in-flight states may also carry ``cid``, which is now ignored).
        After storing tokens, redirects to the client's custom scheme URI.
     2. **Telegram flow** (legacy): plain ``chat_id`` integer.
        After storing tokens, renders a success HTML page.
@@ -1749,17 +1714,19 @@ def oauth_callback(code: str, state: str):
     # ── Try to decode state as the new JSON format ──
     conversation_id = None
     redirect_uri = None
+    is_client_flow = False
     try:
         decoded = base64.urlsafe_b64decode(state.encode()).decode()
         parsed = json.loads(decoded)
         conversation_id = parsed.get("cid")
         redirect_uri = parsed.get("ruri")
+        is_client_flow = True
         logger.info("Decoded mobile client state", conversation_id=conversation_id)
     except Exception:
         logger.info("State is not JSON — treating as legacy telegram chat_id")
 
     # ── Fallback to legacy Telegram flow ──
-    if not conversation_id:
+    if not is_client_flow:
         try:
             telegram_chat_id = int(state)
             logger.info("Legacy Telegram OAuth callback", chat_id=telegram_chat_id)
@@ -1862,15 +1829,16 @@ def oauth_callback(code: str, state: str):
     }
 
     try:
-        stored = db.store_oauth_tokens(GLOBAL_OAUTH_CONVERSATION_ID, "google", token_record)
+        stored = db.store_owner_oauth_tokens("google", token_record)
         if stored is False:
-            raise RuntimeError("store_oauth_tokens returned False")
+            error_message = "store_owner_oauth_tokens returned False"
+            raise RuntimeError(error_message)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to store OAuth tokens", error=str(e), conversation_id=GLOBAL_OAUTH_CONVERSATION_ID)
-        raise HTTPException(status_code=500, detail="Failed to store OAuth tokens")
-    logger.info("OAuth tokens stored", conversation_id=GLOBAL_OAUTH_CONVERSATION_ID)
+        logger.error("Failed to store OAuth tokens", error=str(e))
+        raise HTTPException(status_code=500, detail="Failed to store OAuth tokens") from e
+    logger.info("OAuth tokens stored")
 
     # ── Redirect back to client (mobile flow) ──
     if redirect_uri:
@@ -2482,104 +2450,185 @@ class SyncPushPayload(BaseModel):
     operations: list[SyncOperation] = Field(default_factory=list)
 
 
-@app.post("/api/sync/push", dependencies=[Depends(verify_api_key)])
-def sync_push(payload: SyncPushPayload):
-    accepted = []
-    rejected = []
-    latest_ulid = None
+def _load_sync_maps(
+    session, message_ops: list[SyncOperation]
+) -> tuple[dict[str, Conversation], dict[str, SyncMessage]]:
+    conv_ids = {op.conversation_id for op in message_ops}
+    op_ids = [op.id for op in message_ops]
+    conv_by_id: dict[str, Conversation] = {}
+    msg_by_id: dict[str, SyncMessage] = {}
+    if conv_ids:
+        conv_by_id = {
+            c.id: c
+            for c in session.query(Conversation).filter(Conversation.id.in_(conv_ids)).all()
+        }
+    for start in range(0, len(op_ids), 500):
+        batch = op_ids[start:start + 500]
+        msg_by_id.update({
+            m.id: m
+            for m in session.query(SyncMessage).filter(SyncMessage.id.in_(batch)).all()
+        })
+    return conv_by_id, msg_by_id
 
-    with get_db_session() as session:
-        client = DBClient(session)
-        message_ops = [op for op in payload.operations if op.type == "message"]
-        conv_ids = {op.conversation_id for op in message_ops}
-        op_ids = [op.id for op in message_ops]
-        conv_by_id = {}
-        msg_by_id = {}
-        if conv_ids:
-            conv_by_id = {
-                c.id: c
-                for c in session.query(Conversation).filter(Conversation.id.in_(conv_ids)).all()
-            }
-        for start in range(0, len(op_ids), 500):
-            batch = op_ids[start:start + 500]
-            msg_by_id.update({
-                m.id: m
-                for m in session.query(SyncMessage).filter(SyncMessage.id.in_(batch)).all()
-            })
-        for op in payload.operations:
+
+def _apply_sync_message_op(
+    session,
+    op: SyncOperation,
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[bool, Conversation | None, SyncMessage | None]:
+    if not op.conversation_id:
+        return False, None, None
+    conv = conv_by_id.get(op.conversation_id)
+    if conv is not None and conv.source != "android_client":
+        return False, None, None
+
+    existing = msg_by_id.get(op.id)
+    if existing and existing.conversation_id != op.conversation_id:
+        # Global PK collision: the caller's ID already belongs
+        # to another conversation — reject, never overwrite
+        # or misattribute it (coderabbit #260).
+        return False, None, None
+
+    created_conv = None
+    if conv is None:
+        # Auto-create the conversation for local-first offline sync:
+        # a thread created entirely on the device has no backend
+        # counterpart until its first flush.
+        created_conv = Conversation(
+            id=op.conversation_id or str(uuid.uuid4()),
+            title="Synced Conversation",
+            agent="personal assistant",
+            source="android_client",
+        )
+        session.add(created_conv)
+
+    created_msg = None
+    if not existing:
+        created_at = op.payload.get("created_at")
+        if created_at is None:
+            created_at = int(time.time() * 1000)
+        created_msg = SyncMessage(
+            id=op.id,
+            conversation_id=op.conversation_id,
+            role=op.payload.get("role", ""),
+            content=op.payload.get("content", ""),
+            provider=op.payload.get("provider", ""),
+            created_at=int(created_at),
+        )
+        session.add(created_msg)
+    else:
+        for field in ("content", "role", "provider"):
+            if field in op.payload and op.payload[field] is not None:
+                setattr(existing, field, op.payload[field])
+    return True, created_conv, created_msg
+
+
+def _sync_push_batch(
+    session,
+    operations: list[SyncOperation],
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[list[str], list[str], str | None]:
+    accepted: list[str] = []
+    rejected: list[str] = []
+    latest_ulid: str | None = None
+    batch_convs = dict(conv_by_id)
+    batch_msgs = dict(msg_by_id)
+
+    with session.begin_nested():
+        for op in operations:
             if op.type != "message":
                 rejected.append(op.id)
                 continue
-
-            try:
-                # Per-item SAVEPOINT (wayfinder T4, issue #252): a poison op
-                # rolls back to here without discarding the rest of the batch,
-                # and the client can retry just the rejected ids idempotently.
-                # This is a SAVEPOINT, not a commit — the outer get_db_session
-                # still owns the single final commit (T3 rule, issue #251).
-                with session.begin_nested():
-                    conv = conv_by_id.get(op.conversation_id)
-                    if not conv:
-                        # Auto-create the conversation for local-first offline sync:
-                        # a thread created entirely on the device has no backend
-                        # counterpart until its first flush.
-                        conv = client.create_client_conversation(
-                            title="Synced Conversation",
-                            agent="personal assistant",
-                            conversation_id=op.conversation_id,
-                            source="android_client"
-                        )
-                        conv_by_id[conv.id] = conv
-                    if conv.source != "android_client":
-                        op_ok = False
-                    else:
-                        existing = msg_by_id.get(op.id)
-                        if existing and existing.conversation_id != op.conversation_id:
-                            # Global PK collision: the caller's ID already belongs
-                            # to another conversation — reject, never overwrite
-                            # or misattribute it (coderabbit #260).
-                            op_ok = False
-                        else:
-                            if not existing:
-                                role = op.payload.get("role", "")
-                                content = op.payload.get("content", "")
-                                provider = op.payload.get("provider", "")
-                                created_at = op.payload.get("created_at")
-
-                                if created_at is None:
-                                    created_at = int(time.time() * 1000)
-
-                                new_msg = SyncMessage(
-                                    id=op.id,
-                                    conversation_id=op.conversation_id,
-                                    role=role,
-                                    content=content,
-                                    provider=provider,
-                                    created_at=int(created_at)
-                                )
-                                session.add(new_msg)
-                                msg_by_id[op.id] = new_msg
-                            else:
-                                if "content" in op.payload and op.payload["content"] is not None:
-                                    existing.content = op.payload["content"]
-                                if "role" in op.payload and op.payload["role"] is not None:
-                                    existing.role = op.payload["role"]
-                                if "provider" in op.payload and op.payload["provider"] is not None:
-                                    existing.provider = op.payload["provider"]
-                            session.flush()
-                            op_ok = True
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.error("sync_push rejected poisoned op", op_id=op.id, error=str(e))
+            op_ok, created_conv, created_msg = _apply_sync_message_op(
+                session, op, batch_convs, batch_msgs
+            )
+            if not op_ok:
                 rejected.append(op.id)
                 continue
+            if created_conv is not None:
+                batch_convs[created_conv.id] = created_conv
+            if created_msg is not None:
+                batch_msgs[op.id] = created_msg
+            accepted.append(op.id)
+            latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
+        session.flush()
 
-            if op_ok:
-                accepted.append(op.id)
-                latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
-            else:
-                rejected.append(op.id)
+    return accepted, rejected, latest_ulid
+
+
+def _sync_push_per_item(
+    session,
+    operations: list[SyncOperation],
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[list[str], list[str], str | None]:
+    accepted: list[str] = []
+    rejected: list[str] = []
+    latest_ulid: str | None = None
+
+    for op in operations:
+        if op.type != "message":
+            rejected.append(op.id)
+            continue
+        try:
+            # Per-item SAVEPOINT (wayfinder T4, issue #252): a poison op
+            # rolls back to here without discarding the rest of the batch,
+            # and the client can retry just the rejected ids idempotently.
+            # This is a SAVEPOINT, not a commit — the outer get_db_session
+            # still owns the single final commit (T3 rule, issue #251).
+            with session.begin_nested():
+                op_ok, created_conv, created_msg = _apply_sync_message_op(
+                    session, op, conv_by_id, msg_by_id
+                )
+                if op_ok:
+                    session.flush()
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001 - isolate any poison op without dropping siblings
+            logger.error("sync_push rejected poisoned op", op_id=op.id, error=str(e))
+            rejected.append(op.id)
+            continue
+
+        if op_ok:
+            if created_conv is not None:
+                conv_by_id[created_conv.id] = created_conv
+            if created_msg is not None:
+                msg_by_id[op.id] = created_msg
+            accepted.append(op.id)
+            latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
+        else:
+            rejected.append(op.id)
+
+    return accepted, rejected, latest_ulid
+
+
+@app.post("/api/sync/push", dependencies=[Depends(verify_api_key)])
+def sync_push(payload: SyncPushPayload):
+    with get_db_session() as session:
+        message_ops = [op for op in payload.operations if op.type == "message"]
+        if not message_ops:
+            return {
+                "accepted": [],
+                "rejected": [op.id for op in payload.operations],
+                "server_cursor": None,
+            }
+        conv_by_id, msg_by_id = _load_sync_maps(session, message_ops)
+        try:
+            accepted, rejected, latest_ulid = _sync_push_batch(
+                session, payload.operations, conv_by_id, msg_by_id
+            )
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001 - fall back to per-item savepoints on any batch error
+            logger.warning("sync_push batch failed, falling back to per-item savepoints", error=str(e))
+            # Re-load maps after savepoint rollback so fallback never sees
+            # expired/rolled-back instances from the aborted batch attempt.
+            conv_by_id, msg_by_id = _load_sync_maps(session, message_ops)
+            accepted, rejected, latest_ulid = _sync_push_per_item(
+                session, payload.operations, conv_by_id, msg_by_id
+            )
 
     return {
         "accepted": accepted,
@@ -2598,11 +2647,11 @@ def sync_pull(
         android_conv_ids = [c.id for c in android_convs]
 
         if not android_conv_ids:
-            return {
+            return JSONResponse({
                 "operations": [],
                 "cursor": cursor,
                 "has_more": False
-            }
+            })
 
         query = session.query(SyncMessage).filter(
             SyncMessage.conversation_id.in_(android_conv_ids),
@@ -2634,11 +2683,11 @@ def sync_pull(
                 }
             })
 
-    return {
+    return JSONResponse({
         "operations": operations,
         "cursor": latest_ulid,
         "has_more": has_more
-    }
+    })
 
 class TaskRunPayload(BaseModel):
     task_id: str

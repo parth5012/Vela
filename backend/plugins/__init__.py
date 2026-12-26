@@ -1,1 +1,1 @@
-"""Declarative plugin catalog: manifest schema, validation and bundled seed data."""
+"""Declarative plugin catalog, manifest schema, validation, and lifecycle service."""

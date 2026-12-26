@@ -19,6 +19,16 @@
  */
 
 import { useChatStore } from '../store/useChatStore';
+import { setTurnMetrics } from '../store/useTurnMetricsStore';
+import type { ChatEngine, ChatTurnMetrics, TurnCapture, TurnOutcome } from './chatTurnMetrics';
+
+type ExtendedTurnCapture = TurnCapture & {
+  setEngine?: (engine: ChatEngine) => void;
+  addTokens?: (promptDelta: number | null, completionDelta: number | null) => void;
+  markModelLoaded: (ms: number, opts?: { emitCatalogMetric?: boolean }) => void;
+  markError?: (cls: string) => void;
+  hasError?: () => boolean;
+};
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { useConfigStore } from '../store/useConfigStore';
 import { useActiveStreamStore } from '../store/useActiveStreamStore';
@@ -26,6 +36,7 @@ import { healXmlTags } from './xmlHealer';
 import { stripReasoning } from './reasoning';
 import {
   StreamPhase,
+  getActiveStreamThreadIds,
   getSharedStreamPhase,
   isActiveStreamPhase,
   registerStreamControllerBridge,
@@ -38,16 +49,37 @@ export interface StreamStopOptions {
   notifyBackend?: boolean;
 }
 
+export interface StartStreamOptions {
+  turn?: TurnCapture;
+  onSettled?: (threadId: string, metrics: ChatTurnMetrics) => void;
+}
+
+export type TurnSettledListener = (threadId: string, metrics: ChatTurnMetrics) => void;
+
+const turnSettledListeners = new Set<TurnSettledListener>();
+
+export function registerTurnSettledListener(listener: TurnSettledListener): () => void {
+  turnSettledListeners.add(listener);
+  return () => {
+    turnSettledListeners.delete(listener);
+  };
+}
+
 export interface StreamController {
   /**
    * Contract: runner must honor the AbortSignal; appendChunk after stop is voided.
    */
-  startStream(threadId: string, runner: (signal: AbortSignal) => Promise<void>): Promise<void>;
+  startStream(
+    threadId: string,
+    runner: (signal: AbortSignal) => Promise<void>,
+    options?: StartStreamOptions
+  ): Promise<void>;
   stopStream(threadId: string, opts?: StreamStopOptions): Promise<void>;
   isStreaming(threadId: string): boolean;
   getPhase(threadId: string): StreamPhase;
   abortAll(opts?: StreamStopOptions): Promise<void>;
   appendChunk(threadId: string, chunk: string): void;
+  markStreamError(threadId: string, errorClass?: string): void;
   cleanup(threadId: string, terminalPhase?: StreamPhase): void;
   flush(threadId: string): void;
   /**
@@ -60,6 +92,11 @@ interface StreamEntry {
   controller: AbortController;
   placeholderAssistantId: string | null;
   generation: number;
+  turn?: TurnCapture;
+  onSettled?: (threadId: string, metrics: ChatTurnMetrics) => void;
+  settled?: boolean;
+  wasAborted?: boolean;
+  hasError?: boolean;
 }
 
 const BACKEND_STOP_TIMEOUT_MS = 3000;
@@ -93,8 +130,8 @@ export class StreamControllerImpl implements StreamController {
     setSharedStreamPhase(threadId, nextPhase);
     const wasActive = isActiveStreamPhase(current);
     const isNowActive = isActiveStreamPhase(nextPhase);
-    if (wasActive !== isNowActive) {
-      useChatStore.getState().setStreamingThread(threadId, isNowActive);
+    if (wasActive && !isNowActive) {
+      useChatStore.getState().setStreamingThread(threadId, false);
     }
   }
 
@@ -183,6 +220,7 @@ export class StreamControllerImpl implements StreamController {
     }
 
     // 6. Check if assistant message is empty or whitespace-only (or only unclosed reasoning that was stripped)
+    let wasPruned = false;
     const currentMsgs = useChatStore.getState().messages[threadId] || [];
     if (currentMsgs.length > 0) {
       const lastMsg = currentMsgs[currentMsgs.length - 1];
@@ -206,18 +244,55 @@ export class StreamControllerImpl implements StreamController {
               });
             }
             useChatStore.getState().removeLastEmptyAssistant(threadId);
+            wasPruned = true;
+          }
+        }
+      }
+    }
+
+    const extTurn = entry?.turn as ExtendedTurnCapture | undefined;
+    const isAborted = Boolean(entry?.wasAborted || entry?.controller.signal.aborted);
+    const hasError = Boolean(
+      terminalPhase === StreamPhase.Error || entry?.hasError || extTurn?.hasError?.()
+    );
+    const effectiveTerminalPhase = hasError && !isAborted ? StreamPhase.Error : terminalPhase;
+
+    if (entry?.turn && !entry.settled) {
+      entry.settled = true;
+      if (wasPruned) {
+        const prunedOutcome: TurnOutcome =
+          hasError && !isAborted ? 'error' : isAborted ? 'aborted' : 'empty';
+        entry.turn.finish(prunedOutcome);
+      } else {
+        const outcome: TurnOutcome =
+          hasError && !isAborted ? 'error' : isAborted ? 'aborted' : 'completed';
+        const finalMetrics = entry.turn.finish(outcome);
+        setTurnMetrics(finalMetrics);
+        if (entry.onSettled) {
+          try {
+            entry.onSettled(threadId, finalMetrics);
+          } catch (err) {
+            console.warn('[StreamController] onSettled callback failed:', err);
+          }
+        }
+        for (const listener of Array.from(turnSettledListeners)) {
+          try {
+            listener(threadId, finalMetrics);
+          } catch (err) {
+            console.warn('[StreamController] turnSettledListener failed:', err);
           }
         }
       }
     }
 
     // 7. Call useChatStore.getState().setStreamingThread(threadId, false)
-    this.transitionPhase(threadId, terminalPhase);
+    this.transitionPhase(threadId, effectiveTerminalPhase);
   }
 
   async startStream(
     threadId: string,
-    runner: (signal: AbortSignal) => Promise<void>
+    runner: (signal: AbortSignal) => Promise<void>,
+    options?: StartStreamOptions
   ): Promise<void> {
     if (this.abortControllers.has(threadId)) {
       await this.stopStream(threadId);
@@ -235,6 +310,9 @@ export class StreamControllerImpl implements StreamController {
       controller,
       placeholderAssistantId,
       generation,
+      turn: options?.turn,
+      onSettled: options?.onSettled,
+      settled: false,
     };
     this.activeEntries.set(threadId, entry);
     this.abortControllers.set(threadId, controller);
@@ -248,6 +326,11 @@ export class StreamControllerImpl implements StreamController {
         return;
       }
       hadError = true;
+      entry.hasError = true;
+      const extTurn = entry.turn as ExtendedTurnCapture | undefined;
+      if (extTurn && !extTurn.hasError?.()) {
+        extTurn.markError?.(err instanceof Error ? err.name : 'stream_error');
+      }
       throw err;
     } finally {
       if (this.abortControllers.get(threadId) === controller) {
@@ -261,6 +344,9 @@ export class StreamControllerImpl implements StreamController {
 
     // 1. Abort local AbortController in registry for threadId
     const entry = this.activeEntries.get(threadId);
+    if (entry) {
+      entry.wasAborted = true;
+    }
     this.activeEntries.delete(threadId);
 
     const controller = this.abortControllers.get(threadId);
@@ -318,6 +404,16 @@ export class StreamControllerImpl implements StreamController {
     this.ensureThrottleTimer(threadId);
   }
 
+  markStreamError(threadId: string, errorClass: string = 'stream_error'): void {
+    const entry = this.activeEntries.get(threadId);
+    if (!entry) return;
+    entry.hasError = true;
+    const extTurn = entry.turn as ExtendedTurnCapture | undefined;
+    if (extTurn && !extTurn.hasError?.()) {
+      extTurn.markError?.(errorClass);
+    }
+  }
+
   cleanup(threadId: string, terminalPhase: StreamPhase = StreamPhase.Settled): void {
     const entry = this.activeEntries.get(threadId);
     this.activeEntries.delete(threadId);
@@ -342,7 +438,7 @@ export class StreamControllerImpl implements StreamController {
       ...this.abortControllers.keys(),
       ...this.activeEntries.keys(),
       ...Object.keys(this.throttleTimers),
-      ...useChatStore.getState().streamingThreadIds,
+      ...getActiveStreamThreadIds(),
     ]);
     await Promise.all(Array.from(threadIds).map((id) => this.stopStream(id, opts)));
   }
@@ -365,6 +461,7 @@ export const stopStream = streamController.stopStream.bind(streamController);
 export const isStreaming = streamController.isStreaming.bind(streamController);
 export const abortAll = streamController.abortAll.bind(streamController);
 export const appendChunk = streamController.appendChunk.bind(streamController);
+export const markStreamError = streamController.markStreamError.bind(streamController);
 export const cleanup = streamController.cleanup.bind(streamController);
 export const flush = streamController.flush.bind(streamController);
 // Exposed per lower layer's design: monotonic turn generation per thread

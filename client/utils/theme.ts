@@ -494,3 +494,31 @@ export function getTypeScale(theme: ThemeName | 'oled', size: keyof typeof FONT_
   typeScaleCache.set(cacheKey, computed);
   return computed;
 }
+
+export interface StatusTone {
+  bg: string;
+  fg: string;
+}
+
+export interface StatusTones {
+  success: StatusTone;
+  warning: StatusTone;
+  danger: StatusTone;
+  neutral: StatusTone;
+}
+
+export function getStatusTones(dark: boolean): StatusTones {
+  return dark
+    ? {
+        success: { bg: 'rgba(16, 185, 129, 0.16)', fg: '#34D399' },
+        warning: { bg: 'rgba(245, 158, 11, 0.16)', fg: '#FBBF24' },
+        danger: { bg: 'rgba(239, 68, 68, 0.16)', fg: '#F87171' },
+        neutral: { bg: 'rgba(148, 163, 184, 0.16)', fg: '#CBD5E1' },
+      }
+    : {
+        success: { bg: 'rgba(16, 185, 129, 0.14)', fg: '#047857' },
+        warning: { bg: 'rgba(245, 158, 11, 0.14)', fg: '#B45309' },
+        danger: { bg: 'rgba(239, 68, 68, 0.14)', fg: '#B91C1C' },
+        neutral: { bg: 'rgba(100, 116, 139, 0.12)', fg: '#475569' },
+      };
+}

@@ -19,6 +19,7 @@ import type { Message, ChatAttachment } from '../../types/chat';
 import { useConfigStore } from '../../store/useConfigStore';
 import { QUICK_CHAT_THREAD_ID, sendQuickChatMessage } from '../../utils/quickChatSync';
 import { streamController } from '../../utils/streamController';
+import { isActiveStreamPhase, useThreadStreamPhase } from '../../utils/streamPhase';
 import { pickChatImages } from '../../utils/chatAttachments';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 import VoiceConsentModal from '../chat/VoiceConsentModal';
@@ -42,7 +43,7 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const messages = useChatStore((s) => s.messages[QUICK_CHAT_THREAD_ID] ?? EMPTY_MESSAGES);
-  const isStreaming = useChatStore((s) => s.isThreadStreaming(QUICK_CHAT_THREAD_ID));
+  const isStreaming = isActiveStreamPhase(useThreadStreamPhase(QUICK_CHAT_THREAD_ID));
 
   const enableVoice = useConfigStore((s) => s.floatingOverlay.enableVoice);
   const enableImages = useConfigStore((s) => s.floatingOverlay.enableImages);

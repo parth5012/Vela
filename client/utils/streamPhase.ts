@@ -1,23 +1,8 @@
-export enum StreamPhase {
-  Idle = 'idle',
-  Initializing = 'initializing',
-  StreamingBuffered = 'streaming_buffered',
-  StreamingPersisted = 'streaming_persisted',
-  Finalizing = 'finalizing',
-  Settled = 'settled',
-  Error = 'error',
-}
+import { useStreamPhaseStore } from '../store/useStreamPhaseStore';
+import { StreamPhase, isActiveStreamPhase } from './streamPhaseTypes';
 
-export function isActiveStreamPhase(phase: StreamPhase): boolean {
-  return (
-    phase === StreamPhase.Initializing ||
-    phase === StreamPhase.StreamingBuffered ||
-    phase === StreamPhase.StreamingPersisted ||
-    phase === StreamPhase.Finalizing
-  );
-}
+export { StreamPhase, isActiveStreamPhase };
 
-const threadPhases = new Map<string, StreamPhase>();
 let stopStreamHandler: ((threadId: string) => Promise<void>) | null = null;
 let abortAllHandler: (() => Promise<void>) | null = null;
 let phaseProvider: ((threadId: string) => StreamPhase) | null = null;
@@ -33,15 +18,16 @@ export function registerStreamControllerBridge(handlers: {
 }
 
 export function setSharedStreamPhase(threadId: string, phase: StreamPhase): void {
+  const { setPhase, clearPhase } = useStreamPhaseStore.getState();
   if (phase === StreamPhase.Idle) {
-    threadPhases.delete(threadId);
+    clearPhase(threadId);
   } else {
-    threadPhases.set(threadId, phase);
+    setPhase(threadId, phase);
   }
 }
 
 export function getSharedStreamPhase(threadId: string): StreamPhase {
-  return threadPhases.get(threadId) ?? StreamPhase.Idle;
+  return useStreamPhaseStore.getState().phases[threadId] ?? StreamPhase.Idle;
 }
 
 export function getAuthoritativeStreamPhase(threadId: string): StreamPhase {
@@ -51,8 +37,20 @@ export function getAuthoritativeStreamPhase(threadId: string): StreamPhase {
   return getSharedStreamPhase(threadId);
 }
 
+export function getActiveStreamThreadIds(): string[] {
+  return Object.entries(useStreamPhaseStore.getState().phases)
+    .filter(([, phase]) => isActiveStreamPhase(phase))
+    .map(([threadId]) => threadId);
+}
+
 export function clearSharedStreamPhases(): void {
-  threadPhases.clear();
+  useStreamPhaseStore.getState().clearAll();
+}
+
+export function useThreadStreamPhase(threadId: string | null | undefined): StreamPhase {
+  return useStreamPhaseStore((state) =>
+    threadId ? state.phases[threadId] ?? StreamPhase.Idle : StreamPhase.Idle
+  );
 }
 
 export async function requestStreamStop(threadId: string): Promise<void> {

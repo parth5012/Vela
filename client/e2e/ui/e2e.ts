@@ -9,8 +9,12 @@
  * No fetch mocking, no screenshot comparison, no arbitrary sleeps.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
+import type { ChatTurnMetrics } from '../../utils/chatTurnMetrics';
+import type { E2EMetricsState } from '../types';
 
-export const BACKEND_URL = process.env.E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+export const BACKEND_URL =
+  process.env.E2E_BACKEND_URL ||
+  `http://127.0.0.1:${process.env.E2E_BACKEND_PORT || '8123'}`;
 export const BACKEND_API_KEY = 'test-api-key';
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
@@ -38,6 +42,19 @@ export interface ConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  maxImagesPerMessage?: number;
+  cloudPrivacyConsent?: boolean;
+  floatingOverlay?: {
+    enabled: boolean;
+    dockSide: 'left' | 'right';
+    dockY: number;
+    enableVoice: boolean;
+    enableImages: boolean;
+  };
+  showMessagePerfChip?: boolean;
+  perfHudMode?: 'off' | 'compact' | 'expanded';
+  perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 export interface VelaE2EApi {
@@ -55,6 +72,7 @@ export interface VelaE2EApi {
   goTo(path: string): void;
   seedTasks(tasksList?: any[], clearFirst?: boolean): Promise<any>;
   getTasksState(): Promise<any>;
+  getTaskRunsState(): Promise<any>;
   seedExecution(task?: any, execution?: any): Promise<void>;
   seedSettings(settings: any): ConfigState;
   seedThreads(threadsList: any[], clearFirst?: boolean): any;
@@ -68,11 +86,19 @@ export interface VelaE2EApi {
   getOfflineState(): any;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
+  seedGallery(images?: any[], clearFirst?: boolean): Promise<any>;
+  getGalleryState(): any;
+  deleteGalleryImage(id: string): Promise<any>;
+  getMetricsState(): E2EMetricsState;
+  getPersistedTurnMetrics(limit?: number): Promise<ChatTurnMetrics[]>;
+  resetMetrics(): Promise<void>;
+  flushMetrics(): Promise<boolean>;
+  seedMetrics(turns?: ChatTurnMetrics[]): E2EMetricsState;
   simulatePushNotification(data: Record<string, string>): Promise<void>;
   simulateDeviceTokenRegistration(token: string): Promise<boolean>;
   loadFixture(name: string): Promise<any>;
   resetWorld(): Promise<void>;
-  version: 2;
+  version: 3;
 }
 
 declare global {
@@ -207,6 +233,20 @@ export async function tasksState(page: Page): Promise<any> {
   });
 }
 
+export interface TaskRunsState {
+  runs: Array<{ id: string; task_id: string; status: 'running' | 'completed' | 'failed'; started_at: number; completed_at: number | null; output: string | null }>;
+  count: number;
+  runningCount: number;
+}
+
+export async function taskRunsState(page: Page): Promise<TaskRunsState> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getTaskRunsState();
+  });
+}
+
 export async function seedTasks(page: Page, tasksList?: any[], clearFirst?: boolean): Promise<any> {
   return page.evaluate(async ({ list, clear }) => {
     const api = window.__VELA_E2E__;
@@ -315,6 +355,37 @@ export async function seedSafety(page: Page, safety?: any): Promise<any> {
   }, safety);
 }
 
+export async function galleryState(page: Page): Promise<any> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getGalleryState();
+  });
+}
+
+export async function seedGallery(page: Page, imagesList?: any[], clearFirst?: boolean): Promise<any> {
+  return page.evaluate(async ({ list, clear }) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.seedGallery(list, clear);
+  }, { list: imagesList, clear: clearFirst });
+}
+
+export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
+  return page.evaluate(async (imageId) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.deleteGalleryImage(imageId);
+  }, id);
+}
+
+/** App URL that seeds the client and points it at this run's E2E backend port. */
+export function appUrl(seed?: string): string {
+  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
+  if (seed) params.set('e2e_seed', seed);
+  return `/?${params.toString()}`;
+}
+
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {
   return page.evaluate((d) => {
     const api = window.__VELA_E2E__;
@@ -329,4 +400,47 @@ export async function simulateDeviceTokenRegistration(page: Page, token: string)
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.simulateDeviceTokenRegistration(t);
   }, token);
+}
+
+export async function metricsState(page: Page): Promise<E2EMetricsState> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getMetricsState();
+  });
+}
+
+export async function persistedTurnMetrics(
+  page: Page,
+  limit = 100
+): Promise<ChatTurnMetrics[]> {
+  return page.evaluate((n) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getPersistedTurnMetrics(n);
+  }, limit);
+}
+
+export async function resetMetrics(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    await api.resetMetrics();
+  });
+}
+
+export async function flushMetrics(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.flushMetrics();
+  });
+}
+
+export async function seedMetrics(page: Page, turns: ChatTurnMetrics[]): Promise<E2EMetricsState> {
+  return page.evaluate((entries) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.seedMetrics(entries);
+  }, turns);
 }
