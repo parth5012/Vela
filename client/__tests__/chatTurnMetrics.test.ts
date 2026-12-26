@@ -208,7 +208,8 @@ describe('chatTurnMetrics', () => {
       const withUndefined = ChatTurnMetricsSchema.safeParse({ ...base, createdAt: undefined });
       expect(withUndefined.success).toBe(true);
       if (withUndefined.success) {
-        expect(Object.prototype.hasOwnProperty.call(withUndefined.data, 'createdAt')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(withUndefined.data, 'createdAt')).toBe(true);
+        expect(withUndefined.data.createdAt).toBeUndefined();
       }
 
       const withExtra = ChatTurnMetricsSchema.safeParse({
