@@ -112,6 +112,17 @@ export const DEFAULT_FLOATING_OVERLAY_CONFIG: FloatingOverlayConfig = {
 export type OSPermission = 'notifications' | 'camera' | 'microphone' | 'storage' | 'accessibility' | 'background' | 'phone' | 'contacts';
 export type OSPermissionStatus = 'granted' | 'denied' | 'undetermined';
 
+const OS_PERMISSIONS: readonly OSPermission[] = [
+  'notifications',
+  'camera',
+  'microphone',
+  'storage',
+  'accessibility',
+  'background',
+  'phone',
+  'contacts',
+];
+
 export interface DeviceAgentPermissions {
   screen_read: PermissionTier;
   info: PermissionTier;
@@ -196,6 +207,7 @@ interface ConfigState {
   setDeviceAgentPermission: (action: keyof DeviceAgentPermissions, tier: PermissionTier) => void;
   osPermissions: Record<OSPermission, OSPermissionStatus>;
   setOSPermission: (perm: OSPermission, status: OSPermissionStatus) => void;
+  setOSPermissions: (updates: Partial<Record<OSPermission, OSPermissionStatus>>) => void;
 
   // #557: whether the onboarding wizard recorded a (still unconnected)
   // Google Workspace integration step.
@@ -513,6 +525,8 @@ export const useConfigStore = create<ConfigState>()(
           } as Record<OSPermission, OSPermissionStatus>,
           googleSetupPending: false,
           taskHistoryRetention: 20,
+          maxImagesPerMessage: 2,
+          cloudPrivacyConsent: false,
           floatingOverlay: { ...DEFAULT_FLOATING_OVERLAY_CONFIG },
           showMessagePerfChip: false,
           perfHudMode: 'off',
@@ -561,12 +575,30 @@ export const useConfigStore = create<ConfigState>()(
           },
         })),
       setOSPermission: (perm, status) =>
-        set((state) => ({
-          osPermissions: {
-            ...state.osPermissions,
-            [perm]: status,
-          },
-        })),
+        set((state) =>
+          state.osPermissions[perm] === status
+            ? state
+            : {
+                osPermissions: {
+                  ...state.osPermissions,
+                  [perm]: status,
+                },
+              }
+        ),
+      setOSPermissions: (updates) =>
+        set((state) => {
+          let next: Record<OSPermission, OSPermissionStatus> | null = null;
+          for (const perm of OS_PERMISSIONS) {
+            const status = updates[perm];
+            if (status !== undefined && state.osPermissions[perm] !== status) {
+              if (!next) {
+                next = { ...state.osPermissions };
+              }
+              next[perm] = status;
+            }
+          }
+          return next ? { osPermissions: next } : state;
+        }),
       setGoogleSetupPending: (val) => set({ googleSetupPending: val }),
       setTaskHistoryRetention: (limit: number) =>
         set({
