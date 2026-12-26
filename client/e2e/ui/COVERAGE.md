@@ -87,12 +87,18 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Gallery CRUD | `client/e2e/ui/specs/gallery.spec.ts` | Seeded images render in the grid, the viewer exposes prompt/model/dimensions/steps/seed, pinning survives a reload, deleting returns the empty state, and search filters then clears. Delete is driven through the store action because `Alert.alert` is a no-op on web; the confirm dialog stays an ADB-harness item. |
 | Liquid Decisions | `client/e2e/ui/specs/decisions.spec.ts` | The d1 workbench switches question types and execution targets, submitting a choice opens the consent dialog, cancelling updates the card to `Decision Cancelled` with Retry, Clear resets the empty state, and a completed d1 card seeded in chat opens the results screen. |
 
+## Chat & history surface specs (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
+| Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
+| Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
+
 ## Lifecycle specs (added 2026-12-22)
 
 Multi-step state lifecycles for settings, tasks, and the in-app browser, each runnable via `python vela_ci.py e2e`:
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Cloud provider key lifecycle | `client/e2e/ui/specs/settings-cloud-keys.spec.ts` | A bad key shows the inline `/models` 401 error; a good key lists models, stays masked (password field), and persists across reload; an empty key is not saved. |
 | Tasks run then delete | `client/e2e/ui/specs/tasks-run-now.spec.ts` | Run Now executes a task against the backend, records a terminal run row (completed/failed) shown in the card, banner, and history modal, and deleting the task leaves no run in progress. |
 | Browser quick links | `client/e2e/ui/specs/browser-quick-links.spec.ts` | A quick link URL is saved and restored after reload, the URL bar follows URL-bar navigation (with scheme normalization), and Back/Forward enabled state follows the history flags. |
