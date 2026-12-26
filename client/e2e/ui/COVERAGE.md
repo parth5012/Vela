@@ -66,6 +66,26 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
+| Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
+| Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
+| Browser history | `client/e2e/ui/specs/browser-history.spec.ts` | URL-bar navigation updates browser state; the back control matches history availability (real WebView history is ADB-harness). |
+| Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
+| Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
+| Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
+| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
+| Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
+| Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
+| Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
+
+## Secondary-screen specs (added 2026-12-22)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Populated Journal | `client/e2e/ui/specs/journal.spec.ts` | Check-ins created through `/api/checkins` render their date/win/carrying/note details, pattern cards come from the summary endpoint, a same-day save replaces the row, and entries survive a full reload. The Journal screen has no separate detail route and the backend has no check-in delete endpoint, so those are not asserted. |
+| Gallery CRUD | `client/e2e/ui/specs/gallery.spec.ts` | Seeded images render in the grid, the viewer exposes prompt/model/dimensions/steps/seed, pinning survives a reload, deleting returns the empty state, and search filters then clears. Delete is driven through the store action because `Alert.alert` is a no-op on web; the confirm dialog stays an ADB-harness item. |
+| Liquid Decisions | `client/e2e/ui/specs/decisions.spec.ts` | The d1 workbench switches question types and execution targets, submitting a choice opens the consent dialog, cancelling updates the card to `Decision Cancelled` with Retry, Clear resets the empty state, and a completed d1 card seeded in chat opens the results screen. |
 
 ## Lifecycle specs (added 2026-12-22)
 
