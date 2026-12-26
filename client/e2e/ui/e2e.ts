@@ -393,13 +393,6 @@ export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
   }, id);
 }
 
-/** App URL that seeds the client and points it at this run's E2E backend port. */
-export function appUrl(seed?: string): string {
-  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
-  if (seed) params.set('e2e_seed', seed);
-  return `/?${params.toString()}`;
-}
-
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {
   return page.evaluate((d) => {
     const api = window.__VELA_E2E__;
