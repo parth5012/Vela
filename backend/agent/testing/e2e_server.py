@@ -338,13 +338,32 @@ _FIXTURE_REGISTRY: dict[str, Any] = {
 
 def _build_router():
     """Build the test-only control-channel router (``/_e2e/*``)."""
-    from fastapi import APIRouter, HTTPException
+    from fastapi import APIRouter, Header, HTTPException
 
     router = APIRouter(prefix="/_e2e", tags=["e2e"])
 
     @router.get("/health")
     def e2e_health() -> dict[str, bool]:
         return {"ok": True}
+
+    @router.get("/provider/models")
+    def e2e_provider_models(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """OpenAI-compatible ``/models`` stub for cloud-provider key specs.
+
+        The provider settings screen fetches ``<baseUrl>/models`` with the key
+        entered by the user. Pointing the custom provider's base URL at
+        ``<backend>/_e2e/provider`` lets a spec prove the real bad-key -> inline
+        error / good-key -> model list lifecycle over HTTP, without faking fetch.
+        """
+        if authorization != f"Bearer {E2E_API_KEY}":
+            raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+        return {
+            "object": "list",
+            "data": [
+                {"id": "e2e-fast-model", "object": "model"},
+                {"id": "e2e-deep-model", "object": "model"},
+            ],
+        }
 
     @router.post("/script")
     def e2e_script(payload: ScriptPayload) -> dict[str, Any]:
