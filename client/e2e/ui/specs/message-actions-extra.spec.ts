@@ -74,19 +74,19 @@ test.describe('Remaining message actions', () => {
 
   test('response info reports the model, word and character counts', async ({ page }) => {
     await openMessageOptions(page);
+    let infoText = '';
+    page.once('dialog', async (dialog) => {
+      infoText = dialog.message();
+      await dialog.accept();
+    });
     await page.getByLabel('Response Info').click();
 
-    await expect
-      .poll(async () => (await recordedAlerts(page)).map((alert) => alert.title))
-      .toContain('Response Metadata');
-
-    const info = (await recordedAlerts(page)).find(
-      (alert) => alert.title === 'Response Metadata',
-    );
+    // Web uses window.alert (see useMessageActions.ts), so capture the native dialog.
+    await expect.poll(() => infoText).toContain('Response Metadata');
     // 10 whitespace-separated tokens, 46 characters in ASSISTANT_REPLY.
-    expect(info?.message).toContain('Words: 10');
-    expect(info?.message).toContain(`Characters: ${ASSISTANT_REPLY.length}`);
-    expect(info?.message).toMatch(/Model: .+/);
+    expect(infoText).toContain('Words: 10');
+    expect(infoText).toContain(`Characters: ${ASSISTANT_REPLY.length}`);
+    expect(infoText).toMatch(/Model: .+/);
     await expect(page.getByText('Message Options')).not.toBeVisible();
   });
 
