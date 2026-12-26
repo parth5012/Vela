@@ -25,24 +25,11 @@ export interface BubbleFooterProps {
   showPerfChip?: boolean;
 }
 
-export default function BubbleFooter({
-  messageId,
-  createdAt,
-  isUser,
-  isStreaming = false,
-  inViewport = true,
-  aurora,
-  colors,
-  sizes,
-  showPerfChip,
-}: BubbleFooterProps) {
-  const formatted = useMemo(() => formatTimestamp(createdAt), [createdAt]);
-  const showDot = Boolean(isStreaming && !isUser && formatted !== null && inViewport);
+function StreamingPulseDot({ color }: { color: string }) {
   const pulse = useRef(new Animated.Value(0.4)).current;
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    if (!showDot) return;
     if (reducedMotion) {
       pulse.setValue(0.8);
       return;
@@ -65,8 +52,29 @@ export default function BubbleFooter({
     );
     loop.start();
     return () => loop.stop();
-  }, [showDot, pulse, reducedMotion]);
+  }, [pulse, reducedMotion]);
 
+  return (
+    <Animated.View
+      testID="bubble-footer-streaming-dot"
+      style={[styles.dot, { backgroundColor: color, opacity: pulse }]}
+    />
+  );
+}
+
+export default function BubbleFooter({
+  messageId,
+  createdAt,
+  isUser,
+  isStreaming = false,
+  inViewport = true,
+  aurora,
+  colors,
+  sizes,
+  showPerfChip,
+}: BubbleFooterProps) {
+  const formatted = useMemo(() => formatTimestamp(createdAt), [createdAt]);
+  const showDot = Boolean(isStreaming && !isUser && formatted !== null && inViewport);
   const canMountPerfChip = Boolean(!isUser && !isStreaming && messageId && showPerfChip !== false);
   if (formatted === null && !showDot && !canMountPerfChip) return null;
 
@@ -75,12 +83,7 @@ export default function BubbleFooter({
       {canMountPerfChip ? (
         <MessageMetricsChip messageId={messageId} colors={colors} sizes={sizes} />
       ) : null}
-      {showDot && (
-        <Animated.View
-          testID="bubble-footer-streaming-dot"
-          style={[styles.dot, { backgroundColor: aurora.acc1, opacity: pulse }]}
-        />
-      )}
+      {showDot ? <StreamingPulseDot color={aurora.acc1} /> : null}
       {formatted !== null ? (
         <Text
           accessibilityLabel={`Sent at ${formatted}`}

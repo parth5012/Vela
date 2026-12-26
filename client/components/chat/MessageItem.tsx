@@ -7,7 +7,7 @@ import ImageAttachmentView from './ImageAttachmentView';
 import { ImageGenerationCard } from './ImageGenerationCard';
 import type { Message } from '../../types/chat';
 import { useActiveStreamStore } from '../../store/useActiveStreamStore';
-import type { ThemeName } from '../../utils/theme';
+import type { FontSizes, ThemeColors, ThemeName } from '../../utils/theme';
 import { FONT_SIZES } from '../../utils/theme';
 import { DEFAULT_ELEVATION } from '../../utils/elevation';
 
@@ -42,6 +42,110 @@ export interface MessageItemProps {
  * viewport buffer (`inViewport === false`), unmounts expensive RichText AST trees
  * and WebViews, releasing PSS heap allocations.
  */
+interface AssistantBubbleBodyProps {
+  content: string;
+  colors: ThemeColors;
+  theme?: ThemeName;
+  sizes: FontSizes;
+  accentHex: string;
+  showRaw: boolean;
+  inViewport: boolean;
+  isStreaming: boolean;
+  onCopyText?: (text: string) => void;
+}
+
+function AssistantBubbleBody({
+  content,
+  colors,
+  theme,
+  sizes,
+  accentHex,
+  showRaw,
+  inViewport,
+  isStreaming,
+  onCopyText,
+}: AssistantBubbleBodyProps) {
+  if (showRaw) {
+    return (
+      <Text
+        style={[
+          styles.rawText,
+          // Monospace deliberately skips the scale's tracking — sample
+          // code stays uniformly spaced.
+          { color: colors.text, fontSize: sizes.text, lineHeight: sizes.lineHeight },
+        ]}
+      >
+        {content}
+      </Text>
+    );
+  }
+  if (!inViewport) {
+    return (
+      // Lightweight virtualization: off-screen cell unmounts rich AST parser
+      <Text
+        testID="message-ast-unmounted"
+        numberOfLines={4}
+        style={[
+          styles.virtualizedText,
+          {
+            color: colors.textMuted,
+            fontSize: sizes.text,
+            lineHeight: sizes.lineHeight,
+            letterSpacing: sizes.letterSpacing,
+          },
+        ]}
+      >
+        {content}
+      </Text>
+    );
+  }
+  return (
+    <RichText
+      content={content || '…'}
+      colors={colors}
+      theme={theme}
+      sizes={sizes}
+      accentHex={accentHex}
+      onCopyText={onCopyText}
+      isStreaming={isStreaming}
+    />
+  );
+}
+
+interface StreamingBubbleContentProps extends Omit<AssistantBubbleBodyProps, 'content' | 'isStreaming'> {
+  messageId: string;
+  fallbackContent: string;
+}
+
+function StreamingBubbleContent({
+  messageId,
+  fallbackContent,
+  colors,
+  theme,
+  sizes,
+  accentHex,
+  showRaw,
+  inViewport,
+  onCopyText,
+}: StreamingBubbleContentProps) {
+  const streamingText = useActiveStreamStore((s) =>
+    s.streamingMessageId === messageId ? s.streamingText : ''
+  );
+  return (
+    <AssistantBubbleBody
+      content={streamingText || fallbackContent}
+      colors={colors}
+      theme={theme}
+      sizes={sizes}
+      accentHex={accentHex}
+      showRaw={showRaw}
+      inViewport={inViewport}
+      isStreaming
+      onCopyText={onCopyText}
+    />
+  );
+}
+
 function MessageItemBase({
   message,
   isUser,
@@ -66,11 +170,6 @@ function MessageItemBase({
   testID,
   showPerfChip,
 }: MessageItemProps) {
-  const streamingText = useActiveStreamStore((s) =>
-    isStreaming && s.streamingMessageId === message.id ? s.streamingText : ''
-  );
-  const effectiveContent = isStreaming && streamingText ? streamingText : message.content;
-
   return (
     <View
       testID={testID || `message-item-${message.id}`}
@@ -132,45 +231,7 @@ function MessageItemBase({
             >
               {message.content}
             </Text>
-          ) : showRaw ? (
-            <Text
-              style={[
-                styles.rawText,
-                // Monospace deliberately skips the scale's tracking — sample
-                // code stays uniformly spaced.
-                { color: colors.text, fontSize: sizes.text, lineHeight: sizes.lineHeight },
-              ]}
-            >
-              {effectiveContent}
-            </Text>
-          ) : !inViewport ? (
-            // Lightweight virtualization: off-screen cell unmounts rich AST parser
-            <Text
-              testID="message-ast-unmounted"
-              numberOfLines={4}
-              style={[
-                styles.virtualizedText,
-                {
-                  color: colors.textMuted,
-                  fontSize: sizes.text,
-                  lineHeight: sizes.lineHeight,
-                  letterSpacing: sizes.letterSpacing,
-                },
-              ]}
-            >
-              {effectiveContent}
-            </Text>
-          ) : bubbleContent.length === 0 ? (
-            <RichText
-              content={effectiveContent || '…'}
-              colors={colors}
-              theme={theme}
-              sizes={sizes}
-              accentHex={accentHex}
-              onCopyText={onCopyText}
-              isStreaming={isStreaming}
-            />
-          ) : (
+          ) : bubbleContent.length > 0 && !showRaw && inViewport ? (
             <View style={{ gap: 8 }}>
               {bubbleContent.map((segment, idx) => {
                 if (segment.type === 'text') {
@@ -190,6 +251,30 @@ function MessageItemBase({
                 return renderSegment ? renderSegment(segment, idx) : null;
               })}
             </View>
+          ) : isStreaming ? (
+            <StreamingBubbleContent
+              messageId={message.id}
+              fallbackContent={message.content}
+              colors={colors}
+              theme={theme}
+              sizes={sizes}
+              accentHex={accentHex}
+              showRaw={showRaw}
+              inViewport={inViewport}
+              onCopyText={onCopyText}
+            />
+          ) : (
+            <AssistantBubbleBody
+              content={message.content}
+              colors={colors}
+              theme={theme}
+              sizes={sizes}
+              accentHex={accentHex}
+              showRaw={showRaw}
+              inViewport={inViewport}
+              isStreaming={false}
+              onCopyText={onCopyText}
+            />
           )}
 
           {message.attachments && message.attachments.length > 0 && (
