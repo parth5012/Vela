@@ -100,6 +100,9 @@ export interface VelaE2EApi {
   getOfflineState(): any;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
+  seedGallery(images?: any[], clearFirst?: boolean): Promise<any>;
+  getGalleryState(): any;
+  deleteGalleryImage(id: string): Promise<any>;
   getMetricsState(): E2EMetricsState;
   getPersistedTurnMetrics(limit?: number): Promise<ChatTurnMetrics[]>;
   resetMetrics(): Promise<void>;
@@ -364,6 +367,37 @@ export async function seedSafety(page: Page, safety?: any): Promise<any> {
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.seedSafety(s);
   }, safety);
+}
+
+export async function galleryState(page: Page): Promise<any> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getGalleryState();
+  });
+}
+
+export async function seedGallery(page: Page, imagesList?: any[], clearFirst?: boolean): Promise<any> {
+  return page.evaluate(async ({ list, clear }) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.seedGallery(list, clear);
+  }, { list: imagesList, clear: clearFirst });
+}
+
+export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
+  return page.evaluate(async (imageId) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.deleteGalleryImage(imageId);
+  }, id);
+}
+
+/** App URL that seeds the client and points it at this run's E2E backend port. */
+export function appUrl(seed?: string): string {
+  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
+  if (seed) params.set('e2e_seed', seed);
+  return `/?${params.toString()}`;
 }
 
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {

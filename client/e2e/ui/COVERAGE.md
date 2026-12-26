@@ -66,13 +66,39 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
+| Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
+| Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
+| Browser history | `client/e2e/ui/specs/browser-history.spec.ts` | URL-bar navigation updates browser state; the back control matches history availability (real WebView history is ADB-harness). |
+| Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
+| Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
+| Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
+| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
+| Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
+| Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
+| Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
+
+## Secondary-screen specs (added 2026-12-22)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Populated Journal | `client/e2e/ui/specs/journal.spec.ts` | Check-ins created through `/api/checkins` render their date/win/carrying/note details, pattern cards come from the summary endpoint, a same-day save replaces the row, and entries survive a full reload. The Journal screen has no separate detail route and the backend has no check-in delete endpoint, so those are not asserted. |
+| Gallery CRUD | `client/e2e/ui/specs/gallery.spec.ts` | Seeded images render in the grid, the viewer exposes prompt/model/dimensions/steps/seed, pinning survives a reload, deleting returns the empty state, and search filters then clears. Delete is driven through the store action because `Alert.alert` is a no-op on web; the confirm dialog stays an ADB-harness item. |
+| Liquid Decisions | `client/e2e/ui/specs/decisions.spec.ts` | The d1 workbench switches question types and execution targets, submitting a choice opens the consent dialog, cancelling updates the card to `Decision Cancelled` with Retry, Clear resets the empty state, and a completed d1 card seeded in chat opens the results screen. |
+
+## Chat & history surface specs (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
+| Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
+| Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
 
 ## Lifecycle specs (added 2026-12-22)
 
 Multi-step state lifecycles for settings, tasks, and the in-app browser, each runnable via `python vela_ci.py e2e`:
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Cloud provider key lifecycle | `client/e2e/ui/specs/settings-cloud-keys.spec.ts` | A bad key shows the inline `/models` 401 error; a good key lists models, stays masked (password field), and persists across reload; an empty key is not saved. |
 | Tasks run then delete | `client/e2e/ui/specs/tasks-run-now.spec.ts` | Run Now executes a task against the backend, records a terminal run row (completed/failed) shown in the card, banner, and history modal, and deleting the task leaves no run in progress. |
 | Browser quick links | `client/e2e/ui/specs/browser-quick-links.spec.ts` | A quick link URL is saved and restored after reload, the URL bar follows URL-bar navigation (with scheme normalization), and Back/Forward enabled state follows the history flags. |
@@ -108,6 +134,9 @@ The `reduced motion: message options opens settled` and `reduced motion: setup c
 | Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
 | Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
 | Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
+| Omni live session UI | `client/e2e/ui/specs/omni-session.spec.ts` | Connecting state with Send disabled, unreachable backend error state, live `/ws/omni` connected session with real scripted FakeProvider transcript streaming, server-confirmed interrupt, mute/unmute toggle, and clean exit back to chat. Native mic capture, PCM streaming, camera keyframes, and audio playback remain ADB-lane-only. |
+| Messaging settings validation & plugin starters | `client/e2e/ui/specs/messaging-settings-edge.spec.ts` | Blocks empty/whitespace starter submissions, adds a custom starter with explicit agent selection persisting across reload and rendering on the chat welcome screen, displays installed backend plugin starters, and exercises dismiss + accept on the web `window.confirm` removal dialog. Native `Alert.alert` dialogs for incomplete form validation and custom starter removal remain ADB-lane-only. |
+| Device Agent safety modals & persistence | `client/e2e/ui/specs/device-agent-modals.spec.ts` | Accessibility Service setup modal step transitions and dismiss reset; Screen Mirror simulated fallback, password masking, node inspection, and refresh; dual-trigger kill switch via floating STOP button, latch/reset flow, and ephemeral session history inspect/clear; Auto/Ask/Blocked tier changes persisting across reload; web sideload/overlay fallback guidance. Real Accessibility, Shizuku, hardware volume-key abort, and JNI execution remain ADB-lane-only. |
 
 ## Backlog coverage specs (added 2026-12-23)
 
