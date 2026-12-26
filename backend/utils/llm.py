@@ -1,19 +1,45 @@
+import importlib
 import os
 
-from langchain_cohere import ChatCohere
-from langchain_community.embeddings import JinaEmbeddings
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
-from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
-from langchain_groq import ChatGroq
-from langchain_openai import ChatOpenAI
-from langchain_openrouter import ChatOpenRouter
-from langchain_voyageai import VoyageAIEmbeddings
 
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("llm_fallback")
+
+# Optional provider SDK classes are resolved lazily inside get_llm() /
+# get_embeddings() so importing utils.llm does not pull heavy provider clients.
+# Module-level None placeholders keep unittest.mock.patch("utils.llm.<Class>")
+# working without eagerly importing the SDK.
+ChatCohere = None
+ChatGoogleGenerativeAI = None
+ChatGroq = None
+ChatOpenAI = None
+ChatOpenRouter = None
+GoogleGenerativeAIEmbeddings = None
+JinaEmbeddings = None
+VoyageAIEmbeddings = None
+
+_PROVIDER_MODULES: dict[str, str] = {
+    "ChatCohere": "langchain_cohere",
+    "ChatGoogleGenerativeAI": "langchain_google_genai",
+    "ChatGroq": "langchain_groq",
+    "ChatOpenAI": "langchain_openai",
+    "ChatOpenRouter": "langchain_openrouter",
+    "GoogleGenerativeAIEmbeddings": "langchain_google_genai",
+    "JinaEmbeddings": "langchain_community.embeddings",
+    "VoyageAIEmbeddings": "langchain_voyageai",
+}
+
+
+def _resolve_provider(name: str):
+    provider = globals()[name]
+    if provider is None:
+        provider = getattr(importlib.import_module(_PROVIDER_MODULES[name]), name)
+        globals()[name] = provider
+    return provider
 
 # Re-exported here so embedding producers and the pgvector schema share one
 # width. All providers below (primary Gemini + Voyage/Jina fallbacks) are
@@ -131,7 +157,7 @@ def get_llm():
         return _LLM_CACHE[1]
 
     google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
-    primary_llm = ChatGoogleGenerativeAI(
+    primary_llm = _resolve_provider("ChatGoogleGenerativeAI")(
         model="gemini-2.5-flash",
         google_api_key=google_api_key,
         callbacks=[FallbackLoggingHandler()],
@@ -143,7 +169,7 @@ def get_llm():
     groq_api_key = config.get(env_keys.GROQ_API_KEY, "")
     if groq_api_key and not groq_api_key.startswith("your_"):
         fallbacks.append(
-            ChatGroq(
+            _resolve_provider("ChatGroq")(
                 model="openai/gpt-oss-120b",
                 groq_api_key=groq_api_key,
                 callbacks=[FallbackLoggingHandler()],
@@ -154,7 +180,7 @@ def get_llm():
     openrouter_api_key = config.get(env_keys.OPENROUTER_API_KEY, "")
     if openrouter_api_key and not openrouter_api_key.startswith("your_"):
         fallbacks.append(
-            ChatOpenRouter(
+            _resolve_provider("ChatOpenRouter")(
                 # model="anthropic/claude-sonnet-5",
                 model="nvidia/nemotron-3-ultra-550b-a55b:free",
                 api_key=openrouter_api_key,
@@ -167,7 +193,7 @@ def get_llm():
     cohere_api_key = config.get(env_keys.COHERE_API_KEY, "")
     if cohere_api_key and not cohere_api_key.startswith("your_"):
         fallbacks.append(
-            ChatCohere(
+            _resolve_provider("ChatCohere")(
                 # model="command-r-plus",
                 model="command-a-03-2025",
                 cohere_api_key=cohere_api_key,
@@ -179,7 +205,7 @@ def get_llm():
     liquid_api_key = config.get(env_keys.LIQUID_API_KEY, "")
     if liquid_api_key and not liquid_api_key.startswith("your_"):
         fallbacks.append(
-            ChatOpenAI(
+            _resolve_provider("ChatOpenAI")(
                 model=config.get(env_keys.LIQUID_MODEL, "lfm-d1"),
                 api_key=liquid_api_key,
                 base_url=config.get(env_keys.LIQUID_BASE_URL, "https://api.liquid.ai/v1"),
@@ -212,7 +238,7 @@ def get_embeddings():
         return _EMBEDDINGS_CACHE[1]
 
     google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
-    primary_emb = GoogleGenerativeAIEmbeddings(
+    primary_emb = _resolve_provider("GoogleGenerativeAIEmbeddings")(
         model="models/gemini-embedding-2",
         api_key=google_api_key,
         output_dimensionality=EMBEDDING_DIMENSIONS,
@@ -223,7 +249,7 @@ def get_embeddings():
     voyage_api_key = config.get(env_keys.VOYAGE_API_KEY, "")
     if voyage_api_key and not voyage_api_key.startswith("your_"):
         embeddings_list.append(
-            VoyageAIEmbeddings(
+            _resolve_provider("VoyageAIEmbeddings")(
                 model="voyage-3", api_key=voyage_api_key, output_dimension=EMBEDDING_DIMENSIONS
             )
         )
@@ -231,7 +257,7 @@ def get_embeddings():
     jina_api_key = config.get(env_keys.JINA_API_KEY, "")
     if jina_api_key and not jina_api_key.startswith("your_"):
         embeddings_list.append(
-            JinaEmbeddings(
+            _resolve_provider("JinaEmbeddings")(
                 model="jina-embeddings-v3",
                 jina_api_key=jina_api_key,
                 model_kwargs={"dimensions": EMBEDDING_DIMENSIONS},

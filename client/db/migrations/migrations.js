@@ -12,6 +12,7 @@ import m0007 from './0007_agents_and_thread_agent.sql';
 import m0008 from './0008_task_connection_mode.sql';
 import m0009 from './0009_executed_tool_marks.sql';
 import m0010 from './0010_installed_plugins.sql';
+import m0011 from './0011_message_metrics.sql';
 
 export default {
   journal,
@@ -27,6 +28,7 @@ export default {
     m0008,
     m0009,
     m0010,
+    m0011,
   },
 };
   

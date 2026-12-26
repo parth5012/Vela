@@ -30,6 +30,7 @@ export interface MemoryDbModule {
 export function createMemoryDbClientModule(): MemoryDbModule {
   const sqlite = new DatabaseSync(':memory:');
   applyMigrations(sqlite);
+  sqlite.exec('PRAGMA foreign_keys = ON;');
 
   const columnNames = (stmt: any): string[] => {
     try {

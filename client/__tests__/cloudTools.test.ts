@@ -204,7 +204,7 @@ describe('cloudTools', () => {
     const onToolCall = jest.fn()
     const onToolResult = jest.fn()
 
-    const tools = buildVercelCloudTools({}, { executeDevice, evaluateSafety }, { onToolCall, onToolResult })
+    const tools = await buildVercelCloudTools({}, { executeDevice, evaluateSafety }, { onToolCall, onToolResult })
     expect(tools.device_tap).toBeDefined()
     expect(tools.device_tap.description).toContain('Taps an element')
 
