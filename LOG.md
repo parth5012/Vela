@@ -278,3 +278,11 @@ Each entry:
 - Measured after: same hydration profile 103 ms / 0 AsyncStorage writes (the final snapshot is coalesced by slice 1).
 - Verification: `chatFeed` + `chatRepository` 39/39; related suites green; `npx tsc --noEmit` clean; eslint 0 errors on changed files.
 - Council: same round as slice 1 (DeepSeek V4.1 Flash Free 6/10, HY4 Flash Free 7/10) asked for the streaming guard, `activeThreadId` preservation, persist `version`/`migrate` preservation and identity tests; all addressed.
+
+## 2026-12-23 — E2E coverage: settings hub, tool consent, OAuth callback (branch t3/e2e-swarm-hub-consent-oauth)
+- Status: Review. Added three backlog specs (B15, B13, B08) and updated `client/e2e/ui/COVERAGE.md`.
+- `settings-hub.spec.ts`: every hub row (22 rows / 9 groups, duplicates included) is opened from the hub, its visible target title asserted, and the hub reached again (in-app Back, gallery's Back to chat + reopen, replay Close). Existing stack screens stay mounted hidden, so title/hub assertions filter to visible matches.
+- `tool-consent.spec.ts`: a scripted `device_setting_put` backend turn raises the high-risk Safety Authorization card; Deny Once stores an error tool result in the agent loop; a second call with Allow Once stores the labelled web mock result. Extra: the microphone `PermissionRequestCard` is denied on hold-to-speak.
+- `oauth-callback.spec.ts`: success verdict + account + persisted `backendConnected` after real `/oauth/token` storage; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error and Try again is a no-op. Tokens are revoked through the real API for isolation.
+- App fix: the device-tool consent effect read only `useChatStore` content, but WF-455 diverts streamed tokens to `useActiveStreamStore` until the turn lands, so `<call:device_*>` tags never reached the safety dialog while streaming (the tool just timed out). The effect now prefers the live overlay text for the last assistant message.
+- Verification: `settings-hub.spec.ts` 9/9, `tool-consent.spec.ts` 2/2, `oauth-callback.spec.ts` 4/4 on both assigned ports (8241/8242) and default ports; neighbouring `chat`, `chat-edge`, `safety-tier-badges` 9/9 on default ports; `npx tsc --noEmit` clean; `python vela_ci.py ci --stack client` green (arch, eslint, tsc, jest, jest-coverage).

@@ -72,6 +72,7 @@ export interface VelaE2EApi {
   goTo(path: string): void;
   seedTasks(tasksList?: any[], clearFirst?: boolean): Promise<any>;
   getTasksState(): Promise<any>;
+  getTaskRunsState(): Promise<any>;
   seedExecution(task?: any, execution?: any): Promise<void>;
   seedSettings(settings: any): ConfigState;
   seedThreads(threadsList: any[], clearFirst?: boolean): any;
@@ -226,6 +227,20 @@ export async function tasksState(page: Page): Promise<any> {
     const api = window.__VELA_E2E__;
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.getTasksState();
+  });
+}
+
+export interface TaskRunsState {
+  runs: Array<{ id: string; task_id: string; status: 'running' | 'completed' | 'failed'; started_at: number; completed_at: number | null; output: string | null }>;
+  count: number;
+  runningCount: number;
+}
+
+export async function taskRunsState(page: Page): Promise<TaskRunsState> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getTaskRunsState();
   });
 }
 
