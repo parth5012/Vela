@@ -11,6 +11,9 @@ import {
   getE2ERawDb,
 } from './e2eAdapter';
 import { isE2EEnabled } from '../utils/e2eConfig';
+import { record } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { nowMs } from '../utils/monotonicClock';
 
 export { isE2E, resetE2EDatabase };
 
@@ -24,6 +27,7 @@ export function configurePragmas(sqliteDb: any): void {
     sqliteDb.execSync('PRAGMA journal_mode = WAL;');
     sqliteDb.execSync('PRAGMA busy_timeout = 5000;');
     sqliteDb.execSync('PRAGMA synchronous = NORMAL;');
+    sqliteDb.execSync('PRAGMA foreign_keys = ON;');
   }
 }
 
@@ -69,8 +73,13 @@ export function initializeDatabase(): Promise<void> {
       return initPromise;
     }
     initPromise = (async () => {
+      const startAt = nowMs();
       await initE2EDatabase();
-    })();
+      record(METRIC_NAMES.STORAGE_MIGRATION_DURATION_MS, Math.max(0, nowMs() - startAt));
+    })().catch((error) => {
+      initPromise = null;
+      throw error;
+    });
     return initPromise;
   }
 
@@ -84,9 +93,11 @@ export function initializeDatabase(): Promise<void> {
   }
 
   initPromise = (async () => {
+    const startAt = nowMs();
     try {
       const sanitized = getSanitizedMigrations(migrations);
       await migrate(dbInstance, sanitized);
+      record(METRIC_NAMES.STORAGE_MIGRATION_DURATION_MS, Math.max(0, nowMs() - startAt));
       console.log('[Database] Migrations applied successfully.');
     } catch (error) {
       console.error('[Database] Migration error:', error);

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from plugins.manifest import AgentManifestEntry, PluginManifest
+from plugins.manifest import AgentManifestEntry, PluginManifest, SkillManifestEntry
 
 BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
+BUNDLED_SKILLS_PATH = Path(__file__).resolve().parent / "bundled_skills.json"
 
 EXCLUDED_PLUGIN_TOOLS: frozenset[str] = frozenset({"webview_browser"})
+EXCLUDED_SKILL_NAMES: frozenset[str] = frozenset({"Coding", "Research"})
 ALLOWED_PLUGIN_TOOLS: frozenset[str] = frozenset(
     {
         "calendar_create_event",
@@ -102,7 +107,7 @@ def validate_plugin_manifest(
     raw: dict[str, Any] | PluginManifest,
     allowed_tools: frozenset[str] = ALLOWED_PLUGIN_TOOLS,
 ) -> PluginManifest:
-    """Validate manifest structure, unique agent IDs, and allowed tool names."""
+    """Validate manifest structure, unique agent/skill IDs, allowed tools, and excluded stubs."""
     manifest = raw if isinstance(raw, PluginManifest) else PluginManifest.model_validate(raw)
     seen_ids: set[str] = set()
     for agent in manifest.agents:
@@ -111,7 +116,75 @@ def validate_plugin_manifest(
             raise ValueError(msg)
         seen_ids.add(agent.id)
         _validate_agent_tools(agent, allowed_tools)
+
+    seen_skill_names: set[str] = set()
+    for skill in manifest.skills:
+        if skill.name in EXCLUDED_SKILL_NAMES:
+            msg = f"Skill '{skill.name}' is an excluded stub in plugin manifests"
+            raise ValueError(msg)
+        if skill.name in seen_skill_names:
+            msg = f"Manifest contains duplicate skill name '{skill.name}' in plugin '{manifest.id}'"
+            raise ValueError(msg)
+        seen_skill_names.add(skill.name)
     return manifest
+
+
+def _run_skill_execute(skill: Any) -> Any:
+    coro = skill.execute({})
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def extract_skills_from_instances(skill_instances: Iterable[Any]) -> list[SkillManifestEntry]:
+    """Extract deterministic declarative SkillManifestEntry items from live skill instances."""
+    entries: list[SkillManifestEntry] = []
+    for skill in skill_instances:
+        skill_name = str(skill.name).strip()
+        if skill_name in EXCLUDED_SKILL_NAMES:
+            continue
+        raw_prompt = _run_skill_execute(skill)
+        if not isinstance(raw_prompt, str) or not raw_prompt.strip():
+            msg = f"Skill '{skill_name}' execute() returned empty prompt text"
+            raise ValueError(msg)
+        entries.append(
+            SkillManifestEntry(
+                name=skill_name,
+                description=str(skill.description).strip(),
+                prompt=raw_prompt.strip(),
+            )
+        )
+    return entries
+
+
+def build_skills_bundle(
+    version: str = "1.0.0",
+    skill_instances: Iterable[Any] | None = None,
+) -> PluginManifest:
+    """Build the bundled skills plugin manifest from bundled snapshot or explicit skill instances."""
+    if skill_instances is None:
+        raw = json.loads(BUNDLED_SKILLS_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    entries = extract_skills_from_instances(skill_instances)
+    return validate_plugin_manifest(
+        PluginManifest(
+            id="vela-skills",
+            version=version,
+            name="Vela Skills Pack",
+            description="Curated built-in workflow skills extracted from Vela's skills registry.",
+            author="Vela",
+            capabilities=["skills"],
+            permissions=[],
+            minAppVersion="1.0.0",
+            skills=entries,
+        )
+    )
 
 
 def build_personas_bundle(
