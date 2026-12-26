@@ -60,7 +60,12 @@ export function createThrottledPersistStorage<S>(
   return {
     getItem: async (name) => {
       const raw = await backing.getItem(name);
-      return raw ? (JSON.parse(raw) as StorageValue<S>) : null;
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as StorageValue<S>;
+      } catch {
+        return null;
+      }
     },
     setItem: (name, value) => {
       if (!isWriteAllowed()) return;
