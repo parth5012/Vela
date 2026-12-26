@@ -1,6 +1,7 @@
+from __future__ import annotations
+
 import asyncio
 
-import discord
 from langchain_core.messages import HumanMessage
 
 from agent.graph import graph
@@ -8,26 +9,51 @@ from db.database import PostgresDB
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
+discord = None
+
+
+def _get_discord():
+    global discord
+    if discord is None:
+        import discord as _discord
+
+        discord = _discord
+    return discord
+
 
 class DiscordGateway:
     def __init__(self, db: PostgresDB):
         self.logger = StructuredLogger("DiscordGateway")
         self.db = db
-        intents = discord.Intents.default()
-        intents.message_content = True
-        intents.messages = True
-        self.client = discord.Client(intents=intents)
-        self._register_handlers()
+        self._client = None
+
+    @property
+    def client(self):
+        return self._ensure_client()
+
+    @client.setter
+    def client(self, value):
+        self._client = value
+
+    def _ensure_client(self):
+        if self._client is None:
+            discord_mod = _get_discord()
+            intents = discord_mod.Intents.default()
+            intents.message_content = True
+            intents.messages = True
+            self._client = discord_mod.Client(intents=intents)
+            self._register_handlers()
+        return self._client
 
     def _register_handlers(self):
-        @self.client.event
+        @self._client.event
         async def on_ready():
-            self.logger.info("Discord Bot connected", bot_user=str(self.client.user))
+            self.logger.info("Discord Bot connected", bot_user=str(self._client.user))
 
-        @self.client.event
+        @self._client.event
         async def on_message(message: discord.Message):
             # Check if bot message or message from self
-            if message.author == self.client.user or (hasattr(message.author, "bot") and message.author.bot):
+            if message.author == self._client.user or (hasattr(message.author, "bot") and message.author.bot):
                 return
 
             self.logger.info("Received Discord message", channel_id=message.channel.id, author=str(message.author))
@@ -66,8 +92,10 @@ class DiscordGateway:
             self.logger.warning("DISCORD_BOT_TOKEN is not set or is mock. Discord gateway will not start.")
             return
         self.logger.info("Starting Discord bot client...")
-        await self.client.start(token)
+        await self._ensure_client().start(token)
 
     async def close(self):
+        if self._client is None:
+            return
         self.logger.info("Closing Discord bot client...")
-        await self.client.close()
+        await self._client.close()
