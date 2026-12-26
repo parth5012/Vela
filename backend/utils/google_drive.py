@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from utils import config, env_keys
-from utils.auth_gate import resolve_google_token_data
+from utils.auth_gate import _lazy_import, resolve_google_token_data
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
 
@@ -19,38 +19,6 @@ Credentials = None
 Request = None
 build = None
 MediaIoBaseUpload = None
-
-
-def _credentials_cls():
-    if Credentials is not None:
-        return Credentials
-    from google.oauth2.credentials import Credentials as google_credentials
-
-    return google_credentials
-
-
-def _request_cls():
-    if Request is not None:
-        return Request
-    from google.auth.transport.requests import Request as google_request
-
-    return google_request
-
-
-def _build_fn():
-    if build is not None:
-        return build
-    from googleapiclient.discovery import build as google_build
-
-    return google_build
-
-
-def _media_upload_cls():
-    if MediaIoBaseUpload is not None:
-        return MediaIoBaseUpload
-    from googleapiclient.http import MediaIoBaseUpload as media_upload
-
-    return media_upload
 
 logger = StructuredLogger("GoogleDriveHelper")
 
@@ -70,7 +38,7 @@ def get_google_credentials(conversation_id: str, db) -> GoogleCredentials | None
     if global_refresh_token and client_id and client_secret:
         logger.info("Using global Google refresh token from environment variables")
         try:
-            creds = _credentials_cls()(
+            creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
                 token=None,
                 refresh_token=global_refresh_token,
                 token_uri="https://oauth2.googleapis.com/token",
@@ -79,7 +47,7 @@ def get_google_credentials(conversation_id: str, db) -> GoogleCredentials | None
                 scopes=["https://www.googleapis.com/auth/drive.file"]
             )
             # Force refresh to populate access token
-            creds.refresh(_request_cls()())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             return creds
         except Exception as e:
             logger.error("Failed to authenticate with global refresh token", error=str(e))
@@ -102,7 +70,7 @@ def get_google_credentials(conversation_id: str, db) -> GoogleCredentials | None
 
     try:
         # Construct credentials object
-        creds = _credentials_cls()(
+        creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
             token=token_data.get("access_token"),
             refresh_token=token_data.get("refresh_token"),
             token_uri="https://oauth2.googleapis.com/token",
@@ -115,7 +83,7 @@ def get_google_credentials(conversation_id: str, db) -> GoogleCredentials | None
         # Check and refresh if token is expired
         if creds.expired and creds.refresh_token:
             logger.info("Google access token expired, refreshing...", conversation_id=conversation_id)
-            creds.refresh(_request_cls()())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             
             # Save updated credentials back to the Owner-scoped row
             updated_expiry = to_naive_utc(creds.expiry) if creds.expiry else None
@@ -146,7 +114,7 @@ def upload_to_google_drive(credentials: GoogleCredentials, file_name: str, file_
     """
     logger.info("Uploading file to Google Drive", file_name=file_name, mime_type=mime_type)
     try:
-        service = _build_fn()("drive", "v3", credentials=credentials)
+        service = _lazy_import(build, "googleapiclient.discovery", "build")("drive", "v3", credentials=credentials)
         
         # 1. Resolve folder_id
         global_folder_id = config.get(env_keys.GOOGLE_DRIVE_FOLDER_ID)
@@ -177,7 +145,7 @@ def upload_to_google_drive(credentials: GoogleCredentials, file_name: str, file_
             "name": file_name,
             "parents": [folder_id]
         }
-        media = _media_upload_cls()(io.BytesIO(file_bytes), mimetype=mime_type, resumable=True)
+        media = _lazy_import(MediaIoBaseUpload, "googleapiclient.http", "MediaIoBaseUpload")(io.BytesIO(file_bytes), mimetype=mime_type, resumable=True)
         uploaded_file = service.files().create(body=file_metadata, media_body=media, fields="id").execute()
         file_id = uploaded_file.get("id")
         logger.info("Successfully uploaded file to Google Drive", file_id=file_id)

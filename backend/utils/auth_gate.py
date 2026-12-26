@@ -7,6 +7,7 @@ to authenticate via the Vela client app.
 """
 from __future__ import annotations
 
+import importlib
 import os
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -25,28 +26,8 @@ Request = None
 build = None
 
 
-def _credentials_cls():
-    if Credentials is not None:
-        return Credentials
-    from google.oauth2.credentials import Credentials as google_credentials
-
-    return google_credentials
-
-
-def _request_cls():
-    if Request is not None:
-        return Request
-    from google.auth.transport.requests import Request as google_request
-
-    return google_request
-
-
-def _build_fn():
-    if build is not None:
-        return build
-    from googleapiclient.discovery import build as google_build
-
-    return google_build
+def _lazy_import(override, module_path: str, attr_name: str):
+    return override if override is not None else getattr(importlib.import_module(module_path), attr_name)
 
 logger = StructuredLogger("AuthGate")
 
@@ -117,7 +98,7 @@ def ensure_google_auth(
     expiry = _parse_expiry(token_data.get("expiry"))
 
     try:
-        creds = _credentials_cls()(
+        creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
             token=token_data.get("access_token"),
             refresh_token=token_data.get("refresh_token"),
             token_uri="https://oauth2.googleapis.com/token",
@@ -130,7 +111,7 @@ def ensure_google_auth(
         # 3. Auto-refresh expired credentials
         if creds.expired and creds.refresh_token:
             logger.info("Access token expired, refreshing", conversation_id=conversation_id)
-            creds.refresh(_request_cls()())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             _persist_tokens(db, creds, resolved_scopes)
             logger.info("Refreshed tokens persisted", conversation_id=conversation_id)
 
@@ -189,5 +170,5 @@ def get_authenticated_service(
     creds = ensure_google_auth(conversation_id, db)
     if creds is AUTH_REQUIRED:
         return None, _AUTH_MSG
-    service = _build_fn()(api_name, api_version, credentials=creds)
+    service = _lazy_import(build, "googleapiclient.discovery", "build")(api_name, api_version, credentials=creds)
     return service, None
