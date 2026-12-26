@@ -21,6 +21,15 @@ import {
 import { getCachedAgents } from '../db/agentRepository';
 import { uploadChatAttachment } from './chatAttachments';
 import { QUICK_CHAT_THREAD_ID } from './quickChatConstants';
+import { nowMs } from './monotonicClock';
+import { startTurn, type ChatEngine, type TurnCapture } from './chatTurnMetrics';
+import { getLoadedModelName, isUsingMockFallback } from './localLlm';
+
+type ExtendedTurnCapture = TurnCapture & {
+  setEngine?: (engine: ChatEngine) => void;
+  markError?: (cls: string) => void;
+  hasError?: () => boolean;
+};
 
 export { QUICK_CHAT_THREAD_ID };
 
@@ -78,6 +87,7 @@ export async function sendQuickChatMessage(
   }
 
   const effectiveContent = trimmed || (attachments && attachments.length > 0 ? (attachments[0].alt_text || `[Attached ${attachments.length} image(s)]`) : '');
+  const tapAt = nowMs();
   const userMsgId = generateUlid();
 
   const config = useConfigStore.getState();
@@ -127,6 +137,13 @@ export async function sendQuickChatMessage(
   saveMessage(threadId, userMessage).catch(() => {});
 
   if (connectionMode === 'server' && config.apiUrl && config.apiKey) {
+    const serverTurn = startTurn({
+      messageId: assistantMsgId,
+      threadId,
+      engine: 'server',
+      model: config.modelName || null,
+      tapAt,
+    });
     await runServerStream({
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
@@ -137,6 +154,7 @@ export async function sendQuickChatMessage(
       setAuthRequired: () => {},
       attachments: finalAttachments,
       cloudPrivacyConsent: config.cloudPrivacyConsent,
+      turn: serverTurn,
     });
     return;
   }
@@ -149,105 +167,179 @@ export async function sendQuickChatMessage(
     const agents = getCachedAgents();
     const activeAgent = agents.find((a) => a.id === thread.agent);
     const model = activeAgent?.model?.trim() || providerConfig?.model || 'gemini-1.5-flash';
-
-    await streamController.startStream(threadId, async (signal) => {
-      try {
-        const historySnapshot = useChatStore.getState().messages[threadId] || [];
-        const payloadMessages = historySnapshot
-          .filter((m) => m.id !== assistantMsgId)
-          .map((m) => ({
-            role: m.role,
-            content: m.content,
-          }));
-
-        if (attachments && attachments.length > 0 && payloadMessages.length > 0) {
-          payloadMessages[payloadMessages.length - 1].content += `\n[Image attachment: ${attachments.map((a) => a.alt_text || 'image').join(', ')}]`;
-        }
-
-        await streamCloudResponse({
-          provider,
-          apiKey,
-          model,
-          baseUrl,
-          messages: payloadMessages,
-          signal,
-          onToken: (token: string) => {
-            if (!signal.aborted) {
-              streamController.appendChunk(threadId, token);
-            }
-          },
-          onDone: () => {},
-          onError: (error) => {
-            if (signal.aborted) return;
-            streamController.appendChunk(
-              threadId,
-              `\n\n⚠️ **[${provider.toUpperCase()} Error]** ${error?.message || 'Cloud inference failed.'}`
-            );
-          },
-        });
-      } catch (err: unknown) {
-        if (signal.aborted) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        streamController.appendChunk(threadId, `\n\n⚠️ **Error:** ${msg || 'Streaming failed.'}`);
-      }
+    const cloudTurn = startTurn({
+      messageId: assistantMsgId,
+      threadId,
+      engine: 'cloud',
+      provider,
+      model,
+      tapAt,
     });
+
+    await streamController.startStream(
+      threadId,
+      async (signal) => {
+        try {
+          const historySnapshot = useChatStore.getState().messages[threadId] || [];
+          const payloadMessages = historySnapshot
+            .filter((m) => m.id !== assistantMsgId)
+            .map((m) => ({
+              role: m.role,
+              content: m.content,
+            }));
+
+          if (attachments && attachments.length > 0 && payloadMessages.length > 0) {
+            payloadMessages[payloadMessages.length - 1].content += `\n[Image attachment: ${attachments.map((a) => a.alt_text || 'image').join(', ')}]`;
+          }
+
+          await streamCloudResponse({
+            provider,
+            apiKey,
+            model,
+            baseUrl,
+            messages: payloadMessages,
+            signal,
+            turn: cloudTurn,
+            onToken: (token: string) => {
+              if (!signal.aborted) {
+                streamController.appendChunk(threadId, token);
+              }
+            },
+            onDone: () => {},
+            onError: (error) => {
+              if (signal.aborted) return;
+              const errClass = (error as { kind?: string } | undefined)?.kind || 'cloud_error';
+              const extTurn = cloudTurn as ExtendedTurnCapture;
+              if (!extTurn.hasError?.()) {
+                extTurn.markError?.(errClass);
+              }
+              streamController.markStreamError(threadId, errClass);
+              streamController.appendChunk(
+                threadId,
+                `\n\n⚠️ **[${provider.toUpperCase()} Error]** ${error?.message || 'Cloud inference failed.'}`
+              );
+            },
+          });
+        } catch (err: unknown) {
+          if (signal.aborted) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          const errClass =
+            (err as { kind?: string } | undefined)?.kind ||
+            (err instanceof Error ? err.name : 'cloud_error');
+          const extTurn = cloudTurn as ExtendedTurnCapture;
+          if (!extTurn.hasError?.()) {
+            extTurn.markError?.(errClass);
+          }
+          streamController.markStreamError(threadId, errClass);
+          streamController.appendChunk(threadId, `\n\n⚠️ **Error:** ${msg || 'Streaming failed.'}`);
+        }
+      },
+      { turn: cloudTurn }
+    );
     return;
   }
 
   if (connectionMode === 'local') {
-    await streamController.startStream(threadId, async (signal) => {
-      if (signal.aborted) return;
-      try {
-        if (!isLocalModelLoaded) {
-          try {
-            await initializeLocalModel();
-          } catch (initErr: unknown) {
-            if (signal.aborted) return;
-            const initMsg = initErr instanceof Error ? initErr.message : String(initErr);
+    const resolveLocalEngine = (): ChatEngine =>
+      isUsingMockFallback()
+        ? 'local-mock'
+        : (config.localModelName || '').toLowerCase().includes('needle')
+          ? 'local-needle'
+          : 'local-gguf';
+    const localTurn = startTurn({
+      messageId: assistantMsgId,
+      threadId,
+      engine: resolveLocalEngine(),
+      model: getLoadedModelName() || config.localModelName || null,
+      tapAt,
+    });
+    const extLocalTurn = localTurn as ExtendedTurnCapture;
+    await streamController.startStream(
+      threadId,
+      async (signal) => {
+        if (signal.aborted) return;
+        try {
+          if (!isLocalModelLoaded) {
+            try {
+              await initializeLocalModel();
+            } catch (initErr: unknown) {
+              if (signal.aborted) return;
+              const initMsg = initErr instanceof Error ? initErr.message : String(initErr);
+              extLocalTurn.markError?.('local_init_error');
+              streamController.markStreamError(threadId, 'local_init_error');
+              streamController.appendChunk(
+                threadId,
+                `\n\n⚠️ **Local Model Error:** ${initMsg || 'Local model is not loaded. Download and initialize it in Settings.'}`
+              );
+              return;
+            }
+          }
+          if (signal.aborted) return;
+          if (!isLocalModelLoaded) {
+            extLocalTurn.markError?.('local_not_loaded');
+            streamController.markStreamError(threadId, 'local_not_loaded');
             streamController.appendChunk(
               threadId,
-              `\n\n⚠️ **Local Model Error:** ${initMsg || 'Local model is not loaded. Download and initialize it in Settings.'}`
+              '\n\n⚠️ **Local Model Error:** Local model is not loaded. Please initialize a model in Settings.'
             );
             return;
           }
-        }
-        if (signal.aborted) return;
-        if (!isLocalModelLoaded) {
+
+          extLocalTurn.setEngine?.(resolveLocalEngine());
+          if (isUsingMockFallback()) {
+            localTurn.setSimulated(true);
+          }
+
+          const generator = streamLocalLlmResponse(
+            effectiveContent,
+            (token: string) => {
+              if (!signal.aborted) {
+                streamController.appendChunk(threadId, token);
+              }
+            },
+            signal,
+            { turn: localTurn }
+          );
+          for await (const _ of generator) {
+            if (signal.aborted) break;
+          }
+        } catch (err: unknown) {
+          if (signal.aborted) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          const errClass = err instanceof Error ? err.name : 'local_error';
+          if (!extLocalTurn.hasError?.()) {
+            extLocalTurn.markError?.(errClass);
+          }
+          streamController.markStreamError(threadId, errClass);
           streamController.appendChunk(
             threadId,
-            '\n\n⚠️ **Local Model Error:** Local model is not loaded. Please initialize a model in Settings.'
+            `\n\n⚠️ **Local Inference Error:** ${msg || 'Local inference failed.'}`
           );
-          return;
         }
-
-        const generator = streamLocalLlmResponse(
-          effectiveContent,
-          (token: string) => {
-            if (!signal.aborted) {
-              streamController.appendChunk(threadId, token);
-            }
-          },
-          signal
-        );
-        for await (const _ of generator) {
-          if (signal.aborted) break;
-        }
-      } catch (err: unknown) {
-        if (signal.aborted) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        streamController.appendChunk(
-          threadId,
-          `\n\n⚠️ **Local Inference Error:** ${msg || 'Local inference failed.'}`
-        );
-      }
-    });
+      },
+      { turn: localTurn }
+    );
     return;
   }
 
-  // Unconfigured fallback response
-  await streamController.startStream(threadId, async (signal) => {
-    if (signal.aborted) return;
-    const response = 'Vela Quick Chat is ready. Please configure your API key or connection in Settings to enable live assistant responses.';
-    streamController.appendChunk(threadId, response);
+  const fallbackTurn = startTurn({
+    messageId: assistantMsgId,
+    threadId,
+    engine: 'local-mock',
+    model: 'unconfigured',
+    tapAt,
+    isSimulated: true,
   });
+  await streamController.startStream(
+    threadId,
+    async (signal) => {
+      if (signal.aborted) return;
+      fallbackTurn.markRequestStart();
+      fallbackTurn.markFirstToken();
+      const response = 'Vela Quick Chat is ready. Please configure your API key or connection in Settings to enable live assistant responses.';
+      fallbackTurn.addChars(response.length);
+      streamController.appendChunk(threadId, response);
+    },
+    { turn: fallbackTurn }
+  );
 }

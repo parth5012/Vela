@@ -1,4 +1,7 @@
 import { useRef, useEffect } from 'react';
+import { record } from './metrics';
+import { METRIC_NAMES } from './metricsCatalog';
+import { nowMs } from './monotonicClock';
 
 export interface MetricStats {
   count: number;
@@ -14,10 +17,10 @@ export interface MetricStats {
 export type PerfSummary = Record<string, MetricStats>;
 
 const RING_BUFFER_SIZE = 1024;
+export const MAX_RECORDED_METRIC_ENTRIES = 1000;
 const MAX_METRIC_VALUES = 4096;
 
 class PerfTracker {
-  // Pre-allocated typed arrays for zero-allocation telemetry during streaming
   private timestamps: Float64Array = new Float64Array(RING_BUFFER_SIZE);
   private markIds: Int32Array = new Int32Array(RING_BUFFER_SIZE);
   private head: number = 0;
@@ -40,7 +43,7 @@ class PerfTracker {
   }
 
   public mark(name: string): number {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const now = nowMs();
     const id = this.getOrAssignId(name);
 
     const slot = this.head;
@@ -76,7 +79,7 @@ class PerfTracker {
       }
       endTime = recordedEnd;
     } else {
-      endTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      endTime = nowMs();
     }
 
     const duration = Math.max(0, endTime - startTime);
@@ -94,43 +97,46 @@ class PerfTracker {
       entry.values = entry.values.slice(-MAX_METRIC_VALUES / 2);
     }
     entry.values.push(value);
+    while (entry.values.length > MAX_RECORDED_METRIC_ENTRIES) {
+      entry.values.shift();
+    }
   }
 
   public measureMarkdownParse<T>(_content: string, parseFn: () => T): T {
     const hasHrtime = typeof process !== 'undefined' && typeof process.hrtime?.bigint === 'function';
-    const start = hasHrtime
-      ? process.hrtime.bigint()
-      : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    if (hasHrtime) {
+      const start = process.hrtime.bigint();
+      const result = parseFn();
+      const duration = Math.max(0, Number(process.hrtime.bigint() - start) / 1_000_000);
+      this.recordMetric('stream_total_parse_ms', duration, 'ms');
+      record(METRIC_NAMES.UI_MARKDOWN_PARSE_MS, duration);
+      return result;
+    }
+    const start = nowMs();
     const result = parseFn();
-    const duration = hasHrtime
-      ? Number(process.hrtime.bigint() - (start as bigint)) / 1_000_000
-      : ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - (start as number));
-    this.recordMetric('stream_total_parse_ms', Math.max(0, duration), 'ms');
+    const duration = Math.max(0, nowMs() - start);
+    this.recordMetric('stream_total_parse_ms', duration, 'ms');
+    record(METRIC_NAMES.UI_MARKDOWN_PARSE_MS, duration);
     return result;
   }
 
-  /**
-   * Returns current heap memory in MB if available in environment (e.g. Node/V8).
-   */
+  public isHeapMemorySupported(): boolean {
+    return typeof process !== 'undefined' && typeof process.memoryUsage === 'function';
+  }
+
   public getHeapMemoryMb(): number {
-    if (typeof process !== 'undefined' && typeof process.memoryUsage === 'function') {
+    if (this.isHeapMemorySupported()) {
       return Number((process.memoryUsage().heapUsed / (1024 * 1024)).toFixed(2));
     }
     return 0;
   }
 
-  /**
-   * Tracks current heap memory telemetry in MB (WF-427-05).
-   */
   public trackMemory(label: string = 'heap_used_mb'): number {
     const heapMb = this.getHeapMemoryMb();
     this.recordMetric(label, heapMb, 'mb');
     return heapMb;
   }
 
-  /**
-   * Measures session memory growth delta from an initial baseline snapshot (WF-427-05).
-   */
   public measureMemoryGrowth(startHeapMb: number, label: string = 'session_memory_growth_mb'): number {
     const currentHeapMb = this.getHeapMemoryMb();
     const growthMb = Math.max(0, Number((currentHeapMb - startHeapMb).toFixed(2)));
