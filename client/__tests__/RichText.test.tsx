@@ -311,4 +311,217 @@ describe('RichText component', () => {
       });
     }
   });
+
+  it('keeps completed prefix MarkdownBlock instances memoized while streaming trailing text', () => {
+    const p1 = 'First: **intro** with `code`.';
+    const p2 = 'Second: *details* about performance.';
+    const p3a = 'Third: streaming';
+    const p3b = 'Third: streaming more';
+    const p3c = 'Third: streaming more words!';
+
+    let tree: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<RichText content={p1} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p1]);
+    const rulesRef = mockMarkdownCalls[0].rules;
+    const styleRef = mockMarkdownCalls[0].style;
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p2]);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2}\n\n${p3a}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p3a]);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2}\n\n${p3b}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p3b]);
+    expect(mockMarkdownCalls[0].rules).toBe(rulesRef);
+    expect(mockMarkdownCalls[0].style).toBe(styleRef);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2}\n\n${p3c}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p3c]);
+
+    const renderedTexts = tree!.root
+      .findAll((node) => (node.type as unknown) === 'Text' && node.props.testID === 'markdown-mock')
+      .map((node) => node.props.children);
+    expect(renderedTexts).toEqual([p1, p2, p3c]);
+
+    act(() => {
+      tree.unmount();
+    });
+  });
+
+  it('bypasses Markdown for plain-text prefix blocks while streaming and settles unsplit', () => {
+    const p1 = 'First plain paragraph.';
+    const p2 = 'Second: **markdown** block';
+
+    let tree: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<RichText content={`${p1}\n\n${p2}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([p2]);
+    expect(tree!.root.findAllByType('Text' as any).some((n) => n.props.children === p1)).toBe(true);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2} updated`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([`${p2} updated`]);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${p1}\n\n${p2} updated`} isStreaming={false} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([`${p1}\n\n${p2} updated`]);
+
+    act(() => {
+      tree.unmount();
+    });
+  });
+
+  it('handles code fences, lists, blockquotes, tables, CRLF, and trailing blank lines safely while streaming', () => {
+    const heading = '### Summary';
+    const list = '- Item 1\n- Item 2';
+    const quote = '> Quote: note\n> second line';
+    const table = '| A | B |\n| - | - |\n| 1 | 2 |';
+    const tail = 'Final: **done**';
+    const crlfDoc = `${heading}\r\n\r\n${list}\r\n\r\n${quote}\r\n\r\n${table}\r\n\r\n${tail}\r\n\r\n`;
+
+    let tree: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<RichText content={crlfDoc} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([heading, list, quote, table, tail]);
+
+    mockMarkdownCalls.length = 0;
+    const grownDoc = `${heading}\r\n\r\n${list}\r\n\r\n${quote}\r\n\r\n${table}\r\n\r\n${tail} now`;
+    act(() => {
+      tree.update(<RichText content={grownDoc} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([`${tail} now`]);
+
+    act(() => {
+      tree.unmount();
+    });
+  });
+
+  it('does not split inside unclosed backtick, tilde, nested, or inline-prefixed code fences', () => {
+    const cases: Array<{ name: string; content: string; expected: string[] }> = [
+      {
+        name: 'standalone unclosed backtick fence',
+        content: '```ts\nconst a = 1;\n\nconst b = 2;',
+        expected: ['```ts\nconst a = 1;\n\nconst b = 2;'],
+      },
+      {
+        name: 'prefix paragraph before unclosed backtick fence',
+        content: 'Intro: **code**\n\n```ts\nconst a = 1;\n\nconst b = 2;',
+        expected: ['Intro: **code**', '```ts\nconst a = 1;\n\nconst b = 2;'],
+      },
+      {
+        name: 'standalone unclosed tilde fence',
+        content: '~~~py\nx = 1\n\ny = 2',
+        expected: ['~~~py\nx = 1\n\ny = 2'],
+      },
+      {
+        name: 'prefix paragraph before unclosed tilde fence',
+        content: 'Intro: **tilde**\n\n~~~py\nx = 1\n\ny = 2',
+        expected: ['Intro: **tilde**', '~~~py\nx = 1\n\ny = 2'],
+      },
+      {
+        name: 'four-backtick fence containing inner triple-backtick example',
+        content: '````md\n```ts\nconst a = 1;\n```\n\nstill inside outer fence',
+        expected: ['````md\n```ts\nconst a = 1;\n```\n\nstill inside outer fence'],
+      },
+      {
+        name: 'prefix paragraph before four-backtick nested fence',
+        content: 'Intro: **nested**\n\n````md\n```ts\nconst a = 1;\n```\n\nstill inside outer fence',
+        expected: ['Intro: **nested**', '````md\n```ts\nconst a = 1;\n```\n\nstill inside outer fence'],
+      },
+      {
+        name: 'prefix paragraph before closed fence with blank line inside',
+        content: 'Intro: **example**\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\nAfter: **ok**',
+        expected: ['Intro: **example**', '```ts\nconst a = 1;\n\nconst b = 2;\n```', 'After: **ok**'],
+      },
+    ];
+
+    for (const testCase of cases) {
+      mockMarkdownCalls.length = 0;
+      let tree: renderer.ReactTestRenderer;
+      act(() => {
+        tree = renderer.create(<RichText content={testCase.content} isStreaming={true} />);
+      });
+      expect(mockMarkdownCalls.map((c) => c.content)).toEqual(testCase.expected);
+      act(() => {
+        tree!.unmount();
+      });
+    }
+  });
+
+  it('keeps prefix memoized while an unclosed fence grows in the trailing block', () => {
+    const intro = 'Intro: **snippet**';
+    const fenceA = '```ts\nconst a = 1;\n\nconst b = 2;';
+    const fenceB = '```ts\nconst a = 1;\n\nconst b = 2;\nconst c = 3;';
+
+    let tree: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<RichText content={`${intro}\n\n${fenceA}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([intro, fenceA]);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={`${intro}\n\n${fenceB}`} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([fenceB]);
+
+    act(() => {
+      tree.unmount();
+    });
+  });
+
+  it('renders full unsplit markdown when isStreaming flips true to false including cross-paragraph reference links', () => {
+    const refDoc = 'Check the [docs][ref-1] for details.\n\n[ref-1]: https://example.com/ref/1 "Reference"';
+
+    let tree: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<RichText content={refDoc} isStreaming={true} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([
+      'Check the [docs][ref-1] for details.',
+      '[ref-1]: https://example.com/ref/1 "Reference"',
+    ]);
+
+    mockMarkdownCalls.length = 0;
+    act(() => {
+      tree.update(<RichText content={refDoc} isStreaming={false} />);
+    });
+    expect(mockMarkdownCalls.map((c) => c.content)).toEqual([refDoc]);
+
+    const actualDisplay = jest.requireActual('react-native-markdown-display');
+    const RealMarkdownIt = actualDisplay.MarkdownIt;
+    const md = new RealMarkdownIt({ typographer: true });
+    const fullTokens = md.parse(refDoc, {});
+    const inlineTokens = fullTokens.filter((t: any) => t.type === 'inline');
+    const linkOpen = inlineTokens
+      .flatMap((t: any) => t.children || [])
+      .find((c: any) => c.type === 'link_open');
+    expect(linkOpen).toBeDefined();
+    expect(linkOpen.attrGet('href')).toBe('https://example.com/ref/1');
+
+    act(() => {
+      tree.unmount();
+    });
+  });
 });

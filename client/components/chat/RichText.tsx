@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, StyleSheet, Platform, Text, Pressable, ScrollView, type TextStyle } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Markdown, { MarkdownIt, type ASTNode, type MarkdownProps } from 'react-native-markdown-display';
-import { parseContent, parseContentIncremental, parseContentIncrementalFast } from '../../utils/latexExtractor';
+import { parseContent, parseContentIncrementalFast, findLastBlockBoundary } from '../../utils/latexExtractor';
 import { perfTracker } from '../../utils/perfTracker';
 import { THEME_COLORS, ACCENT_COLORS, getTypeScale, type ThemeName, type ThemeColors, type FontSizes } from '../../utils/theme';
 
@@ -81,6 +81,135 @@ function setBoundedEntry<V>(cache: Map<string, V>, key: string, value: V): void 
     }
   }
   cache.set(key, value);
+}
+
+interface MarkdownChunk {
+  key: string;
+  content: string;
+}
+
+interface FenceState {
+  char: string | null;
+  len: number;
+  inMath: boolean;
+}
+
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+function isMatchingFenceClose(line: string, char: string, minLen: number): boolean {
+  let i = 0;
+  while (i < line.length && i < 3 && line.charCodeAt(i) === 32) {
+    i++;
+  }
+  let count = 0;
+  while (i < line.length && line[i] === char) {
+    count++;
+    i++;
+  }
+  if (count < minLen) {
+    return false;
+  }
+  while (i < line.length) {
+    const code = line.charCodeAt(i);
+    if (code !== 32 && code !== 9) {
+      return false;
+    }
+    i++;
+  }
+  return true;
+}
+
+function isBlankLine(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9 && code !== 13) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function countMathDelimiters(text: string, start: number, end: number): number {
+  let count = 0;
+  let i = start;
+  while (i + 1 < end) {
+    if (text.charCodeAt(i) === 36 && text.charCodeAt(i + 1) === 36) {
+      count++;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return count;
+}
+
+function updateFenceAndMathState(text: string, start: number, end: number, state: FenceState): void {
+  if (state.char !== null) {
+    if (isMatchingFenceClose(text.slice(start, end), state.char, state.len)) {
+      state.char = null;
+      state.len = 0;
+    }
+    return;
+  }
+  let i = start;
+  while (i < end && i - start < 3 && text.charCodeAt(i) === 32) {
+    i++;
+  }
+  const ch = i < end ? text.charCodeAt(i) : 0;
+  if (ch === 96 || ch === 126) {
+    const fenceMatch = FENCE_OPEN_RE.exec(text.slice(start, end));
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const info = fenceMatch[2];
+      if (marker[0] !== '`' || !info.includes('`')) {
+        state.char = marker[0];
+        state.len = marker.length;
+        return;
+      }
+    }
+  }
+  if (countMathDelimiters(text, start, end) % 2 === 1) {
+    state.inMath = !state.inMath;
+  }
+}
+
+function splitStreamingMarkdownBlocks(content: string): MarkdownChunk[] | null {
+  if (findLastBlockBoundary(content) <= 0) {
+    return null;
+  }
+  const chunks: MarkdownChunk[] = [];
+  const state: FenceState = { char: null, len: 0, inMath: false };
+  let blockStart = -1;
+  let lastNonBlankEnd = -1;
+  let pos = 0;
+  const len = content.length;
+
+  while (pos < len) {
+    const nlIdx = content.indexOf('\n', pos);
+    const lineEnd = nlIdx === -1 ? len : nlIdx;
+    const nextPos = nlIdx === -1 ? len : nlIdx + 1;
+    const rawEnd = lineEnd > pos && content.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd;
+
+    if (!isBlankLine(content, pos, rawEnd)) {
+      if (blockStart === -1) {
+        blockStart = pos;
+      }
+      lastNonBlankEnd = rawEnd;
+      updateFenceAndMathState(content, pos, rawEnd, state);
+    } else if (blockStart !== -1 && state.char === null && !state.inMath) {
+      chunks.push({ key: String(blockStart), content: content.slice(blockStart, lastNonBlankEnd) });
+      blockStart = -1;
+      lastNonBlankEnd = -1;
+    }
+
+    pos = nextPos;
+  }
+
+  if (blockStart !== -1) {
+    chunks.push({ key: String(blockStart), content: content.slice(blockStart, lastNonBlankEnd) });
+  }
+
+  return chunks.length > 0 ? chunks : null;
 }
 
 function isPlainTextMarkdownSegment(content: string): boolean {
@@ -424,6 +553,87 @@ interface RichTextProps {
   isStreaming?: boolean;
 }
 
+interface MarkdownSegmentRenderContext {
+  segmentIndex: number;
+  content: string;
+  isStreaming: boolean;
+  styleBundle: MarkdownStyleBundle;
+  getRules: () => MarkdownRules;
+}
+
+function appendMarkdownSegmentNodes(
+  nodes: React.ReactNode[],
+  { segmentIndex, content, isStreaming, styleBundle, getRules }: MarkdownSegmentRenderContext,
+): void {
+  const chunks = isStreaming ? splitStreamingMarkdownBlocks(content) : null;
+  const items = chunks ?? [{ key: '0', content }];
+  for (const item of items) {
+    const itemKey = isStreaming ? `${segmentIndex}:${item.key}` : segmentIndex;
+    if (isPlainTextMarkdownSegment(item.content)) {
+      nodes.push(
+        <Text key={itemKey} style={styleBundle.plainTextStyle}>
+          {item.content}
+        </Text>
+      );
+    } else {
+      nodes.push(
+        <MarkdownBlock
+          key={itemKey}
+          content={item.content}
+          rules={getRules()}
+          style={styleBundle.markdownStyles}
+        />
+      );
+    }
+  }
+}
+
+function renderLatexSegment(
+  type: 'latex-inline' | 'latex-block',
+  content: string,
+  index: number,
+  isStreaming: boolean,
+  colors: ThemeColors,
+  sizes: FontSizes,
+  accentHex: string,
+): React.ReactNode {
+  const isBlock = type === 'latex-block';
+  if (!isStreaming) {
+    const Latex = getLatexRenderer();
+    return <Latex key={index} formula={content} displayMode={isBlock} />;
+  }
+  const containerStyle = isBlock
+    ? [styles.streamingMathBlock, { backgroundColor: colors.codeBg || 'rgba(0, 0, 0, 0.25)', borderColor: colors.border }]
+    : [
+        styles.streamingMathBadge,
+        {
+          backgroundColor: colors.codeBg || 'rgba(0, 0, 0, 0.25)',
+          borderColor: colors.glassBorder || colors.border,
+        },
+      ];
+  return (
+    <View
+      key={index}
+      testID={isBlock ? 'streaming-latex-block' : 'streaming-latex-inline'}
+      style={containerStyle}
+    >
+      <Text
+        style={[
+          styles.streamingMathText,
+          {
+            color: colors.codeFg || accentHex,
+            fontSize: isBlock ? sizes.text : sizes.text - 1,
+            fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+            ...(isBlock ? { textAlign: 'center' as const } : {}),
+          },
+        ]}
+      >
+        {isBlock ? `$$\n${content}\n$$` : `$${content}$`}
+      </Text>
+    </View>
+  );
+}
+
 export default function RichText({
   content,
   theme = 'berry',
@@ -445,117 +655,38 @@ export default function RichText({
   const accentHex = accentHexOverride || ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
   const styleBundle = getMarkdownStyleBundle(colors, sizes, accentHex);
   let rules: MarkdownRules | undefined;
+  const getRules = (): MarkdownRules => {
+    if (!rules) {
+      rules = getMarkdownRules({
+        theme,
+        fontSize,
+        accentColor,
+        colors,
+        sizes,
+        accentHex,
+        isStreaming,
+      });
+    }
+    return rules;
+  };
 
-  return (
-    <View style={styles.container}>
-      {segments.map((segment, index) => {
-        if (segment.type === 'markdown') {
-          if (isPlainTextMarkdownSegment(segment.content)) {
-            return (
-              <Text key={index} style={styleBundle.plainTextStyle}>
-                {segment.content}
-              </Text>
-            );
-          }
-          if (!rules) {
-            rules = getMarkdownRules({
-              theme,
-              fontSize,
-              accentColor,
-              colors,
-              sizes,
-              accentHex,
-              isStreaming,
-            });
-          }
-          return (
-            <MarkdownBlock
-              key={index}
-              content={segment.content}
-              rules={rules}
-              style={styleBundle.markdownStyles}
-            />
-          );
-        } else if (segment.type === 'latex-inline') {
-          if (isStreaming) {
-            return (
-              <View
-                key={index}
-                testID="streaming-latex-inline"
-                style={[
-                  styles.streamingMathBadge,
-                  {
-                    backgroundColor: colors.codeBg || 'rgba(0, 0, 0, 0.25)',
-                    borderColor: colors.glassBorder || colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.streamingMathText,
-                    {
-                      color: colors.codeFg || accentHex,
-                      fontSize: sizes.text - 1,
-                      fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-                    },
-                  ]}
-                >
-                  {`$${segment.content}$`}
-                </Text>
-              </View>
-            );
-          }
-          const Latex = getLatexRenderer();
-          return (
-            <Latex
-              key={index}
-              formula={segment.content}
-              displayMode={false}
-            />
-          );
-        } else if (segment.type === 'latex-block') {
-          if (isStreaming) {
-            return (
-              <View
-                key={index}
-                testID="streaming-latex-block"
-                style={[
-                  styles.streamingMathBlock,
-                  {
-                    backgroundColor: colors.codeBg || 'rgba(0, 0, 0, 0.25)',
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.streamingMathText,
-                    {
-                      color: colors.codeFg || accentHex,
-                      fontSize: sizes.text,
-                      fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-                      textAlign: 'center',
-                    },
-                  ]}
-                >
-                  {`$$\n${segment.content}\n$$`}
-                </Text>
-              </View>
-            );
-          }
-          const Latex = getLatexRenderer();
-          return (
-            <Latex
-              key={index}
-              formula={segment.content}
-              displayMode={true}
-            />
-          );
-        }
-        return null;
-      })}
-    </View>
-  );
+  const nodes: React.ReactNode[] = [];
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index];
+    if (segment.type === 'markdown') {
+      appendMarkdownSegmentNodes(nodes, {
+        segmentIndex: index,
+        content: segment.content,
+        isStreaming,
+        styleBundle,
+        getRules,
+      });
+    } else if (segment.type === 'latex-inline' || segment.type === 'latex-block') {
+      nodes.push(renderLatexSegment(segment.type, segment.content, index, isStreaming, colors, sizes, accentHex));
+    }
+  }
+
+  return <View style={styles.container}>{nodes}</View>;
 }
 
 const styles = StyleSheet.create({
