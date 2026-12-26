@@ -66,6 +66,8 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Offline queue conflict resolution | `client/e2e/ui/specs/offline-conflict.spec.ts` | An edit queued offline plus a newer server revision of the same message id opens the conflict modal on reconnect. Keep Server, Keep Both and Keep Local each persist the chosen version, leave no duplicate or lost message rows, and converge on the next flush. |
+| Starter plugin packs | `client/e2e/ui/specs/plugin-starters.spec.ts` | Installing the Suggestion Starters pack adds its three cards to the chat welcome starters and the Installed Starters card; uninstalling removes them from both and from backend truth. A plugin starter sends its card text through the real backend. |
 | Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
 | Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
 | Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
@@ -89,8 +91,6 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 
 ## Chat & history surface specs (added 2026-12-23)
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
 | Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
 | Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
@@ -163,3 +163,8 @@ Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright cov
 | Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Reminder hour/minute, weekday, and mute settings persist across a reload after Save. |
 | Message share | `client/e2e/ui/specs/share-message.spec.ts` | Share on an assistant reply hands the exact full reply text (markdown included) to the web share sheet; user messages do not offer Share. |
 | Raw markdown view | `client/e2e/ui/specs/raw-markdown.spec.ts` | Show Raw Markdown replaces the rendered reply with its verbatim source, Show Rendered Markdown restores it, and the toggle only affects the message it was opened on. |
+## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges
+
+| Floating overlay quick chat (B10) | `client/e2e/ui/specs/overlay.spec.ts` | Bubble expands to the Quick Chat panel; a delayed reply renders the `TypingIndicator`; minimise/reopen keeps the transcript; a backdrop tap minimises without disabling; close (X) disables the overlay; the Quick Chat thread is pinned in the main thread list and its transcript renders in the main feed. |
+| Chat feed primitives (B18) | `client/e2e/ui/specs/feed-primitives.spec.ts` | Multi-day history renders one `DateDividerPill` per day ("Yesterday"/"Today"); a URL in an assistant turn renders a `SourceCard` under "Reference Sources"; a delayed reply shows the composing line before the reply lands. `TypingIndicator` is covered in `overlay.spec.ts`: the Quick Chat streaming row is its production call site (the main feed deliberately keeps the static WF-447-06 composing line). |
+| Sync and health badges (B23) | `client/e2e/ui/specs/sync-indicators.spec.ts` | `SyncStatusIndicator`/`HealthIndicator` (one mounted instance) labels track online, offline, queued, syncing and error states; `QueueBadge` shows the pending count, is disabled while syncing, and unmounts when the queue is drained. |
