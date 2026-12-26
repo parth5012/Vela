@@ -62,9 +62,9 @@ export default defineConfig({
       env: {
         CI: '1',
         EXPO_PUBLIC_E2E: '1',
-        EXPO_PUBLIC_E2E_BACKEND_URL: `http://127.0.0.1:${BACKEND_PORT}`,
+        EXPO_PUBLIC_E2E_BACKEND_URL: process.env.E2E_BACKEND_URL || `http://127.0.0.1:${BACKEND_PORT}`,
         // Keep legacy alias aligned so both env var names resolve to the assigned port.
-        EXPO_PUBLIC_E2E_API_URL: `http://127.0.0.1:${BACKEND_PORT}`,
+        EXPO_PUBLIC_E2E_API_URL: process.env.E2E_BACKEND_URL || `http://127.0.0.1:${BACKEND_PORT}`,
       },
       stdout: 'pipe',
       stderr: 'pipe',
