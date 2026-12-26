@@ -1314,6 +1314,10 @@ export default function ChatScreen() {
   }, [connectionMode, apiUrl, apiKey]);
 
   const lastMsg = activeMessages[activeMessages.length - 1];
+  const streamedLastMsgContent = useActiveStreamStore((s) =>
+    lastMsg && s.isStreaming && s.streamingMessageId === lastMsg.id ? s.streamingText : ''
+  );
+  const lastMsgContent = streamedLastMsgContent || lastMsg?.content || '';
 
   const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
   const streamingMessageId =
@@ -1448,7 +1452,7 @@ export default function ChatScreen() {
     let match;
     const matches: { toolName: string; rawInput: string; index: number }[] = [];
 
-    while ((match = deviceRegex.exec(lastMsg.content)) !== null) {
+    while ((match = deviceRegex.exec(lastMsgContent)) !== null) {
       matches.push({
         toolName: match[1],
         rawInput: match[2],
@@ -1538,7 +1542,7 @@ export default function ChatScreen() {
         })();
       }
     }
-  }, [lastMsg?.content, activeThreadId]);
+  }, [lastMsgContent, lastMsg?.id, activeThreadId]);
 
   // Interactive per-call consent bridge for server-mode SSE `<call:liquid_decision>`
   React.useEffect(() => {

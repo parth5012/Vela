@@ -81,12 +81,20 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
 | Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
 
+## Lifecycle specs (added 2026-12-22)
+
+Multi-step state lifecycles for settings, tasks, and the in-app browser, each runnable via `python vela_ci.py e2e`:
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Cloud provider key lifecycle | `client/e2e/ui/specs/settings-cloud-keys.spec.ts` | A bad key shows the inline `/models` 401 error; a good key lists models, stays masked (password field), and persists across reload; an empty key is not saved. |
+| Tasks run then delete | `client/e2e/ui/specs/tasks-run-now.spec.ts` | Run Now executes a task against the backend, records a terminal run row (completed/failed) shown in the card, banner, and history modal, and deleting the task leaves no run in progress. |
+| Browser quick links | `client/e2e/ui/specs/browser-quick-links.spec.ts` | A quick link URL is saved and restored after reload, the URL bar follows URL-bar navigation (with scheme normalization), and Back/Forward enabled state follows the history flags. |
 ## Visual baseline suite (advisory)
 
 `client/e2e/visual/visual.spec.ts` runs under `client/playwright.visual.config.ts` at 360x640 in two projects: normal motion and `prefers-reduced-motion: reduce`. Baselines generated in the Linux CI container are canonical; runs on any other platform are advisory. Regenerate with `npm run e2e:visual:update` from `client/`.
 
 | Screen | Baseline name | What is captured |
-|---|---|---|
 | Setup wizard | `setup` | First-launch welcome screen |
 | Chat, empty | `chat-empty` | Composer and welcome state |
 | Chat, thread | `chat-thread` | Seeded two-message transcript |
@@ -102,3 +110,25 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Message options (reduced motion) | `message-options-reduced` | Bottom sheet opens with no transform while the reduced-motion preference is active |
 
 The `reduced motion: message options opens settled` and `reduced motion: setup connect cards settle immediately` tests also assert that `prefers-reduced-motion: reduce` reaches the app (`matchMedia`), that key content is visible, and that entrance animations settle immediately with zero travel (`transform: none` on the message options sheet, `opacity: 1` and `matrix(1, 0, 0, 1, 0, 0)` on the setup fork cards).
+| Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
+| Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
+| Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
+| Browser history | `client/e2e/ui/specs/browser-history.spec.ts` | URL-bar navigation updates browser state; the back control matches history availability (real WebView history is ADB-harness). |
+| Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
+| Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
+| Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
+| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
+| Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
+| Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
+| Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
+
+## Backlog coverage specs (added 2026-12-23)
+
+Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright coverage:
+
+| ID | Area | Spec Path | What is Asserted |
+|---|---|---|---|
+| B15 | Settings hub click-through | `client/e2e/ui/specs/settings-hub.spec.ts` | Every hub row (all 22 rows across the 9 groups, including duplicate destinations) opens its target screen, asserts the target title while visible, and returns to the hub. Covers gallery and onboarding replay too. |
+| B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
+| B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |

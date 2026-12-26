@@ -35,7 +35,7 @@ import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
-import { messages, operationLog, tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { messages, operationLog, tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
 import { flushPendingMessages } from '../utils/offlineSync';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
@@ -127,6 +127,12 @@ export interface E2EThreadsState {
 export interface E2ETasksState {
   tasks: TaskEntity[];
   count: number;
+}
+
+export interface E2ETaskRunsState {
+  runs: TaskRunEntity[];
+  count: number;
+  runningCount: number;
 }
 
 export interface E2EOAuthInput {
@@ -514,6 +520,20 @@ export async function getTasksState(): Promise<E2ETasksState> {
   return {
     tasks: rows,
     count: rows.length,
+  };
+}
+
+/**
+ * Inspect recorded task runs so a spec can wait on a real terminal status
+ * instead of a UI badge, and prove a deleted task leaves no run in progress.
+ */
+export async function getTaskRunsState(): Promise<E2ETaskRunsState> {
+  await initializeDatabase();
+  const rows = (await db.select().from(taskRuns)) as TaskRunEntity[];
+  return {
+    runs: rows,
+    count: rows.length,
+    runningCount: rows.filter((run) => run.status === 'running').length,
   };
 }
 
@@ -934,6 +954,7 @@ const api = {
   goTo,
   seedTasks,
   getTasksState,
+  getTaskRunsState,
   seedExecution,
   seedSettings,
   seedThreads,
