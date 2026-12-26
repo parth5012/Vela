@@ -1,9 +1,9 @@
 import '@stardazed/streams-text-encoding';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type ComponentProps } from 'react';
 import { useRouter, useSegments, useRootNavigationState, useGlobalSearchParams, Slot } from 'expo-router';
 import { Drawer } from 'expo-router/drawer';
-import { ActivityIndicator, View, StyleSheet, Pressable, Text, AppState, InteractionManager, Animated } from 'react-native';
-import { useConfigStore } from '../store/useConfigStore';
+import { ActivityIndicator, View, StyleSheet, Pressable, Text, AppState, InteractionManager, Animated, Platform } from 'react-native';
+import { useConfigStore, type OSPermissionStatus } from '../store/useConfigStore';
 import { checkPermission, type OSPermission } from '../utils/permissionManager';
 import { useChatStore } from '../store/useChatStore';
 import DrawerContent from '../components/ui/DrawerContent';
@@ -187,6 +187,13 @@ export default function RootLayout() {
   const startupRecordedRef = useRef(false);
   const readyRecordedRef = useRef(false);
   const lastFlushAtRef = useRef(-Infinity);
+  const renderDrawerContent = useCallback(
+    (props: Parameters<NonNullable<ComponentProps<typeof Drawer>['drawerContent']>>[0]) => (
+      <DrawerContent {...props} />
+    ),
+    []
+  );
+  const renderHeaderRight = useCallback(() => <HeaderRightActions />, []);
 
   useEffect(() => {
     const unregister = registerTurnSettledListener((_threadId, metrics) => {
@@ -422,24 +429,36 @@ export default function RootLayout() {
   useEffect(() => {
     if (!hasHydrated) return;
     const checkPermissionsAndUpdateStore = async () => {
-      const perms: OSPermission[] = [
-        'notifications',
-        'camera',
-        'microphone',
-        'storage',
-        'accessibility',
-        'background',
-        'phone',
-        'contacts',
-      ];
-      for (const perm of perms) {
-        try {
-          const status = await checkPermission(perm);
-          useConfigStore.getState().setOSPermission(perm, status);
-        } catch {
-          // ignore per-permission failures
+      const perms: OSPermission[] =
+        Platform.OS === 'web'
+          ? ['notifications', 'camera', 'storage', 'background']
+          : [
+              'notifications',
+              'camera',
+              'microphone',
+              'storage',
+              'accessibility',
+              'background',
+              'phone',
+              'contacts',
+            ];
+      const results = await Promise.all(
+        perms.map(async (perm) => {
+          try {
+            const status = await checkPermission(perm);
+            return [perm, status] as const;
+          } catch {
+            return null;
+          }
+        })
+      );
+      const updates: Partial<Record<OSPermission, OSPermissionStatus>> = {};
+      for (const entry of results) {
+        if (entry) {
+          updates[entry[0]] = entry[1];
         }
       }
+      useConfigStore.getState().setOSPermissions(updates);
     };
     // Cold startup optimization (WF-427-04): defer OS permission queries after first paint
     const task = InteractionManager.runAfterInteractions(() => {
@@ -497,7 +516,7 @@ export default function RootLayout() {
     <View style={{ flex: 1, backgroundColor: currentColors.background }}>
       <OfflineBanner />
       <Drawer
-        drawerContent={() => <DrawerContent />}
+        drawerContent={renderDrawerContent}
         screenOptions={{
           drawerType: 'front',
           headerStyle: {
@@ -513,7 +532,7 @@ export default function RootLayout() {
             fontSize: 16,
           },
           headerTintColor: currentColors.text,
-          headerRight: () => <HeaderRightActions />,
+          headerRight: renderHeaderRight,
           drawerStyle: {
             backgroundColor: currentColors.background,
             width: 290,
