@@ -129,6 +129,14 @@ The `reduced motion: message options opens settled` and `reduced motion: setup c
 | Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
 | Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
 | Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+
+## Swarm coverage additions (2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Browser depth | `client/e2e/ui/specs/browser-depth.spec.ts` | URL-bar navigation syncs the browser store; Back/Forward affordances track history flags and stay clickable; an AI takeover turn opens `/browser` with the "Vela is browsing" banner; a sensitive takeover action shows the Action Approval modal and Deny dismisses it; the persistent WebView is concealed (opacity 0, 1x1, off-screen, pointer-events none) after leaving for chat. **Native-boundary caveat**: Expo web renders an unsupported-WebView notice, so real page loads and history traversal stay an ADB-harness item (B36). |
+| Onboarding tour | `client/e2e/ui/specs/onboarding-tour.spec.ts` | Replaying onboarding from Settings keeps the saved connection, opens and closes the local-model step, walks all four feature-tour cards to completion, and a single-card Skip shrinks the deck; saved config survives the replay. |
+| JSON extraction settings | `client/e2e/ui/specs/json-extraction.spec.ts` | `/settings/extract` labels the mock engine, disables Extract until schema and source exist, and renders the INVALID SCHEMA, INPUT TOO LARGE and MOCK status badges; a mock run never shows extraction JSON or a confidence badge. **Native-boundary caveat**: success/refusal/parse-failure/engine-error badges need the on-device Needle engine (B27). |
 | Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
 | Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
 | Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
