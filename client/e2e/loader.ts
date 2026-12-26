@@ -55,7 +55,8 @@ import type { ChatTurnMetrics } from '../utils/chatTurnMetrics';
 import type { E2EMetricsState } from './types';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
-export const E2E_DEFAULT_API_URL = 'http://127.0.0.1:8123';
+export const E2E_DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_E2E_BACKEND_URL || 'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
 export const E2E_THREAD_ID = '00000000-0000-4000-a000-000000000495';
 export const E2E_THREAD_TITLE = 'E2E Chat';
@@ -88,6 +89,15 @@ export interface E2EConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  maxImagesPerMessage?: number;
+  cloudPrivacyConsent?: boolean;
+  floatingOverlay?: {
+    enabled: boolean;
+    dockSide: 'left' | 'right';
+    dockY: number;
+    enableVoice: boolean;
+    enableImages: boolean;
+  };
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
@@ -357,6 +367,9 @@ export function getConfigState(): E2EConfigState {
     modelName: state.modelName,
     userName: state.userName,
     deviceAgentPermissions: state.deviceAgentPermissions,
+    maxImagesPerMessage: state.maxImagesPerMessage,
+    cloudPrivacyConsent: state.cloudPrivacyConsent,
+    floatingOverlay: state.floatingOverlay,
     showMessagePerfChip: state.showMessagePerfChip,
     perfHudMode: state.perfHudMode,
     perfDetailLevel: state.perfDetailLevel,
@@ -899,6 +912,16 @@ export function installE2ELoader(): VelaE2EApi {
   if (params.get('e2e_unconfigured') === '1' || params.get('e2e_seed') === 'setup') {
     useConfigStore.getState().clearConfig();
     useChatStore.getState().clearStore();
+    return api;
+  }
+
+  const pathname = (globalThis as { location?: { pathname?: string } }).location?.pathname ?? '';
+  if (
+    pathname === '/setup' &&
+    !params.get('e2e_seed') &&
+    !params.get('e2e_api_url') &&
+    params.get('replay') !== 'true'
+  ) {
     return api;
   }
 
