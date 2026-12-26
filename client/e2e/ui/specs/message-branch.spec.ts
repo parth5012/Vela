@@ -31,7 +31,7 @@ test.describe('Branch conversation', () => {
 
     const bubble = page.getByLabel(/assistant message/i).first();
     await bubble.click({ delay: 600 });
-    await page.getByLabel('Branch Conversation').first().click();
+    await page.getByRole('dialog').getByLabel('Branch Conversation', { exact: true }).click();
 
     await expect
       .poll(async () => (await threadsState(page)).threads.length)
