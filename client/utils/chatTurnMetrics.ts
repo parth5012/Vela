@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { counter, record } from './metrics';
 import { nowMs } from './monotonicClock';
 import { METRIC_NAMES, redactSecrets } from './metricsCatalog';
@@ -43,35 +42,262 @@ export interface ChatTurnMetrics {
   createdAt?: number;
 }
 
-export const ChatTurnMetricsSchema = z.object({
-  messageId: z.string().min(1),
-  threadId: z.string().min(1),
-  engine: z.enum(['server', 'cloud', 'local-gguf', 'local-needle', 'local-gemma', 'local-mock']),
-  provider: z.string().nullable(),
-  model: z.string().nullable(),
-  tapAt: z.number().min(0),
-  requestAt: z.number().min(0),
-  firstTokenAt: z.number().min(0).nullable(),
-  settledAt: z.number().min(0),
-  ttftMs: z.number().min(0).nullable(),
-  engineTtftMs: z.number().min(0).nullable(),
-  modelLoadMs: z.number().min(0).nullable(),
-  totalMs: z.number().min(0),
-  generationMs: z.number().min(0).nullable(),
-  charsGenerated: z.number().int().min(0),
-  tokensGenerated: z.number().int().min(0).nullable(),
-  promptTokens: z.number().int().min(0).nullable(),
-  tokensPerSec: z.number().min(0).nullable(),
-  charsPerSec: z.number().min(0).nullable(),
-  maxIdleGapMs: z.number().min(0).nullable(),
-  toolCount: z.number().int().min(0).nullable(),
-  toolDurationMs: z.number().min(0).nullable(),
-  retries: z.number().int().min(0),
-  outcome: z.enum(['completed', 'aborted', 'error', 'empty']),
-  errorClass: z.string().nullable(),
-  isSimulated: z.boolean(),
-  createdAt: z.number().min(0).optional(),
-});
+export type ChatTurnMetricsParseResult =
+  | { success: true; data: ChatTurnMetrics }
+  | { success: false; error: { issues: string[] } };
+
+type IdentityFields = Pick<
+  ChatTurnMetrics,
+  'messageId' | 'threadId' | 'engine' | 'provider' | 'model'
+>;
+type TimingFields = Pick<
+  ChatTurnMetrics,
+  | 'tapAt'
+  | 'requestAt'
+  | 'firstTokenAt'
+  | 'settledAt'
+  | 'ttftMs'
+  | 'engineTtftMs'
+  | 'modelLoadMs'
+  | 'totalMs'
+  | 'generationMs'
+>;
+type ThroughputFields = Pick<
+  ChatTurnMetrics,
+  | 'charsGenerated'
+  | 'tokensGenerated'
+  | 'promptTokens'
+  | 'tokensPerSec'
+  | 'charsPerSec'
+  | 'maxIdleGapMs'
+  | 'toolCount'
+  | 'toolDurationMs'
+>;
+type MetaFields = Pick<
+  ChatTurnMetrics,
+  'retries' | 'outcome' | 'errorClass' | 'isSimulated' | 'createdAt'
+>;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isChatEngine(value: unknown): value is ChatEngine {
+  switch (value) {
+    case 'server':
+    case 'cloud':
+    case 'local-gguf':
+    case 'local-needle':
+    case 'local-gemma':
+    case 'local-mock':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isTurnOutcome(value: unknown): value is TurnOutcome {
+  switch (value) {
+    case 'completed':
+    case 'aborted':
+    case 'error':
+    case 'empty':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 1;
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isNullableNonNegativeNumber(value: unknown): value is number | null {
+  return value === null || isNonNegativeNumber(value);
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNullableNonNegativeInt(value: unknown): value is number | null {
+  return value === null || isNonNegativeInt(value);
+}
+
+function isBoolean(value: unknown): value is boolean {
+  return typeof value === 'boolean';
+}
+
+function readOwnProperty(raw: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(raw, key) ? raw[key] : undefined;
+}
+
+const MAX_VALIDATION_ISSUES = 32;
+
+function recordIssue(issues: string[], field: string): void {
+  if (issues.length < MAX_VALIDATION_ISSUES) {
+    issues.push(field);
+  }
+}
+
+function checkField<T>(
+  raw: Record<string, unknown>,
+  key: string,
+  guard: (value: unknown) => value is T,
+  issues: string[]
+): T | undefined {
+  const value = readOwnProperty(raw, key);
+  if (guard(value)) return value;
+  recordIssue(issues, key);
+  return undefined;
+}
+
+function parseIdentityFields(raw: Record<string, unknown>, issues: string[]): IdentityFields | null {
+  const messageId = checkField(raw, 'messageId', isNonEmptyString, issues);
+  const threadId = checkField(raw, 'threadId', isNonEmptyString, issues);
+  const engine = checkField(raw, 'engine', isChatEngine, issues);
+  const provider = checkField(raw, 'provider', isNullableString, issues);
+  const model = checkField(raw, 'model', isNullableString, issues);
+  if (
+    messageId === undefined ||
+    threadId === undefined ||
+    engine === undefined ||
+    provider === undefined ||
+    model === undefined
+  ) {
+    return null;
+  }
+  return { messageId, threadId, engine, provider, model };
+}
+
+function parseTimingFields(raw: Record<string, unknown>, issues: string[]): TimingFields | null {
+  const tapAt = checkField(raw, 'tapAt', isNonNegativeNumber, issues);
+  const requestAt = checkField(raw, 'requestAt', isNonNegativeNumber, issues);
+  const firstTokenAt = checkField(raw, 'firstTokenAt', isNullableNonNegativeNumber, issues);
+  const settledAt = checkField(raw, 'settledAt', isNonNegativeNumber, issues);
+  const ttftMs = checkField(raw, 'ttftMs', isNullableNonNegativeNumber, issues);
+  const engineTtftMs = checkField(raw, 'engineTtftMs', isNullableNonNegativeNumber, issues);
+  const modelLoadMs = checkField(raw, 'modelLoadMs', isNullableNonNegativeNumber, issues);
+  const totalMs = checkField(raw, 'totalMs', isNonNegativeNumber, issues);
+  const generationMs = checkField(raw, 'generationMs', isNullableNonNegativeNumber, issues);
+  if (
+    tapAt === undefined ||
+    requestAt === undefined ||
+    firstTokenAt === undefined ||
+    settledAt === undefined ||
+    ttftMs === undefined ||
+    engineTtftMs === undefined ||
+    modelLoadMs === undefined ||
+    totalMs === undefined ||
+    generationMs === undefined
+  ) {
+    return null;
+  }
+  return {
+    tapAt,
+    requestAt,
+    firstTokenAt,
+    settledAt,
+    ttftMs,
+    engineTtftMs,
+    modelLoadMs,
+    totalMs,
+    generationMs,
+  };
+}
+
+function parseThroughputFields(
+  raw: Record<string, unknown>,
+  issues: string[]
+): ThroughputFields | null {
+  const charsGenerated = checkField(raw, 'charsGenerated', isNonNegativeInt, issues);
+  const tokensGenerated = checkField(raw, 'tokensGenerated', isNullableNonNegativeInt, issues);
+  const promptTokens = checkField(raw, 'promptTokens', isNullableNonNegativeInt, issues);
+  const tokensPerSec = checkField(raw, 'tokensPerSec', isNullableNonNegativeNumber, issues);
+  const charsPerSec = checkField(raw, 'charsPerSec', isNullableNonNegativeNumber, issues);
+  const maxIdleGapMs = checkField(raw, 'maxIdleGapMs', isNullableNonNegativeNumber, issues);
+  const toolCount = checkField(raw, 'toolCount', isNullableNonNegativeInt, issues);
+  const toolDurationMs = checkField(raw, 'toolDurationMs', isNullableNonNegativeNumber, issues);
+  if (
+    charsGenerated === undefined ||
+    tokensGenerated === undefined ||
+    promptTokens === undefined ||
+    tokensPerSec === undefined ||
+    charsPerSec === undefined ||
+    maxIdleGapMs === undefined ||
+    toolCount === undefined ||
+    toolDurationMs === undefined
+  ) {
+    return null;
+  }
+  return {
+    charsGenerated,
+    tokensGenerated,
+    promptTokens,
+    tokensPerSec,
+    charsPerSec,
+    maxIdleGapMs,
+    toolCount,
+    toolDurationMs,
+  };
+}
+
+function parseMetaFields(raw: Record<string, unknown>, issues: string[]): MetaFields | null {
+  const retries = checkField(raw, 'retries', isNonNegativeInt, issues);
+  const outcome = checkField(raw, 'outcome', isTurnOutcome, issues);
+  const errorClass = checkField(raw, 'errorClass', isNullableString, issues);
+  const isSimulated = checkField(raw, 'isSimulated', isBoolean, issues);
+  const rawCreatedAt = readOwnProperty(raw, 'createdAt');
+  const createdAtInvalid = rawCreatedAt !== undefined && !isNonNegativeNumber(rawCreatedAt);
+  if (createdAtInvalid) recordIssue(issues, 'createdAt');
+  if (
+    retries === undefined ||
+    outcome === undefined ||
+    errorClass === undefined ||
+    isSimulated === undefined ||
+    createdAtInvalid
+  ) {
+    return null;
+  }
+  if (typeof rawCreatedAt === 'number') {
+    return { retries, outcome, errorClass, isSimulated, createdAt: rawCreatedAt };
+  }
+  return { retries, outcome, errorClass, isSimulated };
+}
+
+function parseChatTurnMetricsObject(raw: unknown): ChatTurnMetricsParseResult {
+  if (!isPlainObject(raw)) {
+    return { success: false, error: { issues: ['expected plain object'] } };
+  }
+  const issues: string[] = [];
+  const identity = parseIdentityFields(raw, issues);
+  const timing = parseTimingFields(raw, issues);
+  const throughput = parseThroughputFields(raw, issues);
+  const meta = parseMetaFields(raw, issues);
+  if (identity === null || timing === null || throughput === null || meta === null) {
+    return { success: false, error: { issues } };
+  }
+  return {
+    success: true,
+    data: { ...identity, ...timing, ...throughput, ...meta },
+  };
+}
+
+export const ChatTurnMetricsSchema = {
+  safeParse(raw: unknown): ChatTurnMetricsParseResult {
+    return parseChatTurnMetricsObject(raw);
+  },
+};
 
 export interface StartTurnParams {
   messageId: string;
