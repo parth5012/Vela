@@ -24,6 +24,17 @@ import {
   getGpuBackendPreference,
   type GpuVendor,
 } from './ramDetection';
+import { counter, record } from './metrics';
+import { METRIC_NAMES } from './metricsCatalog';
+import { nowMs } from './monotonicClock';
+import type { ChatEngine, TurnCapture } from './chatTurnMetrics';
+
+type ExtendedTurnCapture = TurnCapture & {
+  setEngine?: (engine: ChatEngine) => void;
+  addTokens?: (promptDelta: number | null, completionDelta: number | null) => void;
+  markModelLoaded: (ms: number, opts?: { emitCatalogMetric?: boolean }) => void;
+  markError?: (cls: string) => void;
+};
 
 /** Event name emitted by GemmaReactNativeModule for streamed generation. */
 const GEMMA_STREAM_EVENT = 'GemmaLlmStream';
@@ -71,7 +82,7 @@ async function* drainTokenStream(
     if (state.failure) throw state.failure;
     if (state.finished) break;
 
-    if (Date.now() > deadline) {
+    if (nowMs() > deadline) {
       throw new Error(timeoutMessage);
     }
 
@@ -103,6 +114,12 @@ let loadedModelName: string | null = null;
 
 /** Format of the loaded model (cact | gguf | task), so custom .cact models route to Needle. */
 let loadedModelFormat: 'cact' | 'gguf' | 'task' | null = null;
+let lastModelLoadMs: number | null = null;
+let pendingTurnModelLoadMs: number | null = null;
+
+export function getLastModelLoadMs(): number | null {
+  return lastModelLoadMs;
+}
 
 type LoadedStateListener = () => void;
 const loadedStateListeners = new Set<LoadedStateListener>();
@@ -607,13 +624,18 @@ export async function initializeLocalModel(
     await unloadLocalModel();
   }
   if (isLocalModelLoaded) {
+    lastModelLoadMs = null;
+    pendingTurnModelLoadMs = null;
     return;
   }
 
   useFallback = false;
   localLlmFallbackReason = null;
+  const loadStart = nowMs();
+  let initSucceeded = false;
 
-  if (isCact) {
+  try {
+    if (isCact) {
     try {
       // A HAVE_NEEDLE_ENGINE=0 build ships a stub: init() returns true and
       // complete() returns canned device calls. Those calls would be executed as
@@ -810,6 +832,18 @@ export async function initializeLocalModel(
       throw new Error(localLlmFallbackReason);
     }
   }
+  initSucceeded = true;
+  } finally {
+    if (initSucceeded && !useFallback) {
+      const loadMs = Math.max(0, nowMs() - loadStart);
+      lastModelLoadMs = loadMs;
+      pendingTurnModelLoadMs = loadMs;
+      record(METRIC_NAMES.LOCAL_MODEL_LOAD_MS, loadMs);
+    } else {
+      lastModelLoadMs = null;
+      pendingTurnModelLoadMs = null;
+    }
+  }
 
   isLocalModelLoaded = true;
 }
@@ -845,6 +879,8 @@ export async function unloadLocalModel(): Promise<void> {
 
   loadedModelName = null;
   loadedModelFormat = null;
+  lastModelLoadMs = null;
+  pendingTurnModelLoadMs = null;
   isLocalModelLoaded = false;
   isMultimodalInitializedForLoaded = false;
   useFallback = false;
@@ -857,29 +893,74 @@ export async function unloadLocalModel(): Promise<void> {
  * Falls back to mock local generator if native engine is not available.
  * Supports both AsyncGenerator and callback-based token emission interface.
  */
+export interface LocalStreamOptions {
+  turn?: TurnCapture;
+}
+
 export async function* streamLocalLlmResponse(
   prompt: string,
   onToken?: (token: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: LocalStreamOptions | TurnCapture
 ): AsyncGenerator<string, void, unknown> {
   if (signal?.aborted) {
     return;
   }
 
+  const turn: TurnCapture | undefined =
+    options && 'markFirstToken' in options ? options : options?.turn;
+  const extTurn = turn as ExtendedTurnCapture | undefined;
+
   if (isLocalLlmDown) {
+    extTurn?.markError?.('local_unavailable');
+    turn?.setErrorClass('local_unavailable');
     throw new Error('Local LLM is down/unavailable.');
   }
 
   if (!isLocalModelLoaded) {
+    extTurn?.markError?.('local_not_loaded');
+    turn?.setErrorClass('local_not_loaded');
     throw new Error('Local model not loaded. Call initializeLocalModel() first.');
   }
 
   const activeModelForGuard = loadedModelName || useConfigStore.getState().localModelName || '';
   if (activeModelForGuard && isDecisionLocalModel(activeModelForGuard)) {
+    extTurn?.markError?.('unsupported_decision_model');
+    turn?.setErrorClass('unsupported_decision_model');
     throw new Error(
       `Model "${activeModelForGuard}" is a zero-token Liquid decision model and cannot stream chat completions. Use runLocalDecision() instead.`
     );
   }
+
+  const streamStart = nowMs();
+  const hadFallbackAtEntry = useFallback;
+  turn?.markRequestStart();
+  if (pendingTurnModelLoadMs !== null) {
+    extTurn?.markModelLoaded(pendingTurnModelLoadMs, { emitCatalogMetric: false });
+    pendingTurnModelLoadMs = null;
+  }
+  if (hadFallbackAtEntry) {
+    turn?.setSimulated(true);
+    extTurn?.setEngine?.('local-mock');
+  }
+  let firstTokenAt: number | null = null;
+  let tokenCount = 0;
+  let charCount = 0;
+  let promptTokens: number | null = null;
+  let completionTokens: number | null = null;
+  let timedOut = false;
+  let fellBackAtRuntime = false;
+
+  const trackToken = (token: string) => {
+    if (firstTokenAt === null) {
+      firstTokenAt = nowMs();
+      turn?.markFirstToken();
+    }
+    tokenCount += 1;
+    charCount += token.length;
+    turn?.addChars(token.length);
+    onToken?.(token);
+  };
 
   const isCactModel = loadedModelFormat === 'cact' || (loadedModelName ? (
     LOCAL_MODELS.find(m => m.name === loadedModelName)?.format === 'cact' ||
@@ -887,421 +968,481 @@ export async function* streamLocalLlmResponse(
     loadedModelName.includes('Needle')
   ) : false);
 
-  if (!useFallback && isCactModel) {
-    let sub: any = null;
-    let onAbort: (() => void) | null = null;
-    let timerId: NodeJS.Timeout | null = null;
-    try {
-      if (signal?.aborted) {
-        return;
-      }
-
-      const queue: string[] = [];
-      const state: TokenStreamState = { finished: false, failure: null };
-      let hasReceivedStreamTokens = false;
-      let wake: (() => void) | null = null;
-
-      const notify = () => {
-        if (timerId) {
-          clearTimeout(timerId);
-          timerId = null;
-        }
-        if (wake) {
-          const w = wake;
-          wake = null;
-          w();
-        }
-      };
-
-      onAbort = () => {
-        sub?.remove?.();
-        sub = null;
-        notify();
-      };
-
-      if (signal) {
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      // #295 F2: the native side now emits exactly one payload event per
-      // completion, but a stale/legacy build may still send `token` and then
-      // `tool_call`/`refusal` carrying the same JSON. Never queue the same
-      // payload twice, so the agent loop sees the envelope exactly once.
-      // (Tokens are only compared against payloads, never against each other,
-      // so legitimately repeated plain tokens still stream through.)
-      let lastToken = '';
-      let lastPayload = '';
-      const sameText = (a: string, b: string) => b.trim() !== '' && a.trim() === b.trim();
-
-      sub = NeedleModule.addListener((event: NeedleStreamEvent) => {
+  try {
+    if (!useFallback && isCactModel) {
+      let sub: any = null;
+      let onAbort: (() => void) | null = null;
+      let timerId: NodeJS.Timeout | null = null;
+      try {
         if (signal?.aborted) {
+          return;
+        }
+
+        const queue: string[] = [];
+        const state: TokenStreamState = { finished: false, failure: null };
+        let hasReceivedStreamTokens = false;
+        let wake: (() => void) | null = null;
+
+        const notify = () => {
+          if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          if (wake) {
+            const w = wake;
+            wake = null;
+            w();
+          }
+        };
+
+        onAbort = () => {
           sub?.remove?.();
           sub = null;
           notify();
-          return;
-        }
-        if (event.type === 'token' && event.token) {
-          hasReceivedStreamTokens = true;
-          if (!sameText(event.token, lastPayload)) {
-            lastToken = event.token;
-            queue.push(event.token);
-          }
-          notify();
-        } else if (event.type === 'tool_call' && event.data) {
-          // #295: `data` is either the flat mock call or the real engine envelope
-          // ({type:'call', function_calls, reasoning, confidence}). Forward it
-          // verbatim so reasoning + confidence survive into parseToolCall.
-          hasReceivedStreamTokens = true;
-          if (!sameText(event.data, lastToken) && !sameText(event.data, lastPayload)) {
-            lastPayload = event.data;
-            queue.push(event.data);
-          }
-          notify();
-        } else if (event.type === 'refusal') {
-          // #295: the engine answered with an empty function_calls [] — a refusal
-          // to call a tool. Forward the envelope/reason as text so the agent loop
-          // can flag it; no tool_call event is ever raised for this case.
-          hasReceivedStreamTokens = true;
-          const payload = event.data || event.reasoning;
-          if (payload && !sameText(payload, lastToken) && !sameText(payload, lastPayload)) {
-            lastPayload = payload;
-            queue.push(payload);
-          }
-          notify();
-        } else if (event.type === 'done') {
-          state.finished = true;
-          notify();
-        }
-      });
+        };
 
-      NeedleModule.complete(
-        buildNeedleAutomationPrompt(prompt),
-        NEEDLE_DEVICE_TOOLS_JSON,
-        useConfigStore.getState().localMaxTokens || 128
-      ).then((res) => {
-        if (signal?.aborted) return;
-        if (!hasReceivedStreamTokens && queue.length === 0 && res.text) {
-          queue.push(res.text);
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
         }
-        state.finished = true;
-        notify();
-      }).catch((err) => {
-        if (signal?.aborted) return;
-        state.failure = err;
-        notify();
-      });
 
-      const deadline = Date.now() + NATIVE_STREAM_TIMEOUT_MS;
-      const waitOnce = () =>
-        new Promise<void>((resolve) => {
+        let lastToken = '';
+        let lastPayload = '';
+        const sameText = (a: string, b: string) => b.trim() !== '' && a.trim() === b.trim();
+
+        sub = NeedleModule.addListener((event: NeedleStreamEvent) => {
           if (signal?.aborted) {
-            resolve();
-            return;
-          }
-          wake = resolve;
-          timerId = setTimeout(notify, 250);
-        });
-
-      yield* drainTokenStream(
-        queue,
-        state,
-        onToken,
-        deadline,
-        `Needle streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
-        waitOnce,
-        signal
-      );
-
-      return;
-    } catch (error: any) {
-      if (signal?.aborted) {
-        return;
-      }
-      const reason = error?.message || String(error);
-      console.warn('Needle streaming failed, using mock fallback:', reason);
-      useFallback = true;
-      localLlmFallbackReason = reason;
-    } finally {
-      if (onAbort && signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      if (timerId) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-      sub?.remove?.();
-      sub = null;
-    }
-  }
-
-  // ---- llama.cpp engine (GGUF): stream via llama.rn completion callback ----
-  if (!useFallback && llamaContext) {
-    let onAbort: (() => void) | null = null;
-    let timerId: NodeJS.Timeout | null = null;
-    try {
-      if (signal?.aborted) {
-        try {
-          llamaContext.stopCompletion?.();
-        } catch {
-          // stopCompletion is best-effort teardown on an already-aborting stream.
-        }
-        return;
-      }
-
-      const queue: string[] = [];
-      const state: TokenStreamState = { finished: false, failure: null };
-      let wake: (() => void) | null = null;
-
-      const notify = () => {
-        if (timerId) {
-          clearTimeout(timerId);
-          timerId = null;
-        }
-        const w = wake;
-        wake = null;
-        w?.();
-      };
-
-      onAbort = () => {
-        try {
-          llamaContext?.stopCompletion?.();
-        } catch {
-          // stopCompletion is best-effort teardown on an already-aborting stream.
-        }
-        notify();
-      };
-
-      if (signal) {
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-
-      if (signal?.aborted) {
-        try {
-          llamaContext.stopCompletion?.();
-        } catch {
-          // stopCompletion is best-effort teardown on an already-aborting stream.
-        }
-        return;
-      }
-
-      const completionPromise = llamaContext.completion(
-        {
-          prompt,
-          n_predict: useConfigStore.getState().localMaxTokens || 512,
-          temperature: 0.7,
-          top_k: 40,
-          top_p: 0.95,
-          stop: ['<|im_end|>', '<|endoftext|>', '<|eot_id|>', '<|end_of_text|>', '</s>'],
-        },
-        (data) => {
-          if (signal?.aborted) {
-            try {
-              llamaContext?.stopCompletion?.();
-            } catch {
-              // stopCompletion is best-effort teardown on an already-aborting stream.
-            }
+            sub?.remove?.();
+            sub = null;
             notify();
             return;
           }
-          if (data?.token) {
-            queue.push(data.token);
+          if (event.type === 'token' && event.token) {
+            hasReceivedStreamTokens = true;
+            if (!sameText(event.token, lastPayload)) {
+              lastToken = event.token;
+              queue.push(event.token);
+            }
+            notify();
+          } else if (event.type === 'tool_call' && event.data) {
+            hasReceivedStreamTokens = true;
+            if (!sameText(event.data, lastToken) && !sameText(event.data, lastPayload)) {
+              lastPayload = event.data;
+              queue.push(event.data);
+            }
+            notify();
+          } else if (event.type === 'refusal') {
+            hasReceivedStreamTokens = true;
+            const payload = event.data || event.reasoning;
+            if (payload && !sameText(payload, lastToken) && !sameText(payload, lastPayload)) {
+              lastPayload = payload;
+              queue.push(payload);
+            }
+            notify();
+          } else if (event.type === 'done') {
+            state.finished = true;
+            notify();
           }
-          notify();
-        }
-      );
-
-      completionPromise.then(
-        () => {
-          state.finished = true;
-          notify();
-        },
-        (error) => {
-          if (signal?.aborted) return;
-          state.failure = error instanceof Error ? error : new Error(String(error));
-          state.finished = true;
-          notify();
-        }
-      );
-
-      const deadline = Date.now() + NATIVE_STREAM_TIMEOUT_MS;
-      const waitOnce = () =>
-        new Promise<void>((resolve) => {
-          if (signal?.aborted) {
-            resolve();
-            return;
-          }
-          wake = resolve;
-          timerId = setTimeout(notify, 250);
         });
 
-      yield* drainTokenStream(
-        queue,
-        state,
-        onToken,
-        deadline,
-        `Native streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
-        waitOnce,
-        signal
-      );
+        NeedleModule.complete(
+          buildNeedleAutomationPrompt(prompt),
+          NEEDLE_DEVICE_TOOLS_JSON,
+          useConfigStore.getState().localMaxTokens || 128
+        ).then((res) => {
+          if (signal?.aborted) return;
+          if (!hasReceivedStreamTokens && queue.length === 0 && res.text) {
+            queue.push(res.text);
+          }
+          state.finished = true;
+          notify();
+        }).catch((err) => {
+          if (signal?.aborted) return;
+          state.failure = err;
+          notify();
+        });
 
-      return;
-    } catch (error: any) {
-      if (signal?.aborted) {
+        const deadline = nowMs() + NATIVE_STREAM_TIMEOUT_MS;
+        const waitOnce = () =>
+          new Promise<void>((resolve) => {
+            if (signal?.aborted) {
+              resolve();
+              return;
+            }
+            wake = resolve;
+            timerId = setTimeout(notify, 250);
+          });
+
+        yield* drainTokenStream(
+          queue,
+          state,
+          trackToken,
+          deadline,
+          `Needle streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
+          waitOnce,
+          signal
+        );
+
         return;
-      }
-      const reason = error?.message || String(error);
-      console.warn('llama.rn streaming failed, using mock fallback:', reason);
-      useFallback = true;
-      localLlmFallbackReason = reason;
-    } finally {
-      if (onAbort && signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      if (timerId) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-    }
-  }
-
-  // Attempt using Native module streaming function if not in fallback mode
-  if (!useFallback && GemmaNative && typeof GemmaNative.streamLlmResponse === 'function') {
-    let subscription: { remove: () => void } | null = null;
-    let onAbort: (() => void) | null = null;
-    let timerId: NodeJS.Timeout | null = null;
-    try {
-      if (signal?.aborted) {
-        return;
-      }
-      // Tokens arrive as events, not callbacks: an RN bridge Callback can only
-      // fire once, and a second invocation aborts the process on the New
-      // Architecture ("Callback arg cannot be called more than once").
-      const emitter = new NativeEventEmitter(GemmaNative);
-
-      const queue: string[] = [];
-      const state: TokenStreamState = { finished: false, failure: null };
-      let wake: (() => void) | null = null;
-
-      const notify = () => {
+      } catch (error: any) {
+        if (signal?.aborted) {
+          return;
+        }
+        const reason = error?.message || String(error);
+        if (/timed out/i.test(reason)) {
+          timedOut = true;
+          extTurn?.markError?.('timeout');
+          turn?.setErrorClass('timeout');
+        }
+        console.warn('Needle streaming failed, using mock fallback:', reason);
+        useFallback = true;
+        fellBackAtRuntime = true;
+        turn?.setSimulated(true);
+        extTurn?.setEngine?.('local-mock');
+        localLlmFallbackReason = reason;
+      } finally {
+        if (onAbort && signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
         if (timerId) {
           clearTimeout(timerId);
           timerId = null;
         }
-        const w = wake;
-        wake = null;
-        w?.();
-      };
-
-      onAbort = () => {
-        subscription?.remove();
-        subscription = null;
-        notify();
-      };
-
-      if (signal) {
-        signal.addEventListener('abort', onAbort, { once: true });
+        sub?.remove?.();
+        sub = null;
       }
+    }
 
-      subscription = emitter.addListener(GEMMA_STREAM_EVENT, (event: GemmaStreamEvent) => {
+    if (!useFallback && llamaContext) {
+      let onAbort: (() => void) | null = null;
+      let timerId: NodeJS.Timeout | null = null;
+      try {
         if (signal?.aborted) {
-          subscription?.remove();
-          subscription = null;
-          notify();
+          try {
+            llamaContext.stopCompletion?.();
+          } catch {
+            /* best-effort teardown */
+          }
           return;
         }
-        if (event?.type === 'token') {
-          if (event.token) {
-            queue.push(event.token);
+
+        const queue: string[] = [];
+        const state: TokenStreamState = { finished: false, failure: null };
+        let wake: (() => void) | null = null;
+
+        const notify = () => {
+          if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
           }
-        } else if (event?.type === 'done') {
-          state.finished = true;
-        } else if (event?.type === 'error') {
-          state.failure = new Error(event.message || 'Native generation error');
-          state.finished = true;
+          const w = wake;
+          wake = null;
+          w?.();
+        };
+
+        onAbort = () => {
+          try {
+            llamaContext?.stopCompletion?.();
+          } catch {
+            /* best-effort teardown */
+          }
+          notify();
+        };
+
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
         }
-        notify();
-      });
 
-      // Rejects if the engine refuses to start; resolution only means the
-      // prompt was accepted, so completion is still signalled by events.
-      await GemmaNative.streamLlmResponse(prompt);
-
-      const deadline = Date.now() + NATIVE_STREAM_TIMEOUT_MS;
-      const waitOnce = () =>
-        new Promise<void>((resolve) => {
-          if (signal?.aborted) {
-            resolve();
-            return;
+        if (signal?.aborted) {
+          try {
+            llamaContext.stopCompletion?.();
+          } catch {
+            /* best-effort teardown */
           }
-          wake = resolve;
-          timerId = setTimeout(notify, 250);
-        });
+          return;
+        }
 
-      // Wait for events via the shared drain loop rather than polling hot.
-      yield* drainTokenStream(
-        queue,
-        state,
-        onToken,
-        deadline,
-        `Native streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
-        waitOnce,
-        signal
-      );
+        const completionPromise = llamaContext.completion(
+          {
+            prompt,
+            n_predict: useConfigStore.getState().localMaxTokens || 512,
+            temperature: 0.7,
+            top_k: 40,
+            top_p: 0.95,
+            stop: ['<|im_end|>', '<|endoftext|>', '<|eot_id|>', '<|end_of_text|>', '</s>'],
+          },
+          (data) => {
+            if (signal?.aborted) {
+              try {
+                llamaContext?.stopCompletion?.();
+              } catch {
+                /* best-effort teardown */
+              }
+              notify();
+              return;
+            }
+            if (data?.token) {
+              queue.push(data.token);
+            }
+            notify();
+          }
+        );
 
-      return;
-    } catch (error: any) {
-      if (signal?.aborted) {
+        completionPromise.then(
+          (res: any) => {
+            const rawPrompt = res?.tokens_evaluated ?? res?.timings?.prompt_n;
+            const rawPred = res?.tokens_predicted ?? res?.timings?.predicted_n;
+            if (typeof rawPrompt === 'number' && Number.isFinite(rawPrompt) && rawPrompt >= 0) {
+              promptTokens = Math.round(rawPrompt);
+            }
+            if (typeof rawPred === 'number' && Number.isFinite(rawPred) && rawPred >= 0) {
+              completionTokens = Math.round(rawPred);
+            }
+            state.finished = true;
+            notify();
+          },
+          (error) => {
+            if (signal?.aborted) return;
+            state.failure = error instanceof Error ? error : new Error(String(error));
+            state.finished = true;
+            notify();
+          }
+        );
+
+        const deadline = nowMs() + NATIVE_STREAM_TIMEOUT_MS;
+        const waitOnce = () =>
+          new Promise<void>((resolve) => {
+            if (signal?.aborted) {
+              resolve();
+              return;
+            }
+            wake = resolve;
+            timerId = setTimeout(notify, 250);
+          });
+
+        yield* drainTokenStream(
+          queue,
+          state,
+          trackToken,
+          deadline,
+          `Native streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
+          waitOnce,
+          signal
+        );
+
         return;
-      }
-      const reason = error?.message || String(error);
-      console.warn('Native local LLM streaming failed, using mock fallback:', reason);
-      useFallback = true;
-      localLlmFallbackReason = reason;
-    } finally {
-      if (onAbort && signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
-      if (timerId) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-      subscription?.remove();
-      subscription = null;
-    }
-  }
-
-  // Mock generator fallback: simulated text generation delays
-  const responseText = mockResponseTemplate(prompt);
-  const words = responseText.split(' ');
-
-  for (let i = 0; i < words.length; i++) {
-    if (signal?.aborted) return;
-    const token = words[i] + (i === words.length - 1 ? '' : ' ');
-    // Realistic delay simulating local inference token emission
-    const delay = process.env.NODE_ENV === 'test' ? 10 : 80;
-    await new Promise<void>((resolve) => {
-      let onAbort: (() => void) | null = null;
-      const timeoutId = setTimeout(() => {
+      } catch (error: any) {
+        if (signal?.aborted) {
+          return;
+        }
+        const reason = error?.message || String(error);
+        if (/timed out/i.test(reason)) {
+          timedOut = true;
+          extTurn?.markError?.('timeout');
+          turn?.setErrorClass('timeout');
+        }
+        console.warn('llama.rn streaming failed, using mock fallback:', reason);
+        useFallback = true;
+        fellBackAtRuntime = true;
+        turn?.setSimulated(true);
+        extTurn?.setEngine?.('local-mock');
+        localLlmFallbackReason = reason;
+      } finally {
         if (onAbort && signal) {
           signal.removeEventListener('abort', onAbort);
         }
-        resolve();
-      }, delay);
-      if (signal) {
-        onAbort = () => {
-          clearTimeout(timeoutId);
-          resolve();
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
+        if (timerId) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
       }
-    });
-
-    if (signal?.aborted) return;
-
-    if (onToken) {
-      onToken(token);
     }
-    yield token;
+
+    if (!useFallback && GemmaNative && typeof GemmaNative.streamLlmResponse === 'function') {
+      let subscription: { remove: () => void } | null = null;
+      let onAbort: (() => void) | null = null;
+      let timerId: NodeJS.Timeout | null = null;
+      try {
+        if (signal?.aborted) {
+          return;
+        }
+        const emitter = new NativeEventEmitter(GemmaNative);
+
+        const queue: string[] = [];
+        const state: TokenStreamState = { finished: false, failure: null };
+        let wake: (() => void) | null = null;
+
+        const notify = () => {
+          if (timerId) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          const w = wake;
+          wake = null;
+          w?.();
+        };
+
+        onAbort = () => {
+          subscription?.remove();
+          subscription = null;
+          notify();
+        };
+
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        subscription = emitter.addListener(GEMMA_STREAM_EVENT, (event: GemmaStreamEvent) => {
+          if (signal?.aborted) {
+            subscription?.remove();
+            subscription = null;
+            notify();
+            return;
+          }
+          if (event?.type === 'token') {
+            if (event.token) {
+              queue.push(event.token);
+            }
+          } else if (event?.type === 'done') {
+            state.finished = true;
+          } else if (event?.type === 'error') {
+            state.failure = new Error(event.message || 'Native generation error');
+            state.finished = true;
+          }
+          notify();
+        });
+
+        await GemmaNative.streamLlmResponse(prompt);
+
+        const deadline = nowMs() + NATIVE_STREAM_TIMEOUT_MS;
+        const waitOnce = () =>
+          new Promise<void>((resolve) => {
+            if (signal?.aborted) {
+              resolve();
+              return;
+            }
+            wake = resolve;
+            timerId = setTimeout(notify, 250);
+          });
+
+        yield* drainTokenStream(
+          queue,
+          state,
+          trackToken,
+          deadline,
+          `Native streaming timed out after ${NATIVE_STREAM_TIMEOUT_MS / 1000}s`,
+          waitOnce,
+          signal
+        );
+
+        return;
+      } catch (error: any) {
+        if (signal?.aborted) {
+          return;
+        }
+        const reason = error?.message || String(error);
+        if (/timed out/i.test(reason)) {
+          timedOut = true;
+          extTurn?.markError?.('timeout');
+          turn?.setErrorClass('timeout');
+        }
+        console.warn('Native local LLM streaming failed, using mock fallback:', reason);
+        useFallback = true;
+        fellBackAtRuntime = true;
+        turn?.setSimulated(true);
+        extTurn?.setEngine?.('local-mock');
+        localLlmFallbackReason = reason;
+      } finally {
+        if (onAbort && signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        if (timerId) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        subscription?.remove();
+        subscription = null;
+      }
+    }
+
+    const responseText = mockResponseTemplate(prompt);
+    const words = responseText.split(' ');
+
+    for (let i = 0; i < words.length; i++) {
+      if (signal?.aborted) return;
+      const token = words[i] + (i === words.length - 1 ? '' : ' ');
+      const delay = process.env.NODE_ENV === 'test' ? 10 : 80;
+      await new Promise<void>((resolve) => {
+        let onAbort: (() => void) | null = null;
+        const timeoutId = setTimeout(() => {
+          if (onAbort && signal) {
+            signal.removeEventListener('abort', onAbort);
+          }
+          resolve();
+        }, delay);
+        if (signal) {
+          onAbort = () => {
+            clearTimeout(timeoutId);
+            resolve();
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      });
+
+      if (signal?.aborted) return;
+
+      trackToken(token);
+      yield token;
+    }
+  } catch (err: unknown) {
+    if (!signal?.aborted) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const cls = /timed out/i.test(reason) ? 'timeout' : err instanceof Error ? err.name : 'local_error';
+      extTurn?.markError?.(cls);
+      turn?.setErrorClass(cls);
+    }
+    throw err;
+  } finally {
+    const resolvedTokens = completionTokens ?? (tokenCount > 0 ? tokenCount : null);
+    if (extTurn?.addTokens) {
+      extTurn.addTokens(promptTokens, resolvedTokens);
+    } else {
+      turn?.setTokens(promptTokens, resolvedTokens);
+    }
+    if (timedOut) {
+      extTurn?.markError?.('timeout');
+      turn?.setErrorClass('timeout');
+    }
+    if (!turn) {
+      const totalMs = Math.max(0, nowMs() - streamStart);
+      record(METRIC_NAMES.LOCAL_TOTAL_MS, totalMs);
+      if (firstTokenAt !== null) {
+        record(METRIC_NAMES.LOCAL_TTFT_MS, Math.max(0, firstTokenAt - streamStart));
+        const genMs = Math.max(0, nowMs() - firstTokenAt);
+        if (genMs > 0) {
+          record(
+            METRIC_NAMES.LOCAL_CHARS_PER_SEC,
+            Number(((charCount * 1000) / genMs).toFixed(2))
+          );
+          if (resolvedTokens !== null) {
+            record(
+              METRIC_NAMES.LOCAL_TOKENS_PER_SEC,
+              Number(((resolvedTokens * 1000) / genMs).toFixed(2))
+            );
+          }
+        }
+      }
+      if (resolvedTokens !== null) {
+        record(METRIC_NAMES.LOCAL_TOKENS, resolvedTokens);
+      }
+      if (timedOut) {
+        counter(METRIC_NAMES.LOCAL_TIMEOUT_COUNT).inc();
+      }
+      if (hadFallbackAtEntry || fellBackAtRuntime) {
+        counter(METRIC_NAMES.LOCAL_FALLBACK_COUNT).inc();
+      }
+    } else if ((hadFallbackAtEntry || fellBackAtRuntime) && !extTurn?.setEngine) {
+      counter(METRIC_NAMES.LOCAL_FALLBACK_COUNT).inc();
+    }
   }
 }
 
@@ -1472,6 +1613,7 @@ export async function runLocalDecision(
         };
         options.signal.addEventListener('abort', onAbort, { once: true });
       }
+      const decideStartedAt = nowMs();
       try {
         const result = await ctx.decide(prepared.body);
         if (options?.signal?.aborted) {
@@ -1479,6 +1621,7 @@ export async function runLocalDecision(
         }
         return result;
       } finally {
+        record(METRIC_NAMES.LOCAL_TOTAL_MS, Math.max(0, nowMs() - decideStartedAt));
         if (onAbort && options?.signal) {
           options.signal.removeEventListener('abort', onAbort);
         }

@@ -21,7 +21,13 @@ test.describe('Daily briefing', () => {
     await page.goto(SEED_URL);
     await waitForControlHook(page);
 
+    const loaded = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/briefing/config') &&
+        response.request().method() === 'GET',
+    );
     await goTo(page, '/settings/briefing');
+    expect((await loaded).ok()).toBe(true);
 
     const todayToggle = page.getByText(/Today Events \(On\)/).first();
     await expect(todayToggle).toBeVisible();
@@ -47,7 +53,13 @@ test.describe('Daily briefing', () => {
     // (A plain reload would drop the e2e query params after in-app navigation.)
     await page.goto(SEED_URL);
     await waitForControlHook(page);
+    const reloaded = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/briefing/config') &&
+        response.request().method() === 'GET',
+    );
     await goTo(page, '/settings/briefing');
+    expect((await reloaded).ok()).toBe(true);
 
     await expect(page.getByText(/Today Events \(Off\)/).first()).toBeVisible();
     await expect(page.getByText('Quarterly tax deadline').first()).toBeVisible();
@@ -56,7 +68,13 @@ test.describe('Daily briefing', () => {
   test('deleting a watch item persists', async ({ page }) => {
     await page.goto(SEED_URL);
     await waitForControlHook(page);
+    const loaded = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/briefing/config') &&
+        response.request().method() === 'GET',
+    );
     await goTo(page, '/settings/briefing');
+    expect((await loaded).ok()).toBe(true);
 
     const watchInput = page.getByPlaceholder("e.g., Mom's birthday on Sept 12");
     await watchInput.fill('Renew passport');

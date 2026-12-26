@@ -9,6 +9,7 @@ import {
   Share,
   KeyboardAvoidingView,
   Alert,
+  Platform,
   StyleSheet,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -27,12 +28,37 @@ interface ThreadOptionsModalProps {
   onClose: () => void;
 }
 
+async function saveExportFile(
+  filename: string,
+  content: string,
+  mimeType: string,
+  dialogTitle: string,
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    return;
+  }
+  const fileUri = `${FileSystem.cacheDirectory}${filename}`;
+  await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
+  await Sharing.shareAsync(fileUri, { mimeType, dialogTitle });
+}
+
 export default function ThreadOptionsModal({
   visible,
   thread,
   onClose,
 }: ThreadOptionsModalProps) {
-  const { togglePinThread, renameThread, deleteThread, messages } = useChatStore();
+  const togglePinThread = useChatStore((state) => state.togglePinThread);
+  const renameThread = useChatStore((state) => state.renameThread);
+  const deleteThread = useChatStore((state) => state.deleteThread);
   const [isEditing, setIsEditing] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [cachedThread, setCachedThread] = useState<Thread | null>(null);
@@ -131,7 +157,7 @@ export default function ThreadOptionsModal({
 
   const handleExportMarkdown = async () => {
     try {
-      const threadMsgs = messages[activeThread.id] || [];
+      const threadMsgs = useChatStore.getState().messages[activeThread.id] || [];
       if (threadMsgs.length === 0) {
         Alert.alert('Info', 'This conversation has no messages to export.');
         return;
@@ -143,7 +169,6 @@ export default function ThreadOptionsModal({
         .toLowerCase()
         .slice(0, 30);
       const filename = `vela-chat-${cleanTitle || 'export'}-${dateStr}.md`;
-      const fileUri = `${FileSystem.cacheDirectory}${filename}`;
 
       let mdContent = `# Vela Chat: ${activeThread.title}\n`;
       mdContent += `*Exported on: ${new Date().toLocaleString()}*\n`;
@@ -158,8 +183,7 @@ export default function ThreadOptionsModal({
         mdContent += `---\n\n`;
       });
 
-      await FileSystem.writeAsStringAsync(fileUri, mdContent, { encoding: FileSystem.EncodingType.UTF8 });
-      await Sharing.shareAsync(fileUri, { mimeType: 'text/markdown', dialogTitle: 'Export Chat' });
+      await saveExportFile(filename, mdContent, 'text/markdown', 'Export Chat');
     } catch (err: any) {
       console.error('Error exporting markdown:', err);
       Alert.alert('Error', 'Failed to export chat.');
@@ -169,7 +193,7 @@ export default function ThreadOptionsModal({
 
   const handleExportJson = async () => {
     try {
-      const threadMsgs = messages[activeThread.id] || [];
+      const threadMsgs = useChatStore.getState().messages[activeThread.id] || [];
       if (threadMsgs.length === 0) {
         Alert.alert('Info', 'This conversation has no messages to export.');
         return;
@@ -181,7 +205,6 @@ export default function ThreadOptionsModal({
         .toLowerCase()
         .slice(0, 30);
       const filename = `vela-chat-${cleanTitle || 'export'}-${dateStr}.json`;
-      const fileUri = `${FileSystem.cacheDirectory}${filename}`;
 
       const exportData = {
         thread: {
@@ -196,8 +219,7 @@ export default function ThreadOptionsModal({
 
       const jsonContent = JSON.stringify(exportData, null, 2);
 
-      await FileSystem.writeAsStringAsync(fileUri, jsonContent, { encoding: FileSystem.EncodingType.UTF8 });
-      await Sharing.shareAsync(fileUri, { mimeType: 'application/json', dialogTitle: 'Export Chat as JSON' });
+      await saveExportFile(filename, jsonContent, 'application/json', 'Export Chat as JSON');
     } catch (err: any) {
       console.error('Error exporting JSON:', err);
       Alert.alert('Error', 'Failed to export chat.');

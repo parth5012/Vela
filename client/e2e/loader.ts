@@ -34,14 +34,33 @@ import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
+import {
+  useImageGalleryStore,
+  type GeneratedImageItem,
+} from '../store/useImageGalleryStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
-import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
+import {
+  clearPersistedMetrics,
+  flush as flushRuntimeMetrics,
+  reset as resetRuntimeMetrics,
+  snapshot as snapshotRuntimeMetrics,
+} from '../utils/metrics';
+import { clearAllTurnMetricsDb, loadRecentTurnMetrics } from '../db/messageMetricsRepository';
+import {
+  clearAllTurnMetrics,
+  getRecentTurnMetrics,
+  seedTurnMetrics,
+} from '../store/useTurnMetricsStore';
+import type { ChatTurnMetrics } from '../utils/chatTurnMetrics';
+import type { E2EMetricsState } from './types';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
-export const E2E_DEFAULT_API_URL = 'http://127.0.0.1:8123';
+export const E2E_DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_E2E_BACKEND_URL || 'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
 export const E2E_THREAD_ID = '00000000-0000-4000-a000-000000000495';
 export const E2E_THREAD_TITLE = 'E2E Chat';
@@ -74,6 +93,19 @@ export interface E2EConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  maxImagesPerMessage?: number;
+  cloudPrivacyConsent?: boolean;
+  floatingOverlay?: {
+    enabled: boolean;
+    dockSide: 'left' | 'right';
+    dockY: number;
+    enableVoice: boolean;
+    enableImages: boolean;
+  };
+  showMessagePerfChip?: boolean;
+  perfHudMode?: 'off' | 'compact' | 'expanded';
+  perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 export interface E2EThreadInput {
@@ -98,6 +130,12 @@ export interface E2EThreadsState {
 export interface E2ETasksState {
   tasks: TaskEntity[];
   count: number;
+}
+
+export interface E2ETaskRunsState {
+  runs: TaskRunEntity[];
+  count: number;
+  runningCount: number;
 }
 
 export interface E2EOAuthInput {
@@ -162,6 +200,27 @@ export interface E2ESafetyState {
   thoughts?: string;
 }
 
+export interface E2EGalleryInput {
+  id?: string;
+  prompt: string;
+  negativePrompt?: string;
+  model?: string;
+  timestamp?: number;
+  width?: number;
+  height?: number;
+  steps?: number;
+  seed?: number;
+  uri?: string;
+  isPinned?: boolean;
+}
+
+export interface E2EGalleryState {
+  images: GeneratedImageItem[];
+  count: number;
+  searchQuery: string;
+  unlimitedStorage: boolean;
+}
+
 export interface E2ESettingsInput {
   theme?: ThemeName;
   fontSize?: 'small' | 'medium' | 'large';
@@ -174,6 +233,10 @@ export interface E2ESettingsInput {
   connectionMode?: ConnectionMode;
   apiUrl?: string;
   apiKey?: string;
+  showMessagePerfChip?: boolean;
+  perfHudMode?: 'off' | 'compact' | 'expanded';
+  perfDetailLevel?: 'basic' | 'detailed';
+  perfUiEnabled?: boolean;
 }
 
 function queryParams(): URLSearchParams {
@@ -335,6 +398,13 @@ export function getConfigState(): E2EConfigState {
     modelName: state.modelName,
     userName: state.userName,
     deviceAgentPermissions: state.deviceAgentPermissions,
+    maxImagesPerMessage: state.maxImagesPerMessage,
+    cloudPrivacyConsent: state.cloudPrivacyConsent,
+    floatingOverlay: state.floatingOverlay,
+    showMessagePerfChip: state.showMessagePerfChip,
+    perfHudMode: state.perfHudMode,
+    perfDetailLevel: state.perfDetailLevel,
+    perfUiEnabled: state.perfUiEnabled,
   };
 }
 
@@ -349,6 +419,18 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
   if (settings.defaultAgent) store.setDefaultAgent(settings.defaultAgent);
   if (settings.userName) store.setUserName(settings.userName);
   if (settings.connectionMode) store.setConnectionMode(settings.connectionMode);
+  if (settings.showMessagePerfChip !== undefined) {
+    store.setShowMessagePerfChip(settings.showMessagePerfChip);
+  }
+  if (settings.perfHudMode !== undefined) {
+    store.setPerfHudMode(settings.perfHudMode);
+  }
+  if (settings.perfDetailLevel !== undefined) {
+    store.setPerfDetailLevel(settings.perfDetailLevel);
+  }
+  if (settings.perfUiEnabled !== undefined) {
+    store.setPerfUiEnabled(settings.perfUiEnabled);
+  }
   if (settings.apiUrl !== undefined && settings.apiKey !== undefined) {
     store.setConfig(settings.apiUrl, settings.apiKey);
     store.setHasCompletedOnboarding(true);
@@ -443,6 +525,20 @@ export async function getTasksState(): Promise<E2ETasksState> {
   return {
     tasks: rows,
     count: rows.length,
+  };
+}
+
+/**
+ * Inspect recorded task runs so a spec can wait on a real terminal status
+ * instead of a UI badge, and prove a deleted task leaves no run in progress.
+ */
+export async function getTaskRunsState(): Promise<E2ETaskRunsState> {
+  await initializeDatabase();
+  const rows = (await db.select().from(taskRuns)) as TaskRunEntity[];
+  return {
+    runs: rows,
+    count: rows.length,
+    runningCount: rows.filter((run) => run.status === 'running').length,
   };
 }
 
@@ -599,6 +695,90 @@ export function getSafetyState(): E2ESafetyState {
   };
 }
 
+const E2E_GALLERY_IMAGE_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#818cf8"/><circle cx="32" cy="32" r="18" fill="#0f172a"/></svg>'
+)}`;
+
+async function waitForGalleryHydration(timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (useImageGalleryStore.getState().hasHydrated) return;
+    await sleep(25);
+  }
+  throw new Error('E2E: image gallery store never hydrated');
+}
+
+/**
+ * Seed generated images into the persisted gallery store.
+ */
+export async function seedGallery(
+  imagesList?: E2EGalleryInput[],
+  clearFirst = true
+): Promise<E2EGalleryState> {
+  await waitForGalleryHydration();
+
+  const defaults: E2EGalleryInput[] = [
+    {
+      id: 'gen-e2e-001',
+      prompt: 'Aurora lighthouse over a calm sea',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_000_000,
+      width: 512,
+      height: 512,
+      steps: 20,
+      seed: 42,
+    },
+    {
+      id: 'gen-e2e-002',
+      prompt: 'Neon forest at midnight',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_060_000,
+      width: 384,
+      height: 384,
+      steps: 12,
+      seed: -1,
+    },
+  ];
+
+  const source = imagesList && imagesList.length > 0 ? imagesList : defaults;
+  const items: GeneratedImageItem[] = source.map((img, index) => ({
+    id: img.id ?? `gen-e2e-${String(index + 1).padStart(3, '0')}`,
+    prompt: img.prompt,
+    negativePrompt: img.negativePrompt,
+    model: img.model ?? 'SD 1.5 LCM Q4_0',
+    timestamp: img.timestamp ?? Date.now() + index,
+    width: img.width ?? 512,
+    height: img.height ?? 512,
+    steps: img.steps ?? 20,
+    seed: img.seed ?? -1,
+    uri: img.uri ?? E2E_GALLERY_IMAGE_URI,
+    isPinned: img.isPinned ?? false,
+  }));
+
+  const existing = clearFirst ? [] : useImageGalleryStore.getState().images;
+  useImageGalleryStore.setState({ images: [...items, ...existing] });
+  return getGalleryState();
+}
+
+export function getGalleryState(): E2EGalleryState {
+  const state = useImageGalleryStore.getState();
+  return {
+    images: state.images,
+    count: state.images.length,
+    searchQuery: state.searchQuery,
+    unlimitedStorage: state.unlimitedStorage,
+  };
+}
+
+/**
+ * Delete one gallery image through the store action the viewer calls.
+ * The viewer's own confirm uses `Alert.alert`, which is a no-op on web.
+ */
+export async function deleteGalleryImage(id: string): Promise<E2EGalleryState> {
+  await useImageGalleryStore.getState().deleteImage(id);
+  return getGalleryState();
+}
+
 /**
  * Simulate push notification payload delivery and routing.
  */
@@ -689,6 +869,9 @@ export async function resetWorld(): Promise<void> {
   useOfflineStore.getState().reset();
   usePluginStore.getState().reset();
   useConfigStore.getState().clearConfig();
+  await clearPersistedMetrics();
+  clearAllTurnMetrics();
+  await clearAllTurnMetricsDb();
 
   await resetE2EDatabase();
   await configure();
@@ -782,6 +965,34 @@ export async function loadFixture(name: string): Promise<any> {
   }
 }
 
+export function getMetricsState(): E2EMetricsState {
+  return {
+    snapshot: snapshotRuntimeMetrics(),
+    recentTurns: [...getRecentTurnMetrics()],
+  };
+}
+
+export async function getPersistedTurnMetrics(limit = 100): Promise<ChatTurnMetrics[]> {
+  return loadRecentTurnMetrics(limit);
+}
+
+export async function resetMetrics(): Promise<void> {
+  await clearAllTurnMetricsDb();
+  clearAllTurnMetrics();
+  await clearPersistedMetrics();
+}
+
+export async function flushMetrics(): Promise<boolean> {
+  return flushRuntimeMetrics();
+}
+
+export function seedMetrics(turns: ChatTurnMetrics[] = []): E2EMetricsState {
+  if (turns.length > 0) {
+    seedTurnMetrics(turns);
+  }
+  return getMetricsState();
+}
+
 const api = {
   configure,
   seedChat,
@@ -791,6 +1002,7 @@ const api = {
   goTo,
   seedTasks,
   getTasksState,
+  getTaskRunsState,
   seedExecution,
   seedSettings,
   seedThreads,
@@ -804,11 +1016,19 @@ const api = {
   getOfflineState,
   seedSafety,
   getSafetyState,
+  seedGallery,
+  getGalleryState,
+  deleteGalleryImage,
+  getMetricsState,
+  getPersistedTurnMetrics,
+  resetMetrics,
+  flushMetrics,
+  seedMetrics,
   simulatePushNotification,
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
-  version: 2 as const,
+  version: 3 as const,
 };
 
 export type VelaE2EApi = typeof api;
@@ -825,6 +1045,16 @@ export function installE2ELoader(): VelaE2EApi {
   if (params.get('e2e_unconfigured') === '1' || params.get('e2e_seed') === 'setup') {
     useConfigStore.getState().clearConfig();
     useChatStore.getState().clearStore();
+    return api;
+  }
+
+  const pathname = (globalThis as { location?: { pathname?: string } }).location?.pathname ?? '';
+  if (
+    pathname === '/setup' &&
+    !params.get('e2e_seed') &&
+    !params.get('e2e_api_url') &&
+    params.get('replay') !== 'true'
+  ) {
     return api;
   }
 
