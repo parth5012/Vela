@@ -36,7 +36,6 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from google_auth_oauthlib.flow import Flow
 from httpx import HTTPStatusError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import AliasChoices, BaseModel, Field
@@ -81,6 +80,9 @@ from utils.model_manifest import (
     project_single_model_config,
 )
 from utils.ulid import generate_ulid
+
+# Lazy-loaded on first OAuth request; kept at module scope for test patching.
+Flow = None
 
 # Eval-only in-memory conversation history keyed by normalized thread_id.
 # Retains multi-turn dialogue state during evaluations without writing to Experience database.
@@ -1655,7 +1657,10 @@ def oauth_google_authorize(
     # the server exchanges the code with its client_secret. The callback performs
     # a manual token exchange that never sends a code_verifier, so auto-generating
     # one here would make Google reject the exchange with a 400.
-    flow = Flow.from_client_config(
+    flow_cls = Flow
+    if flow_cls is None:
+        from google_auth_oauthlib.flow import Flow as flow_cls
+    flow = flow_cls.from_client_config(
         client_config,
         scopes=SCOPES,
         redirect_uri=backend_redirect_uri,
@@ -1684,7 +1689,10 @@ def oauth_login(chat_id: int):
             "token_uri": "https://oauth2.googleapis.com/token"
         }
     }
-    flow = Flow.from_client_config(
+    flow_cls = Flow
+    if flow_cls is None:
+        from google_auth_oauthlib.flow import Flow as flow_cls
+    flow = flow_cls.from_client_config(
         client_config,
         scopes=SCOPES,
         redirect_uri=config.get(env_keys.GOOGLE_REDIRECT_URI, "http://localhost:8000/oauth/callback"),
