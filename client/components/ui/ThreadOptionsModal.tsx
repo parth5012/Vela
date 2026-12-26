@@ -15,6 +15,7 @@ import {
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { styles } from './threadOptionsStyles';
+import { confirmDestructive } from '../../utils/confirmDestructive';
 import { useChatStore } from '../../store/useChatStore';
 import type { Thread } from '../../types/chat';
 import PressableScale from './PressableScale';
@@ -243,20 +244,14 @@ export default function ThreadOptionsModal({
   };
 
   const handleDelete = () => {
-    Alert.alert(
+    confirmDestructive(
       'Delete Conversation',
       'Are you sure you want to delete this conversation? This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            deleteThread(activeThread.id);
-            onClose();
-          },
-        },
-      ]
+      () => {
+        deleteThread(activeThread.id);
+        onClose();
+      },
+      { confirmLabel: 'Delete' },
     );
   };
 

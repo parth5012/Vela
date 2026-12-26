@@ -182,7 +182,7 @@ export default function PermissionsHubScreen() {
           Alert.alert('Done', 'Agent tiers reset to defaults.');
         }
       },
-      'Reset'
+      { confirmLabel: 'Reset' }
     );
   }, [resetAgentTiers]);
 
