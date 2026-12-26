@@ -36,6 +36,8 @@ jest.mock('../db/chatRepository', () => ({
 jest.mock('../utils/localLlm', () => ({
   initializeLocalModel: jest.fn(async () => {}),
   streamLocalLlmResponse: jest.fn(),
+  isUsingMockFallback: jest.fn(() => false),
+  getLoadedModelName: jest.fn(() => null),
   isLocalLlmDown: jest.fn(() => false),
   isStoredModelUsable: jest.fn(async () => true),
   localModelStorageKey: jest.fn(),
@@ -259,7 +261,7 @@ describe('Multi-turn tool loop abortion & streamController delegation', () => {
       });
       // Capture the REAL onToolCall/onToolResult guards from app/index.tsx.
       (buildVercelCloudTools as jest.Mock).mockImplementation(
-        (_first: any, _second: any, callbacks: CapturedToolCallbacks) => {
+        async (_first: any, _second: any, callbacks: CapturedToolCallbacks) => {
           capturedCallbacks = callbacks;
           return { vercel: true } as any;
         }

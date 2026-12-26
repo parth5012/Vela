@@ -15,9 +15,14 @@ export default function SourceCard({ src, colors, sizes, accentHex }: { src: Sea
   const [imgError, setImgError] = React.useState(false);
 
   const handlePress = async () => {
+    const trimmedUrl = (src.url || '').trim();
+    if (!trimmedUrl.startsWith('https://') && !trimmedUrl.startsWith('http://')) {
+      Alert.alert('Unsupported Link', 'Only HTTP and HTTPS links can be opened.');
+      return;
+    }
     try {
-      await Linking.openURL(src.url);
-    } catch (error) {
+      await Linking.openURL(trimmedUrl);
+    } catch {
       Alert.alert('Error', 'Could not open link in browser.');
     }
   };
@@ -28,6 +33,8 @@ export default function SourceCard({ src, colors, sizes, accentHex }: { src: Sea
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open source: ${src.title || src.siteName || 'link'}`}
       style={({ pressed }) => [
         styles.sourceCard,
         { backgroundColor: 'rgba(0,0,0,0.3)', borderColor: colors.glassBorder },

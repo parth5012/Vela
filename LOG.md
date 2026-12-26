@@ -210,6 +210,18 @@ Each entry:
   - `python3 vela_ci.py ci --stack backend`: `scripts-tests` ok (11/11), `ruff` ok (clean on changed lines), `pytest` 777 passed / 81.17% coverage (only the 2 pre-existing `origin/main` `tests/test_vela_ci.py` failures).
   - `python3 vela_ci.py ci --stack client`: `arch` ok, `eslint` ok, `tsc` ok, `jest` ok (182/182 suites, 2030 passed, 1 skipped); `jest-coverage` 178/179 suites passed (2014 passed, 1 skipped) with 1 pre-existing 5000 ms timeout flake in `__tests__/localAiScreen.test.tsx` under coverage load (passes 13/13 standalone with `--coverage`).
 
+## 2026-12-21 — Client lints & user-facing performance metrics (branch t3/1cdcbbae)
+- Delivered:
+  - **Metrics core** (`client/utils/`): `metrics.ts` (bounded 1,000-sample buffer, AsyncStorage persistence, flush generation guards), `metricsCatalog.ts` (names, definitions, redaction), `metricsFormat.ts` (plain-language report, newest-first turns), `metricsBudgets.ts`, `monotonicClock.ts`, `perfTracker.ts`, `frameMetrics.ts`, `networkMetrics.ts`, `storageMetrics.ts`, `healthProbe.ts`.
+  - **Turn metrics**: `chatTurnMetrics.ts` capture lifecycle (TTFT, generation, tokens/s, idle gaps, tools, retries, outcome) wired through `streamController.ts` and the server/cloud/local engines; `store/useTurnMetricsStore.ts` cache; `db/messageMetricsRepository.ts` + `db/migrations/0010_message_metrics.sql` (FK cascade, WAL flush, FK retry, single-flight prune at 500, startup seed in `app/_layout.tsx`).
+  - **UI**: `components/perf/` Performance HUD (compact/expanded/hide, background polling stop, reduced motion), `MessageMetricsChip`, `MessageOptionsModal` stats + copy, `/settings/performance` diagnostics (health probe, DB size, copy report, clear history), `/browser` suppression, 44dp targets, cloud-provider last-turn summary.
+  - **Lints**: 40 custom `eslint-rules/*.js` (a11y, list keys, async effects, listener cleanup, metric hot paths, secrets, SQLite/WebView/linking safety, clocks/dates, selectors/transactions) each with RuleTester red-before-green coverage; hardened `scripts/design-lint.mjs`; dependency-cruiser db/perf/styles boundaries; `vela_ci.py` ruff gating now covers working-tree and untracked `.py` changes; e2e coverage validation.
+- Verification:
+  - `python3 vela_ci.py ci --stack client` green after final fixes (7 steps, 440.7s: arch, eslint, design, tsc, jest 227 suites, jest-coverage, e2e-coverage).
+  - Playwright: `performance.spec.ts` pass (49.3s); `chat`, `message-actions`, `settings` 9/9 pass.
+  - Targeted Jest: 483 rule/UI/loader tests and 70 metrics/DB tests pass; `localAiScreen.test.tsx` 13/13 under `--coverage --maxWorkers=2`; `tsc --noEmit` clean.
+- Reviews: Round 1 council + Hydrogen 4 audits (scores 6-7/10) fixed every accepted finding. Round 2 ran three independent read-only audits; accepted fixes: `no-uncleaned-listener` false positive on `unsubscribe()`, async-effect references, per-chunk callbacks via call sites/`useCallback`, secret keys via `let` and object members, fetch `bind`/sequence aliases, list-key arithmetic/`String()`, copy-stats 44dp target, and E2E assertions that now prove persisted and cleared state. Round 3 council (SubQ Savant 1.4 Free): 9/10, satisfied, no blocking findings; follow-up `f99a3c97` surfaced the 500-response retention and hardened the FK retry. Seaglass alpha free was absent from the catalog; Hy4 flash Free, DeepSeek V4.1 Flash Free and Muse Ember 1.1 Free were quota-blocked. Remaining alias-resolution limits are tracked as `TD-LINT-01`; web E2E in-memory DB as `TD-E2E-01`; visual baseline drift as `TD-VIS-01`.
+- Status: Done locally on branch `t3/1cdcbbae`; not pushed or merged.
 ## 2026-12-18 — ontology workaround audit + Phase 1 consolidation (branch `ch/audit-ontological-workarounds`, worktree `ch-fbc27300`)
 - Audit: `.tmp/ontology-audit.md` enumerates 12 ontological fault lines across backend/client (conversation as universal key, alias layers, nullable sum types, sentinels, dual-dialect schema, vector-vs-ILIKE, stream lifecycle flags, naive-UTC time, wire versions, mirrored rules, mock/real conflation, typing escapes). Plan: `.tmp/ontology-refactor-plan.md`.
 - Phase 1, four parallel subagents on non-overlapping files:
@@ -266,6 +278,14 @@ Each entry:
 - Measured after: same hydration profile 103 ms / 0 AsyncStorage writes (the final snapshot is coalesced by slice 1).
 - Verification: `chatFeed` + `chatRepository` 39/39; related suites green; `npx tsc --noEmit` clean; eslint 0 errors on changed files.
 - Council: same round as slice 1 (DeepSeek V4.1 Flash Free 6/10, HY4 Flash Free 7/10) asked for the streaming guard, `activeThreadId` preservation, persist `version`/`migrate` preservation and identity tests; all addressed.
+
+## 2026-12-23 — E2E coverage: settings hub, tool consent, OAuth callback (branch t3/e2e-swarm-hub-consent-oauth)
+- Status: Review. Added three backlog specs (B15, B13, B08) and updated `client/e2e/ui/COVERAGE.md`.
+- `settings-hub.spec.ts`: every hub row (22 rows / 9 groups, duplicates included) is opened from the hub, its visible target title asserted, and the hub reached again (in-app Back, gallery's Back to chat + reopen, replay Close). Existing stack screens stay mounted hidden, so title/hub assertions filter to visible matches.
+- `tool-consent.spec.ts`: a scripted `device_setting_put` backend turn raises the high-risk Safety Authorization card; Deny Once stores an error tool result in the agent loop; a second call with Allow Once stores the labelled web mock result. Extra: the microphone `PermissionRequestCard` is denied on hold-to-speak.
+- `oauth-callback.spec.ts`: success verdict + account + persisted `backendConnected` after real `/oauth/token` storage; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error and Try again is a no-op. Tokens are revoked through the real API for isolation.
+- App fix: the device-tool consent effect read only `useChatStore` content, but WF-455 diverts streamed tokens to `useActiveStreamStore` until the turn lands, so `<call:device_*>` tags never reached the safety dialog while streaming (the tool just timed out). The effect now prefers the live overlay text for the last assistant message.
+- Verification: `settings-hub.spec.ts` 9/9, `tool-consent.spec.ts` 2/2, `oauth-callback.spec.ts` 4/4 on both assigned ports (8241/8242) and default ports; neighbouring `chat`, `chat-edge`, `safety-tier-badges` 9/9 on default ports; `npx tsc --noEmit` clean; `python vela_ci.py ci --stack client` green (arch, eslint, tsc, jest, jest-coverage).
 
 ## 2026-12-23 — E2E swarm: overlay, feed primitives, sync badges (branch t3/e2e-swarm-overlay-feed-sync)
 - Status: Review.
