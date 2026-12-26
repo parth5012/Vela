@@ -1,10 +1,10 @@
 import React, { useMemo } from 'react';
-import { View, StyleSheet, Platform, Text, Pressable, ScrollView } from 'react-native';
+import { View, StyleSheet, Platform, Text, Pressable, ScrollView, type TextStyle } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import Markdown from 'react-native-markdown-display';
+import Markdown, { type ASTNode, type MarkdownProps } from 'react-native-markdown-display';
 import { parseContent, parseContentIncremental, parseContentIncrementalFast } from '../../utils/latexExtractor';
 import { perfTracker } from '../../utils/perfTracker';
-import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getTypeScale, type ThemeName, type FontSizes } from '../../utils/theme';
+import { THEME_COLORS, ACCENT_COLORS, getTypeScale, type ThemeName, type ThemeColors, type FontSizes } from '../../utils/theme';
 
 // Lazy-loaded heavy modules to avoid blocking initial cold launch bundle evaluation
 let LazyLatexRenderer: React.ComponentType<any> | null = null;
@@ -23,56 +23,84 @@ function getMermaidRenderer(): React.ComponentType<any> {
   return LazyMermaidRenderer!;
 }
 
-const MarkdownBlock = React.memo(function MarkdownBlock({
-  content,
-  rules,
-  style,
-}: {
-  content: string;
-  rules: Record<string, any>;
-  style: any;
-}) {
-  return (
-    <Markdown rules={rules} style={style}>
-      {content}
-    </Markdown>
-  );
-});
+type RichTextFontSize = 'small' | 'medium' | 'large';
+type RichTextAccentColor = 'indigo' | 'emerald' | 'rose' | 'amber' | 'violet' | 'pink' | 'orange' | 'blue';
+type MarkdownRules = NonNullable<MarkdownProps['rules']>;
+type MarkdownStyles = NonNullable<MarkdownProps['style']>;
 
-interface RichTextProps {
-  content: string;
-  theme?: ThemeName;
-  fontSize?: 'small' | 'medium' | 'large';
-  accentColor?: 'indigo' | 'emerald' | 'rose' | 'amber' | 'violet' | 'pink' | 'orange' | 'blue';
-  colors?: typeof THEME_COLORS[keyof typeof THEME_COLORS];
-  sizes?: FontSizes;
-  accentHex?: string;
-  onCopyText?: (text: string) => void;
-  isStreaming?: boolean;
+interface MarkdownRuleNode extends ASTNode {
+  sourceInfo?: string;
+  info?: string;
 }
 
-export default function RichText({
-  content,
-  theme = 'berry',
-  fontSize = 'medium',
-  accentColor = 'indigo',
-  colors: colorsOverride,
-  sizes: sizesOverride,
-  accentHex: accentHexOverride,
-  onCopyText,
-  isStreaming = false,
-}: RichTextProps) {
-  const segments = useMemo(() => {
-    return perfTracker.measureMarkdownParse(content, () =>
-      isStreaming ? parseContentIncrementalFast(content) : parseContent(content)
-    );
-  }, [content, isStreaming]);
-  const colors = colorsOverride || THEME_COLORS[theme] || THEME_COLORS.berry;
-  const sizes = sizesOverride || getTypeScale(theme, fontSize);
-  const accentHex = accentHexOverride || ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
+interface MarkdownStyleBundle {
+  markdownStyles: MarkdownStyles;
+  plainTextStyle: TextStyle;
+}
 
-  const rules = useMemo(() => ({
-    fence: (node: any) => {
+interface RulesCacheParams {
+  theme: ThemeName;
+  fontSize: RichTextFontSize;
+  accentColor: RichTextAccentColor;
+  colors: ThemeColors;
+  sizes: FontSizes;
+  accentHex: string;
+  isStreaming: boolean;
+}
+
+const MAX_INNER_CACHE_ENTRIES = 64;
+const PLAIN_TEXT_UNSAFE_CHAR_RE = /[\u0000-\u001f\u007f\u2028\u2029"#$%&'()*+\-:<>@[\\\]^_`{|}~=]/;
+const PLAIN_TEXT_UNSAFE_SEQ_RE = /\.\.|,,|!!|\?\?|^\d{1,9}\.(?:\s|$)|http|www\./i;
+
+const rulesCache = new WeakMap<ThemeColors, WeakMap<FontSizes, Map<string, MarkdownRules>>>();
+const styleBundleCache = new WeakMap<ThemeColors, WeakMap<FontSizes, Map<string, MarkdownStyleBundle>>>();
+
+function getOrCreateInnerMap<V>(
+  outer: WeakMap<ThemeColors, WeakMap<FontSizes, Map<string, V>>>,
+  colors: ThemeColors,
+  sizes: FontSizes,
+): Map<string, V> {
+  let bySizes = outer.get(colors);
+  if (!bySizes) {
+    bySizes = new WeakMap<FontSizes, Map<string, V>>();
+    outer.set(colors, bySizes);
+  }
+  let byVariant = bySizes.get(sizes);
+  if (!byVariant) {
+    byVariant = new Map<string, V>();
+    bySizes.set(sizes, byVariant);
+  }
+  return byVariant;
+}
+
+function setBoundedEntry<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= MAX_INNER_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) {
+      cache.delete(oldest);
+    }
+  }
+  cache.set(key, value);
+}
+
+function isPlainTextMarkdownSegment(content: string): boolean {
+  if (content.length === 0 || content !== content.trim()) {
+    return false;
+  }
+  return !PLAIN_TEXT_UNSAFE_CHAR_RE.test(content) && !PLAIN_TEXT_UNSAFE_SEQ_RE.test(content);
+}
+
+function buildMarkdownRules({
+  theme,
+  fontSize,
+  accentColor,
+  colors,
+  sizes,
+  accentHex,
+  isStreaming,
+}: RulesCacheParams): MarkdownRules {
+  return {
+    fence: (node: MarkdownRuleNode) => {
       const codeText = node.content || '';
       const lang = node.sourceInfo || node.info || '';
 
@@ -140,7 +168,7 @@ export default function RichText({
         </View>
       );
     },
-    code_block: (node: any) => {
+    code_block: (node: MarkdownRuleNode) => {
       const codeText = node.content || '';
       return (
         <View key={node.key} style={[styles.codeBlockWrapper, { backgroundColor: colors.codeBg || colors.background, borderColor: colors.border }]}>
@@ -165,10 +193,28 @@ export default function RichText({
           </ScrollView>
         </View>
       );
-    }
-  }), [theme, fontSize, accentColor, colors, sizes, accentHex, isStreaming]);
+    },
+  };
+}
 
-  const dynamicMarkdownStyles = useMemo(() => ({
+function getMarkdownRules(params: RulesCacheParams): MarkdownRules {
+  const byVariant = getOrCreateInnerMap(rulesCache, params.colors, params.sizes);
+  const key = `${params.accentHex}\0${params.isStreaming ? '1' : '0'}\0${params.theme}\0${params.fontSize}\0${params.accentColor}`;
+  const cached = byVariant.get(key);
+  if (cached) {
+    return cached;
+  }
+  const built = buildMarkdownRules(params);
+  setBoundedEntry(byVariant, key, built);
+  return built;
+}
+
+function buildMarkdownStyleBundle(
+  colors: ThemeColors,
+  sizes: FontSizes,
+  accentHex: string,
+): MarkdownStyleBundle {
+  const markdownStyles: MarkdownStyles = {
     body: {
       color: colors.text,
       fontSize: sizes.text,
@@ -178,7 +224,7 @@ export default function RichText({
     },
     link: {
       color: accentHex,
-      textDecorationLine: 'underline' as const,
+      textDecorationLine: 'underline',
     },
     code_inline: {
       backgroundColor: 'rgba(0, 0, 0, 0.25)',
@@ -227,7 +273,7 @@ export default function RichText({
       fontSize: sizes.title + 2,
       lineHeight: Math.round((sizes.title + 2) * 1.25),
       letterSpacing: sizes.titleLetterSpacing,
-      fontWeight: 'bold' as const,
+      fontWeight: 'bold',
       marginTop: 16,
       marginBottom: 8,
     },
@@ -236,7 +282,7 @@ export default function RichText({
       fontSize: sizes.title,
       lineHeight: Math.round(sizes.title * 1.25),
       letterSpacing: sizes.titleLetterSpacing,
-      fontWeight: 'bold' as const,
+      fontWeight: 'bold',
       marginTop: 14,
       marginBottom: 8,
     },
@@ -245,7 +291,7 @@ export default function RichText({
       fontSize: sizes.title - 2,
       lineHeight: Math.round((sizes.title - 2) * 1.25),
       letterSpacing: sizes.titleLetterSpacing,
-      fontWeight: 'bold' as const,
+      fontWeight: 'bold',
       marginTop: 12,
       marginBottom: 6,
     },
@@ -298,22 +344,125 @@ export default function RichText({
     },
     th: {
       padding: 6,
-      fontWeight: 'bold' as const,
+      fontWeight: 'bold',
     },
     strong: {
-      fontWeight: 'bold' as const,
+      fontWeight: 'bold',
       color: colors.text,
     },
     em: {
-      fontStyle: 'italic' as const,
+      fontStyle: 'italic',
     },
-  }), [colors, sizes, accentHex]);
+  };
+
+  const plainTextStyle: TextStyle = {
+    color: colors.text,
+    fontSize: sizes.text,
+    lineHeight: sizes.lineHeight,
+    letterSpacing: sizes.letterSpacing,
+    fontWeight: sizes.fontWeight,
+    marginTop: 0,
+    marginBottom: 8,
+  };
+
+  return { markdownStyles, plainTextStyle };
+}
+
+function getMarkdownStyleBundle(
+  colors: ThemeColors,
+  sizes: FontSizes,
+  accentHex: string,
+): MarkdownStyleBundle {
+  const byVariant = getOrCreateInnerMap(styleBundleCache, colors, sizes);
+  const cached = byVariant.get(accentHex);
+  if (cached) {
+    return cached;
+  }
+  const built = buildMarkdownStyleBundle(colors, sizes, accentHex);
+  setBoundedEntry(byVariant, accentHex, built);
+  return built;
+}
+
+const MarkdownBlock = React.memo(function MarkdownBlock({
+  content,
+  rules,
+  style,
+}: {
+  content: string;
+  rules: MarkdownRules;
+  style: MarkdownStyles;
+}) {
+  return (
+    <Markdown rules={rules} style={style}>
+      {content}
+    </Markdown>
+  );
+});
+
+interface RichTextProps {
+  content: string;
+  theme?: ThemeName;
+  fontSize?: RichTextFontSize;
+  accentColor?: RichTextAccentColor;
+  colors?: ThemeColors;
+  sizes?: FontSizes;
+  accentHex?: string;
+  onCopyText?: (text: string) => void;
+  isStreaming?: boolean;
+}
+
+export default function RichText({
+  content,
+  theme = 'berry',
+  fontSize = 'medium',
+  accentColor = 'indigo',
+  colors: colorsOverride,
+  sizes: sizesOverride,
+  accentHex: accentHexOverride,
+  onCopyText,
+  isStreaming = false,
+}: RichTextProps) {
+  const segments = useMemo(() => {
+    return perfTracker.measureMarkdownParse(content, () =>
+      isStreaming ? parseContentIncrementalFast(content) : parseContent(content)
+    );
+  }, [content, isStreaming]);
+  const colors = colorsOverride || THEME_COLORS[theme] || THEME_COLORS.berry;
+  const sizes = sizesOverride || getTypeScale(theme, fontSize);
+  const accentHex = accentHexOverride || ACCENT_COLORS[accentColor] || ACCENT_COLORS.indigo;
+  const styleBundle = getMarkdownStyleBundle(colors, sizes, accentHex);
+  let rules: MarkdownRules | undefined;
 
   return (
     <View style={styles.container}>
       {segments.map((segment, index) => {
         if (segment.type === 'markdown') {
-          return <MarkdownBlock key={index} content={segment.content} rules={rules} style={dynamicMarkdownStyles as any} />;
+          if (isPlainTextMarkdownSegment(segment.content)) {
+            return (
+              <Text key={index} style={styleBundle.plainTextStyle}>
+                {segment.content}
+              </Text>
+            );
+          }
+          if (!rules) {
+            rules = getMarkdownRules({
+              theme,
+              fontSize,
+              accentColor,
+              colors,
+              sizes,
+              accentHex,
+              isStreaming,
+            });
+          }
+          return (
+            <MarkdownBlock
+              key={index}
+              content={segment.content}
+              rules={rules}
+              style={styleBundle.markdownStyles}
+            />
+          );
         } else if (segment.type === 'latex-inline') {
           if (isStreaming) {
             return (
