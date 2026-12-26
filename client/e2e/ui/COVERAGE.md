@@ -75,12 +75,18 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
 | Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
 
+## Lifecycle specs (added 2026-12-22)
+
+Multi-step state lifecycles for settings, tasks, and the in-app browser, each runnable via `python vela_ci.py e2e`:
+
+| Cloud provider key lifecycle | `client/e2e/ui/specs/settings-cloud-keys.spec.ts` | A bad key shows the inline `/models` 401 error; a good key lists models, stays masked (password field), and persists across reload; an empty key is not saved. |
+| Tasks run then delete | `client/e2e/ui/specs/tasks-run-now.spec.ts` | Run Now executes a task against the backend, records a terminal run row (completed/failed) shown in the card, banner, and history modal, and deleting the task leaves no run in progress. |
+| Browser quick links | `client/e2e/ui/specs/browser-quick-links.spec.ts` | A quick link URL is saved and restored after reload, the URL bar follows URL-bar navigation (with scheme normalization), and Back/Forward enabled state follows the history flags. |
 ## Visual baseline suite (advisory)
 
 `client/e2e/visual/visual.spec.ts` runs under `client/playwright.visual.config.ts` at 360x640 in two projects: normal motion and `prefers-reduced-motion: reduce`. Baselines generated in the Linux CI container are canonical; runs on any other platform are advisory. Regenerate with `npm run e2e:visual:update` from `client/`.
 
 | Screen | Baseline name | What is captured |
-|---|---|---|
 | Setup wizard | `setup` | First-launch welcome screen |
 | Chat, empty | `chat-empty` | Composer and welcome state |
 | Chat, thread | `chat-thread` | Seeded two-message transcript |
@@ -108,3 +114,13 @@ The `reduced motion: message options opens settled` and `reduced motion: setup c
 | Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
 | Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
 | Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
+
+## Backlog coverage specs (added 2026-12-23)
+
+Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright coverage:
+
+| ID | Area | Spec Path | What is Asserted |
+|---|---|---|---|
+| B15 | Settings hub click-through | `client/e2e/ui/specs/settings-hub.spec.ts` | Every hub row (all 22 rows across the 9 groups, including duplicate destinations) opens its target screen, asserts the target title while visible, and returns to the hub. Covers gallery and onboarding replay too. |
+| B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
+| B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |
