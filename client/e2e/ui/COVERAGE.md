@@ -155,6 +155,9 @@ Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright cov
 | B15 | Settings hub click-through | `client/e2e/ui/specs/settings-hub.spec.ts` | Every hub row (all 22 rows across the 9 groups, including duplicate destinations) opens its target screen, asserts the target title while visible, and returns to the hub. Covers gallery and onboarding replay too. |
 | B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
 | B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |
+| B02 | Cloud provider routing | `client/e2e/ui/specs/cloud-providers.spec.ts` | A custom OpenAI-compatible endpoint is saved into the config store, set active (cloud mode), and survives a cold reload; an empty key is refused with no state change. |
+| B14 | Remaining message actions | `client/e2e/ui/specs/message-actions-extra.spec.ts` | Copy Code Blocks Only writes exactly the fenced code to the clipboard; Response Info reports model/word/character counts; Download as MD closes the sheet and reports the web sharing failure. |
+| B19 | Briefing failure & history | `client/e2e/ui/specs/briefing-failure-history.spec.ts` | A real 401 on `PUT /api/briefing/config` raises the Save Failed alert and leaves the server config unchanged; the history screen with zero rows shows its empty state and settings action. |
 
 ## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges
 
