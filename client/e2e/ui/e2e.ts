@@ -56,6 +56,9 @@ export interface ConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  activeCloudProvider?: string;
+  cloudProviders?: Record<string, { model?: string; baseUrl?: string }>;
+  cloudApiKeys?: Record<string, string>;
   maxImagesPerMessage?: number;
   cloudPrivacyConsent?: boolean;
   floatingOverlay?: {
@@ -69,6 +72,11 @@ export interface ConfigState {
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
   perfUiEnabled?: boolean;
+}
+
+export interface RecordedAlert {
+  title: string;
+  message?: string;
 }
 
 export interface SyncQueueState {
@@ -131,6 +139,8 @@ export interface VelaE2EApi {
   simulateDeviceTokenRegistration(token: string): Promise<boolean>;
   loadFixture(name: string): Promise<any>;
   resetWorld(): Promise<void>;
+  getRecordedAlerts(): RecordedAlert[];
+  clearRecordedAlerts(): void;
   version: 3;
 }
 
@@ -442,6 +452,18 @@ export async function simulateDeviceTokenRegistration(page: Page, token: string)
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.simulateDeviceTokenRegistration(t);
   }, token);
+}
+
+/**
+ * Alerts the app raised since the last reset. react-native-web renders
+ * `Alert.alert` as a no-op, so the E2E loader records the calls instead.
+ */
+export async function recordedAlerts(page: Page): Promise<RecordedAlert[]> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getRecordedAlerts();
+  });
 }
 
 export async function metricsState(page: Page): Promise<E2EMetricsState> {
