@@ -1,4 +1,3 @@
-import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import StableDiffusionNative from '../modules/stable-diffusion';
 
@@ -488,6 +487,7 @@ export async function detectRamBytes(options?: { allowEmulator?: boolean }): Pro
   }
   
   try {
+    const Device = require('expo-device') as typeof import('expo-device');
     const memory = Device.totalMemory;
     if (memory && memory > 0) {
       return memory;

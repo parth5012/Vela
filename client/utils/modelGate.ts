@@ -11,7 +11,6 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { detectRamBytes } from './ramDetection';
 
@@ -125,6 +124,7 @@ export interface NetworkDownloadCheckResult {
  */
 export function detectCpuArchitecture(): string {
   if (Platform.OS === 'android') {
+    const Device = require('expo-device') as typeof import('expo-device');
     const supported = Device.supportedCpuArchitectures;
     if (Array.isArray(supported) && supported.length > 0) {
       return supported[0];
