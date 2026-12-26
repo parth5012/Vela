@@ -66,6 +66,8 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+| Offline queue conflict resolution | `client/e2e/ui/specs/offline-conflict.spec.ts` | An edit queued offline plus a newer server revision of the same message id opens the conflict modal on reconnect. Keep Server, Keep Both and Keep Local each persist the chosen version, leave no duplicate or lost message rows, and converge on the next flush. |
+| Starter plugin packs | `client/e2e/ui/specs/plugin-starters.spec.ts` | Installing the Suggestion Starters pack adds its three cards to the chat welcome starters and the Installed Starters card; uninstalling removes them from both and from backend truth. A plugin starter sends its card text through the real backend. |
 | Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
 | Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
 | Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
@@ -89,8 +91,6 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 
 ## Chat & history surface specs (added 2026-12-23)
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
 | Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
 | Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
