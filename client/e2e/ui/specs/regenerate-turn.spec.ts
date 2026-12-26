@@ -23,7 +23,7 @@ async function regenerateLastAssistantMessage(page: import('@playwright/test').P
   // MessageOptionsModal opens on a 500ms long press.
   await assistantBubble.click({ delay: 600 });
   await expect(page.getByText('Message Options').first()).toBeVisible();
-  await page.getByLabel('Regenerate Response').click();
+  await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).click();
 }
 
 test.describe('Regenerate a turn', () => {
@@ -50,6 +50,9 @@ test.describe('Regenerate a turn', () => {
     await scriptBackend(request, [['Fresh ', 'reply after retry.']]);
     await regenerateLastAssistantMessage(page);
 
+    await expect
+      .poll(async () => (await backendState(request)).remaining_turns, { timeout: 60_000 })
+      .toBe(0);
     const regenerated = await waitForIdle(page);
     expect(regenerated.streaming).toBe(false);
     expect(transcriptOf(regenerated)).toEqual([
@@ -75,6 +78,9 @@ test.describe('Regenerate a turn', () => {
     await scriptBackend(request, [['Second ', 'answer.']]);
     await regenerateLastAssistantMessage(page);
 
+    await expect
+      .poll(async () => (await backendState(request)).remaining_turns, { timeout: 60_000 })
+      .toBe(0);
     const second = await waitForIdle(page);
     expect(transcriptOf(second)).toEqual(['user:Ask once', 'assistant:Second answer.']);
     await expect(page.getByText('First answer.')).toHaveCount(0);
