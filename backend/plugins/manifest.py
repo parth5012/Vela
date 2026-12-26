@@ -34,8 +34,27 @@ class AgentManifestEntry(BaseModel):
         return stripped
 
 
+class SkillManifestEntry(BaseModel):
+    """Single skill definition inside a declarative plugin manifest."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str = Field(..., max_length=120)
+    description: str = Field(..., max_length=2000)
+    prompt: str = Field(..., max_length=32000)
+
+    @field_validator("name", "description", "prompt")
+    @classmethod
+    def _require_non_empty_skill_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Skill manifest entry name, description, and prompt must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+
 class PluginManifest(BaseModel):
-    """Validated declarative persona plugin manifest."""
+    """Validated declarative plugin manifest for personas and skills."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -48,6 +67,7 @@ class PluginManifest(BaseModel):
     permissions: list[str] = Field(default_factory=list, max_length=32)
     min_app_version: str = Field(default="1.0.0", alias="minAppVersion", max_length=64)
     agents: list[AgentManifestEntry] = Field(default_factory=list, max_length=50)
+    skills: list[SkillManifestEntry] = Field(default_factory=list, max_length=50)
 
     @field_validator("id", "version", "name")
     @classmethod

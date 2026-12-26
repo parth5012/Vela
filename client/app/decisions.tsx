@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -11,17 +11,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { LiquidDecisionCard } from '../components/chat/LiquidDecisionCard';
 import PressableScale from '../components/ui/PressableScale';
-import { useAurora } from '../hooks/useAurora';
+import { useAurora, type AuroraTheme } from '../hooks/useAurora';
 import { useConfigStore } from '../store/useConfigStore';
 import {
   useDecisionResultsStore,
+  type ActiveDecisionExecution,
   type DecisionSessionRecord,
 } from '../store/useDecisionResultsStore';
-import type { LiquidQuestion, LiquidQuestionType } from '../types/liquidDecisions';
+import type {
+  LiquidDecisionCostEstimate,
+  LiquidQuestion,
+  LiquidQuestionType,
+} from '../types/liquidDecisions';
 import { formatEstimatedDecisionCost } from '../utils/liquidDecisionConsent';
 import { executeLiquidDecisionTool } from '../utils/liquidDecisionTool';
 import { estimateDecisionInput } from '../utils/providers/liquidDecisions';
-import { hexToRgba } from '../utils/theme';
+import { hexToRgba, type FontSizes, type ThemeColors } from '../utils/theme';
 
 const INTERACTIVE_TYPES: { id: Exclude<LiquidQuestionType, 'box' | 'boxes'>; label: string }[] = [
   { id: 'noul', label: 'noul' },
@@ -38,6 +43,375 @@ const MODE_OPTIONS: { id: 'auto' | 'cloud' | 'local'; label: string }[] = [
   { id: 'cloud', label: 'Cloud d1.2' },
   { id: 'local', label: 'On-Device' },
 ];
+
+const decisionKeyExtractor = (item: DecisionSessionRecord) => item.id;
+
+const DecisionItemSeparator = React.memo(function DecisionItemSeparator() {
+  return <View style={styles.itemSeparator} />;
+});
+
+const DecisionResultRow = React.memo(function DecisionResultRow({
+  item,
+  onRetry,
+}: {
+  item: DecisionSessionRecord;
+  onRetry: () => void;
+}) {
+  return (
+    <View style={styles.resultWrapper}>
+      <LiquidDecisionCard
+        status="completed"
+        envelope={item.envelope}
+        sourceText={item.sourceText}
+        sourceImageUri={item.sourceImages?.[0]}
+        onRetry={onRetry}
+      />
+    </View>
+  );
+});
+
+const DecisionsEmptyState = React.memo(function DecisionsEmptyState({
+  colors,
+}: {
+  colors: ThemeColors;
+}) {
+  return (
+    <View
+      testID="decisions-empty-state"
+      style={[
+        styles.emptyCard,
+        { backgroundColor: colors.glass, borderColor: colors.glassBorder },
+      ]}
+    >
+      <Text style={[styles.emptyTitle, { color: colors.text }]}>
+        No decisions evaluated in this session yet
+      </Text>
+      <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+        Run an evaluation above or ask an agent in chat to invoke liquid_decision.
+      </Text>
+    </View>
+  );
+});
+
+interface DecisionStatusBannerProps {
+  colors: ThemeColors;
+  liquidDecisionModel: string;
+  liquidApiKey: string;
+  localDecisionModelName: string;
+}
+
+const DecisionStatusBanner = React.memo(function DecisionStatusBanner({
+  colors,
+  liquidDecisionModel,
+  liquidApiKey,
+  localDecisionModelName,
+}: DecisionStatusBannerProps) {
+  return (
+    <View
+      style={[
+        styles.statusBanner,
+        { backgroundColor: colors.glass, borderColor: colors.glassBorder },
+      ]}
+    >
+      <View style={styles.statusRow}>
+        <Text style={[styles.statusLabel, { color: colors.textMuted }]}>Cloud Model</Text>
+        <Text style={[styles.statusValue, { color: colors.text }]}>
+          {`${liquidDecisionModel} (${liquidApiKey.trim() ? 'Key configured' : 'No API key'})`}
+        </Text>
+      </View>
+      <View style={styles.statusRow}>
+        <Text style={[styles.statusLabel, { color: colors.textMuted }]}>On-Device Model</Text>
+        <Text style={[styles.statusValue, { color: colors.text }]}>{localDecisionModelName}</Text>
+      </View>
+    </View>
+  );
+});
+
+interface DecisionWorkbenchFormProps {
+  colors: ThemeColors;
+  sizes: FontSizes;
+  aurora: AuroraTheme;
+  accent: string;
+  questionType: Exclude<LiquidQuestionType, 'box' | 'boxes'>;
+  onChangeQuestionType: (t: Exclude<LiquidQuestionType, 'box' | 'boxes'>) => void;
+  instructions: string;
+  onChangeInstructions: (text: string) => void;
+  choiceOptions: string;
+  onChangeChoiceOptions: (text: string) => void;
+  stateText: string;
+  onChangeStateText: (text: string) => void;
+  executionMode: 'auto' | 'cloud' | 'local';
+  onChangeExecutionMode: (mode: 'auto' | 'cloud' | 'local') => void;
+  liveEstimate: LiquidDecisionCostEstimate | null;
+  targetPreviewMode: 'cloud' | 'local';
+  inlineError: string | null;
+  isEvaluating: boolean;
+  onEvaluate: () => void;
+}
+
+const DecisionWorkbenchForm = React.memo(function DecisionWorkbenchForm({
+  colors,
+  sizes,
+  aurora,
+  accent,
+  questionType,
+  onChangeQuestionType,
+  instructions,
+  onChangeInstructions,
+  choiceOptions,
+  onChangeChoiceOptions,
+  stateText,
+  onChangeStateText,
+  executionMode,
+  onChangeExecutionMode,
+  liveEstimate,
+  targetPreviewMode,
+  inlineError,
+  isEvaluating,
+  onEvaluate,
+}: DecisionWorkbenchFormProps) {
+  return (
+    <View
+      style={[
+        styles.workbenchCard,
+        { backgroundColor: colors.bubbleAssistant, borderColor: colors.bubbleAssistantBorder },
+      ]}
+    >
+      <Text style={[styles.sectionTitle, { color: colors.text, fontSize: sizes.text }]}>
+        Evaluate Structured Decision
+      </Text>
+
+      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Question Type</Text>
+      <View style={styles.chipGroup}>
+        {INTERACTIVE_TYPES.map((item) => {
+          const active = questionType === item.id;
+          return (
+            <Pressable
+              key={item.id}
+              onPress={() => onChangeQuestionType(item.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: active ? accent : colors.glass,
+                  borderColor: active ? accent : colors.glassBorder,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  { color: active ? aurora.onAccent : colors.text },
+                ]}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Instructions</Text>
+      <TextInput
+        value={instructions}
+        onChangeText={onChangeInstructions}
+        placeholder="What should Liquid d1 evaluate?"
+        placeholderTextColor={colors.textDark}
+        style={[
+          styles.input,
+          { backgroundColor: colors.glass, borderColor: colors.glassBorder, color: colors.text },
+        ]}
+      />
+
+      {questionType === 'choice' && (
+        <>
+          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+            Choice Options (comma-separated)
+          </Text>
+          <TextInput
+            value={choiceOptions}
+            onChangeText={onChangeChoiceOptions}
+            placeholder="billing, infrastructure, support"
+            placeholderTextColor={colors.textDark}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.glass,
+                borderColor: colors.glassBorder,
+                color: colors.text,
+              },
+            ]}
+          />
+        </>
+      )}
+
+      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>State Input</Text>
+      <TextInput
+        value={stateText}
+        onChangeText={onChangeStateText}
+        multiline
+        numberOfLines={3}
+        placeholder="Paste text to classify, score, or extract spans from..."
+        placeholderTextColor={colors.textDark}
+        style={[
+          styles.input,
+          styles.textArea,
+          { backgroundColor: colors.glass, borderColor: colors.glassBorder, color: colors.text },
+        ]}
+      />
+
+      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Execution Target</Text>
+      <View style={styles.chipGroup}>
+        {MODE_OPTIONS.map((opt) => {
+          const active = executionMode === opt.id;
+          return (
+            <Pressable
+              key={opt.id}
+              onPress={() => onChangeExecutionMode(opt.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: active ? hexToRgba(accent, 0.16) : colors.glass,
+                  borderColor: active ? accent : colors.glassBorder,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterChipText,
+                  { color: active ? accent : colors.text },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {liveEstimate && (
+        <Text style={[styles.estimateLine, { color: colors.textMuted }]}>
+          {`Estimated: ~${liveEstimate.estimatedTotalTokens} tokens (${formatEstimatedDecisionCost(
+            liveEstimate,
+            targetPreviewMode
+          )})`}
+        </Text>
+      )}
+
+      {inlineError && (
+        <Text style={[styles.inlineError, { color: accent }]}>{inlineError}</Text>
+      )}
+
+      <PressableScale
+        scaleTo={0.97}
+        onPress={onEvaluate}
+        disabled={isEvaluating}
+        accessibilityRole="button"
+        accessibilityLabel="Run Liquid Decision"
+        testID="run-decision-button"
+        style={[styles.runButton, { backgroundColor: accent }]}
+      >
+        <Text style={[styles.runButtonText, { color: aurora.onAccent }]}>
+          {isEvaluating ? 'Evaluating...' : 'Run Decision'}
+        </Text>
+      </PressableScale>
+    </View>
+  );
+});
+
+interface DecisionListHeaderProps extends DecisionWorkbenchFormProps {
+  liquidDecisionModel: string;
+  liquidApiKey: string;
+  localDecisionModelName: string;
+  activeExecution: ActiveDecisionExecution | null;
+  onCancelActive: () => void;
+  resultsCount: number;
+}
+
+const DecisionListHeader = React.memo(function DecisionListHeader({
+  liquidDecisionModel,
+  liquidApiKey,
+  localDecisionModelName,
+  activeExecution,
+  onCancelActive,
+  resultsCount,
+  ...formProps
+}: DecisionListHeaderProps) {
+  return (
+    <View style={styles.headerSections}>
+      {/* Engine status banner */}
+      <DecisionStatusBanner
+        colors={formProps.colors}
+        liquidDecisionModel={liquidDecisionModel}
+        liquidApiKey={liquidApiKey}
+        localDecisionModelName={localDecisionModelName}
+      />
+
+      {/* Active execution progress / error */}
+      {activeExecution && activeExecution.status !== 'completed' && (
+        <LiquidDecisionCard
+          status={activeExecution.status}
+          model={activeExecution.model}
+          mode={activeExecution.mode}
+          questionCount={activeExecution.questionCount}
+          questionTypes={activeExecution.questionTypes}
+          errorMessage={activeExecution.errorMessage}
+          onCancel={activeExecution.status === 'evaluating' ? onCancelActive : undefined}
+          onRetry={
+            activeExecution.status === 'error' || activeExecution.status === 'cancelled'
+              ? formProps.onEvaluate
+              : undefined
+          }
+        />
+      )}
+
+      {/* Quick evaluator workbench */}
+      <DecisionWorkbenchForm {...formProps} />
+
+      <View style={styles.resultsHeaderRow}>
+        <Text style={[styles.sectionTitle, { color: formProps.colors.text, fontSize: formProps.sizes.text }]}>
+          {`Session Results (${resultsCount})`}
+        </Text>
+        <Text style={[styles.ephemeralHint, { color: formProps.colors.textMuted }]}>
+          Ephemeral in-memory session
+        </Text>
+      </View>
+    </View>
+  );
+});
+
+function buildLiquidQuestion(
+  questionType: Exclude<LiquidQuestionType, 'box' | 'boxes'>,
+  instructions: string,
+  choiceOptions: string
+): LiquidQuestion {
+  const cleanInstructions = instructions.trim() || 'Evaluate the input state';
+  if (questionType === 'choice') {
+    const parts = choiceOptions
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const criteria: Record<string, string> = {};
+    for (const p of parts.length > 0 ? parts : ['yes', 'no']) {
+      criteria[p] = p;
+    }
+    return { type: 'choice', instructions: cleanInstructions, criteria };
+  }
+  if (questionType === 'score') {
+    return {
+      type: 'score',
+      instructions: cleanInstructions,
+      criteria: ['1', '2', '3', '4', '5'],
+    };
+  }
+  if (questionType === 'spans') {
+    return { type: 'spans', instructions: cleanInstructions, max: 4 };
+  }
+  return { type: questionType, instructions: cleanInstructions } as LiquidQuestion;
+}
 
 export default function DecisionResultsScreen() {
   const router = useRouter();
@@ -73,31 +447,10 @@ export default function DecisionResultsScreen() {
 
   const accent = aurora.acc1 || '#801D78';
 
-  const builtQuestion = useMemo<LiquidQuestion>(() => {
-    const cleanInstructions = instructions.trim() || 'Evaluate the input state';
-    if (questionType === 'choice') {
-      const parts = choiceOptions
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const criteria: Record<string, string> = {};
-      for (const p of parts.length > 0 ? parts : ['yes', 'no']) {
-        criteria[p] = p;
-      }
-      return { type: 'choice', instructions: cleanInstructions, criteria };
-    }
-    if (questionType === 'score') {
-      return {
-        type: 'score',
-        instructions: cleanInstructions,
-        criteria: ['1', '2', '3', '4', '5'],
-      };
-    }
-    if (questionType === 'spans') {
-      return { type: 'spans', instructions: cleanInstructions, max: 4 };
-    }
-    return { type: questionType, instructions: cleanInstructions } as LiquidQuestion;
-  }, [questionType, instructions, choiceOptions]);
+  const builtQuestion = useMemo<LiquidQuestion>(
+    () => buildLiquidQuestion(questionType, instructions, choiceOptions),
+    [questionType, instructions, choiceOptions]
+  );
 
   const targetPreviewMode: 'cloud' | 'local' =
     executionMode === 'local'
@@ -125,7 +478,7 @@ export default function DecisionResultsScreen() {
     }
   }, [targetPreviewModel, stateText, builtQuestion]);
 
-  const handleEvaluate = async () => {
+  const handleEvaluate = useCallback(async () => {
     setInlineError(null);
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -146,223 +499,76 @@ export default function DecisionResultsScreen() {
     if (isMountedRef.current && !res.success && res.envelope && !res.envelope.ok) {
       setInlineError(res.envelope.error);
     }
-  };
+  }, [builtQuestion, stateText, executionMode]);
 
-  const handleCancelActive = () => {
+  const handleCancelActive = useCallback(() => {
     abortControllerRef.current?.abort();
     useDecisionResultsStore.getState().cancelExecution(activeExecution?.id);
-  };
+  }, [activeExecution?.id]);
 
-  const renderResultItem = ({ item }: { item: DecisionSessionRecord }) => (
-    <View style={styles.resultWrapper}>
-      <LiquidDecisionCard
-        status="completed"
-        envelope={item.envelope}
-        sourceText={item.sourceText}
-        sourceImageUri={item.sourceImages?.[0]}
-        onRetry={handleEvaluate}
-      />
-    </View>
+  const renderResultItem = useCallback(
+    ({ item }: { item: DecisionSessionRecord }) => (
+      <DecisionResultRow item={item} onRetry={handleEvaluate} />
+    ),
+    [handleEvaluate]
   );
 
-  const listHeader = (
-    <View style={styles.headerSections}>
-      {/* Engine status banner */}
-      <View
-        style={[
-          styles.statusBanner,
-          { backgroundColor: colors.glass, borderColor: colors.glassBorder },
-        ]}
-      >
-        <View style={styles.statusRow}>
-          <Text style={[styles.statusLabel, { color: colors.textMuted }]}>Cloud Model</Text>
-          <Text style={[styles.statusValue, { color: colors.text }]}>
-            {`${liquidDecisionModel} (${liquidApiKey.trim() ? 'Key configured' : 'No API key'})`}
-          </Text>
-        </View>
-        <View style={styles.statusRow}>
-          <Text style={[styles.statusLabel, { color: colors.textMuted }]}>On-Device Model</Text>
-          <Text style={[styles.statusValue, { color: colors.text }]}>{localDecisionModelName}</Text>
-        </View>
-      </View>
+  const listEmpty = useMemo(
+    () => <DecisionsEmptyState colors={colors} />,
+    [colors]
+  );
 
-      {/* Active execution progress / error */}
-      {activeExecution && activeExecution.status !== 'completed' && (
-        <LiquidDecisionCard
-          status={activeExecution.status}
-          model={activeExecution.model}
-          mode={activeExecution.mode}
-          questionCount={activeExecution.questionCount}
-          questionTypes={activeExecution.questionTypes}
-          errorMessage={activeExecution.errorMessage}
-          onCancel={activeExecution.status === 'evaluating' ? handleCancelActive : undefined}
-          onRetry={
-            activeExecution.status === 'error' || activeExecution.status === 'cancelled'
-              ? handleEvaluate
-              : undefined
-          }
-        />
-      )}
-
-      {/* Quick evaluator workbench */}
-      <View
-        style={[
-          styles.workbenchCard,
-          { backgroundColor: colors.bubbleAssistant, borderColor: colors.bubbleAssistantBorder },
-        ]}
-      >
-        <Text style={[styles.sectionTitle, { color: colors.text, fontSize: sizes.text }]}>
-          Evaluate Structured Decision
-        </Text>
-
-        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Question Type</Text>
-        <View style={styles.chipGroup}>
-          {INTERACTIVE_TYPES.map((item) => {
-            const active = questionType === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => setQuestionType(item.id)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? accent : colors.glass,
-                    borderColor: active ? accent : colors.glassBorder,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    { color: active ? aurora.onAccent : colors.text },
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Instructions</Text>
-        <TextInput
-          value={instructions}
-          onChangeText={setInstructions}
-          placeholder="What should Liquid d1 evaluate?"
-          placeholderTextColor={colors.textDark}
-          style={[
-            styles.input,
-            { backgroundColor: colors.glass, borderColor: colors.glassBorder, color: colors.text },
-          ]}
-        />
-
-        {questionType === 'choice' && (
-          <>
-            <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-              Choice Options (comma-separated)
-            </Text>
-            <TextInput
-              value={choiceOptions}
-              onChangeText={setChoiceOptions}
-              placeholder="billing, infrastructure, support"
-              placeholderTextColor={colors.textDark}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: colors.glass,
-                  borderColor: colors.glassBorder,
-                  color: colors.text,
-                },
-              ]}
-            />
-          </>
-        )}
-
-        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>State Input</Text>
-        <TextInput
-          value={stateText}
-          onChangeText={setStateText}
-          multiline
-          numberOfLines={3}
-          placeholder="Paste text to classify, score, or extract spans from..."
-          placeholderTextColor={colors.textDark}
-          style={[
-            styles.input,
-            styles.textArea,
-            { backgroundColor: colors.glass, borderColor: colors.glassBorder, color: colors.text },
-          ]}
-        />
-
-        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Execution Target</Text>
-        <View style={styles.chipGroup}>
-          {MODE_OPTIONS.map((opt) => {
-            const active = executionMode === opt.id;
-            return (
-              <Pressable
-                key={opt.id}
-                onPress={() => setExecutionMode(opt.id)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? hexToRgba(accent, 0.16) : colors.glass,
-                    borderColor: active ? accent : colors.glassBorder,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    { color: active ? accent : colors.text },
-                  ]}
-                >
-                  {opt.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {liveEstimate && (
-          <Text style={[styles.estimateLine, { color: colors.textMuted }]}>
-            {`Estimated: ~${liveEstimate.estimatedTotalTokens} tokens (${formatEstimatedDecisionCost(
-              liveEstimate,
-              targetPreviewMode
-            )})`}
-          </Text>
-        )}
-
-        {inlineError && (
-          <Text style={[styles.inlineError, { color: accent }]}>{inlineError}</Text>
-        )}
-
-        <PressableScale
-          scaleTo={0.97}
-          onPress={handleEvaluate}
-          disabled={activeExecution?.status === 'evaluating'}
-          accessibilityRole="button"
-          accessibilityLabel="Run Liquid Decision"
-          testID="run-decision-button"
-          style={[styles.runButton, { backgroundColor: accent }]}
-        >
-          <Text style={[styles.runButtonText, { color: aurora.onAccent }]}>
-            {activeExecution?.status === 'evaluating' ? 'Evaluating...' : 'Run Decision'}
-          </Text>
-        </PressableScale>
-      </View>
-
-      <View style={styles.resultsHeaderRow}>
-        <Text style={[styles.sectionTitle, { color: colors.text, fontSize: sizes.text }]}>
-          {`Session Results (${results.length})`}
-        </Text>
-        <Text style={[styles.ephemeralHint, { color: colors.textMuted }]}>
-          Ephemeral in-memory session
-        </Text>
-      </View>
-    </View>
+  const listHeader = useMemo(
+    () => (
+      <DecisionListHeader
+        colors={colors}
+        sizes={sizes}
+        aurora={aurora}
+        accent={accent}
+        liquidDecisionModel={liquidDecisionModel}
+        liquidApiKey={liquidApiKey}
+        localDecisionModelName={localDecisionModelName}
+        activeExecution={activeExecution}
+        onCancelActive={handleCancelActive}
+        resultsCount={results.length}
+        questionType={questionType}
+        onChangeQuestionType={setQuestionType}
+        instructions={instructions}
+        onChangeInstructions={setInstructions}
+        choiceOptions={choiceOptions}
+        onChangeChoiceOptions={setChoiceOptions}
+        stateText={stateText}
+        onChangeStateText={setStateText}
+        executionMode={executionMode}
+        onChangeExecutionMode={setExecutionMode}
+        liveEstimate={liveEstimate}
+        targetPreviewMode={targetPreviewMode}
+        inlineError={inlineError}
+        isEvaluating={activeExecution?.status === 'evaluating'}
+        onEvaluate={handleEvaluate}
+      />
+    ),
+    [
+      colors,
+      sizes,
+      aurora,
+      accent,
+      liquidDecisionModel,
+      liquidApiKey,
+      localDecisionModelName,
+      activeExecution,
+      handleCancelActive,
+      results.length,
+      questionType,
+      instructions,
+      choiceOptions,
+      stateText,
+      executionMode,
+      liveEstimate,
+      targetPreviewMode,
+      inlineError,
+      handleEvaluate,
+    ]
   );
 
   return (
@@ -396,25 +602,11 @@ export default function DecisionResultsScreen() {
       <FlatList
         testID="decisions-flat-list"
         data={results}
-        keyExtractor={(item) => item.id}
+        keyExtractor={decisionKeyExtractor}
         renderItem={renderResultItem}
+        ItemSeparatorComponent={DecisionItemSeparator}
         ListHeaderComponent={listHeader}
-        ListEmptyComponent={
-          <View
-            testID="decisions-empty-state"
-            style={[
-              styles.emptyCard,
-              { backgroundColor: colors.glass, borderColor: colors.glassBorder },
-            ]}
-          >
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>
-              No decisions evaluated in this session yet
-            </Text>
-            <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-              Run an evaluation above or ask an agent in chat to invoke liquid_decision.
-            </Text>
-          </View>
-        }
+        ListEmptyComponent={listEmpty}
         contentContainerStyle={styles.listContent}
       />
     </SafeAreaView>
@@ -449,6 +641,9 @@ const styles = StyleSheet.create({
   listContent: {
     padding: 16,
     gap: 14,
+  },
+  itemSeparator: {
+    height: 12,
   },
   headerSections: {
     gap: 14,
@@ -541,7 +736,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   resultWrapper: {
-    marginBottom: 12,
     alignItems: 'center',
   },
   emptyCard: {

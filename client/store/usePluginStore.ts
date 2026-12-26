@@ -36,6 +36,13 @@ export interface PluginAgentEntry {
   tool_names?: string[];
 }
 
+export interface PluginSkillEntry {
+  name: string;
+  description: string;
+  prompt: string;
+  enabled?: boolean;
+}
+
 export interface CatalogPlugin {
   id: string;
   version: string;
@@ -48,6 +55,7 @@ export interface CatalogPlugin {
   installed: boolean;
   installed_version: string | null;
   agents: PluginAgentEntry[];
+  skills?: PluginSkillEntry[];
 }
 
 export interface InstalledPluginSummary {
@@ -57,6 +65,7 @@ export interface InstalledPluginSummary {
   installed_at?: string | null;
   updated_at?: string | null;
   agents: PluginAgentEntry[];
+  skills?: PluginSkillEntry[];
   owned_agent_ids?: string[];
 }
 
@@ -68,6 +77,7 @@ export interface PluginState {
   source: string | null;
   loading: boolean;
   busyPluginId: string | null;
+  busySkillName: string | null;
   error: string | null;
   loadCatalog: (refresh?: boolean) => Promise<void>;
   installPlugin: (
@@ -75,6 +85,7 @@ export interface PluginState {
     versionOrConnection?: string | PluginConnection
   ) => Promise<void>;
   uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
+  toggleSkill: (skillName: string, enabled: boolean) => Promise<void>;
   hydrateFromServer: (plugins: unknown, starters: unknown) => void;
   loadFromServer: (apiUrl: string, apiKey: string, signal?: AbortSignal) => Promise<void>;
   reset: () => void;
@@ -150,7 +161,7 @@ function normalizeStarterCatalog(raw: unknown): StarterManifest[] {
   const byId = new Map<string, StarterManifest>();
   for (const entry of raw) {
     if (!isObjectRecord(entry) || !Array.isArray(entry.starter_cards)) continue;
-    if (entry.starter_cards.length === 0 || Array.isArray(entry.agents)) continue;
+    if (entry.starter_cards.length === 0 || Array.isArray(entry.agents) || Array.isArray(entry.skills)) continue;
     const { id, name, version, starter_cards } = entry;
     if (typeof id !== 'string' || !id) continue;
     byId.set(id, {
@@ -176,6 +187,21 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
   return Array.from(byId.values());
 }
 
+function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
+  const plugins: CatalogPlugin[] = [];
+  for (const entry of raw) {
+    if (!isObjectRecord(entry) || (!Array.isArray(entry.agents) && !Array.isArray(entry.skills))) {
+      continue;
+    }
+    plugins.push({
+      ...(entry as unknown as CatalogPlugin),
+      agents: Array.isArray(entry.agents) ? (entry.agents as PluginAgentEntry[]) : [],
+      skills: Array.isArray(entry.skills) ? (entry.skills as PluginSkillEntry[]) : [],
+    });
+  }
+  return plugins;
+}
+
 function parseCatalogResponse(raw: unknown): {
   source: string | null;
   plugins: CatalogPlugin[];
@@ -186,7 +212,7 @@ function parseCatalogResponse(raw: unknown): {
   if (Array.isArray(raw)) {
     return {
       source: null,
-      plugins: raw.filter((entry) => isObjectRecord(entry) && Array.isArray(entry.agents)) as CatalogPlugin[],
+      plugins: normalizeCatalogPlugins(raw),
       starterCatalog: normalizeStarterCatalog(raw),
       hasStartersPayload: false,
       starters: [],
@@ -195,9 +221,7 @@ function parseCatalogResponse(raw: unknown): {
   if (isObjectRecord(raw) && Array.isArray(raw.plugins)) {
     return {
       source: typeof raw.source === 'string' ? raw.source : null,
-      plugins: raw.plugins.filter(
-        (entry) => isObjectRecord(entry) && Array.isArray(entry.agents)
-      ) as CatalogPlugin[],
+      plugins: normalizeCatalogPlugins(raw.plugins),
       starterCatalog: normalizeStarterCatalog(raw.plugins),
       hasStartersPayload: Array.isArray(raw.starters),
       starters: normalizeInstalledStarters(raw.starters),
@@ -261,6 +285,7 @@ function parseInstalledResponse(raw: unknown): InstalledPluginSummary {
     installed_at: typeof raw.installed_at === 'string' ? raw.installed_at : null,
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
     agents: Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [],
+    skills: Array.isArray(raw.skills) ? (raw.skills as PluginSkillEntry[]) : [],
   };
 }
 
@@ -432,7 +457,7 @@ async function runInstallPersonaPlugin(
   pluginId: string,
   version?: string
 ): Promise<void> {
-  if (get().busyPluginId) return;
+  if (get().busyPluginId || get().busySkillName) return;
   const creds = getServerCredentials();
   if (!creds) {
     set({ error: 'Server connection required to install plugins' });
@@ -460,17 +485,17 @@ async function runInstallPersonaPlugin(
       body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
     });
     const installedEntry = parseInstalledResponse(raw);
-    const ownedAgentIds = await installPluginAgents(
-      installedEntry.agents,
-      priorOwnedIds,
-      knownPluginOwnedIds
-    );
+    const ownedAgentIds =
+      installedEntry.agents.length > 0 || priorOwnedIds.length > 0
+        ? await installPluginAgents(installedEntry.agents, priorOwnedIds, knownPluginOwnedIds)
+        : [];
     const now = new Date().toISOString();
     await upsertInstalledPlugin({
       plugin_id: installedEntry.plugin_id,
       version: installedEntry.version,
       manifest_json: JSON.stringify({
         agents: installedEntry.agents,
+        skills: installedEntry.skills ?? [],
         owned_agent_ids: ownedAgentIds,
       }),
       enabled: true,
@@ -487,7 +512,12 @@ async function runInstallPersonaPlugin(
     ];
     const nextCatalog = get().catalog.map((item) =>
       item.id === pluginId
-        ? { ...item, installed: true, installed_version: installedEntry.version }
+        ? {
+            ...item,
+            installed: true,
+            installed_version: installedEntry.version,
+            skills: item.skills?.map((skill) => ({ ...skill, enabled: true })),
+          }
         : item
     );
     mutationGeneration += 1;
@@ -509,7 +539,7 @@ async function runUninstallPersonaPlugin(
   get: StoreGet,
   pluginId: string
 ): Promise<void> {
-  if (get().busyPluginId) return;
+  if (get().busyPluginId || get().busySkillName) return;
   const creds = getServerCredentials();
   if (!creds) {
     set({ error: 'Server connection required to uninstall plugins' });
@@ -540,18 +570,30 @@ async function runUninstallPersonaPlugin(
       },
       true
     );
+    const hasAgents =
+      (currentInstalled?.agents.length ?? 0) > 0 ||
+      (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
-    await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
-    for (const survivor of remainingInstalled) {
-      if (survivor.agents.length > 0) {
-        await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+    if (hasAgents || ownedAgentIds.length > 0) {
+      await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
+      for (const survivor of remainingInstalled) {
+        if (survivor.agents.length > 0) {
+          await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+        }
       }
+      await refreshPersonasAfterUninstall(creds);
     }
-    await refreshPersonasAfterUninstall(creds);
 
     const nextInstalled = get().installed.filter((item) => item.plugin_id !== pluginId);
     const nextCatalog = get().catalog.map((item) =>
-      item.id === pluginId ? { ...item, installed: false, installed_version: null } : item
+      item.id === pluginId
+        ? {
+            ...item,
+            installed: false,
+            installed_version: null,
+            skills: item.skills?.map((skill) => ({ ...skill, enabled: false })),
+          }
+        : item
     );
     mutationGeneration += 1;
     set({
@@ -641,6 +683,59 @@ async function runLoadStartersFromServer(
   });
 }
 
+function patchSkillEnabled<T extends { skills?: PluginSkillEntry[] }>(
+  items: T[],
+  skillName: string,
+  enabled: boolean
+): T[] {
+  return items.map((item) =>
+    Array.isArray(item.skills)
+      ? {
+          ...item,
+          skills: item.skills.map((skill) =>
+            skill.name === skillName ? { ...skill, enabled } : skill
+          ),
+        }
+      : item
+  );
+}
+
+async function runToggleSkill(
+  set: StoreSet,
+  get: StoreGet,
+  skillName: string,
+  enabled: boolean
+): Promise<void> {
+  if (get().busySkillName || get().busyPluginId) return;
+  const creds = getServerCredentials();
+  if (!creds) {
+    set({ error: 'Server connection required to toggle skills' });
+    return;
+  }
+  mutationGeneration += 1;
+  set({ busySkillName: skillName, error: null });
+  try {
+    const raw = await fetchJson(
+      `${creds.baseUrl}/api/plugins/skills/${encodeURIComponent(skillName)}`,
+      {
+        method: 'PUT',
+        headers: buildAuthHeaders(creds.apiKey),
+        body: JSON.stringify({ enabled }),
+      }
+    );
+    const nextEnabled =
+      isObjectRecord(raw) && typeof raw.enabled === 'boolean' ? raw.enabled : enabled;
+    const nextCatalog = patchSkillEnabled(get().catalog, skillName, nextEnabled);
+    const nextInstalled = patchSkillEnabled(get().installed, skillName, nextEnabled);
+    mutationGeneration += 1;
+    set({ catalog: nextCatalog, installed: nextInstalled, busySkillName: null, error: null });
+  } catch (err) {
+    mutationGeneration += 1;
+    const message = err instanceof Error ? err.message : 'Failed to toggle skill';
+    set({ busySkillName: null, error: message });
+  }
+}
+
 const INITIAL_RESET_STATE = {
   catalog: [] as CatalogPlugin[],
   installed: [] as InstalledPluginSummary[],
@@ -649,6 +744,7 @@ const INITIAL_RESET_STATE = {
   source: null as string | null,
   loading: false,
   busyPluginId: null as string | null,
+  busySkillName: null as string | null,
   error: null as string | null,
 };
 
@@ -678,6 +774,7 @@ export const usePluginStore = create<PluginState>()(
         }
         return runUninstallPersonaPlugin(set, get, pluginId);
       },
+      toggleSkill: (skillName, enabled) => runToggleSkill(set, get, skillName, enabled),
       hydrateFromServer: (plugins, starters) =>
         set({
           starterCatalog: normalizeStarterCatalog(plugins),

@@ -7,6 +7,9 @@ import { syncDatabase, subscribeToStandaloneSync } from './syncManager';
 import { flushUnsyncedCheckins, loadUnsyncedCheckins } from '../db/checkinRepository';
 import { db } from '../db/client';
 import { operationLog } from '../db/schema';
+import { record } from './metrics';
+import { METRIC_NAMES } from './metricsCatalog';
+import { instrumentQuery } from './storageMetrics';
 
 let wired = false;
 let flushInFlight: Promise<void> | null = null;
@@ -18,11 +21,24 @@ let reflushNeeded = false;
 export async function getPendingQueueCount(): Promise<number> {
   let count = 0;
   if (!db) return 0;
+  let oldestCreatedAt: number | null = null;
+
+  const observeCreatedAt = (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return;
+    oldestCreatedAt = oldestCreatedAt === null ? value : Math.min(oldestCreatedAt, value);
+  };
 
   try {
-    const ops = await db.select({ id: operationLog.id }).from(operationLog);
+    const ops = await instrumentQuery('offlineSync.readPendingOps', () =>
+      db
+        .select({ id: operationLog.id, created_at: operationLog.created_at })
+        .from(operationLog)
+    );
     if (ops && Array.isArray(ops)) {
       count += ops.length;
+      for (const op of ops) {
+        observeCreatedAt(op.created_at);
+      }
     }
   } catch (err) {
     console.warn('[offlineSync] Error reading pending operations:', err);
@@ -32,9 +48,18 @@ export async function getPendingQueueCount(): Promise<number> {
     const unsyncedCheckins = await loadUnsyncedCheckins();
     if (unsyncedCheckins && Array.isArray(unsyncedCheckins)) {
       count += unsyncedCheckins.length;
+      for (const row of unsyncedCheckins) {
+        observeCreatedAt(row.created_at);
+      }
     }
   } catch (err) {
     console.warn('[offlineSync] Error reading unsynced check-ins:', err);
+  }
+
+  record(METRIC_NAMES.SYNC_QUEUE_DEPTH, count);
+  if (oldestCreatedAt !== null) {
+    const nowEpochMs = Date.now();
+    record(METRIC_NAMES.SYNC_QUEUE_OLDEST_AGE_MS, Math.max(0, nowEpochMs - oldestCreatedAt));
   }
 
   return count;

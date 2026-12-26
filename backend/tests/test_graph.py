@@ -77,8 +77,9 @@ async def test_build_system_prompt_offloads_io_to_thread(mock_build_hist, mock_b
 
 
 @pytest.mark.asyncio
+@patch("agent.prompt.get_active_skill_prompt", return_value="### Brainstorming Ideas Into Designs\nAsk one question at a time.")
 @patch("agent.prompt.get_db_session")
-async def test_build_system_prompt_injects_active_skill(mock_get_db):
+async def test_build_system_prompt_injects_active_skill(mock_get_db, mock_get_skill_prompt):
     mock_session = MagicMock()
     mock_session.query().filter_by().first.return_value = None
     mock_get_db.return_value.__enter__.return_value = mock_session
@@ -92,13 +93,15 @@ async def test_build_system_prompt_injects_active_skill(mock_get_db):
         "active_skill": "BrainstormingSkill"
     }
     prompt = await build_system_prompt(state)
+    mock_get_skill_prompt.assert_called_once_with(mock_session, "BrainstormingSkill")
     assert "# Active Skill Instructions" in prompt
     assert "### Brainstorming Ideas Into Designs" in prompt
 
 
 @pytest.mark.asyncio
+@patch("agent.prompt.get_active_skill_prompt", return_value="Interview me relentlessly about every aspect of this plan.")
 @patch("agent.prompt.get_db_session")
-async def test_build_system_prompt_injects_grill_me_skill_without_query_field(mock_get_db):
+async def test_build_system_prompt_injects_grill_me_skill_without_query_field(mock_get_db, mock_get_skill_prompt):
     mock_session = MagicMock()
     mock_session.query().filter_by().first.return_value = None
     mock_get_db.return_value.__enter__.return_value = mock_session
@@ -113,6 +116,7 @@ async def test_build_system_prompt_injects_grill_me_skill_without_query_field(mo
         "active_skill": "GrillMeSkill"
     }
     prompt = await build_system_prompt(state)
+    mock_get_skill_prompt.assert_called_once_with(mock_session, "GrillMeSkill")
     assert "# Active Skill Instructions" in prompt
     assert "Interview me relentlessly about every aspect of this plan" in prompt
 
