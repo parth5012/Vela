@@ -30,7 +30,7 @@ test.describe('Chat regenerate', () => {
     const bubble = page.getByLabel(/assistant message/i).first();
     await bubble.click({ delay: 600 });
     await expect(page.getByText('Message Options').first()).toBeVisible();
-    await page.getByLabel('Regenerate Response').first().click();
+    await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).click();
 
     const idle2 = await waitForIdle(page);
     const assistantTexts = idle2.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
