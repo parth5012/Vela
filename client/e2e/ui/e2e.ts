@@ -12,10 +12,24 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import type { ChatTurnMetrics } from '../../utils/chatTurnMetrics';
 import type { E2EMetricsState } from '../types';
 
+export const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT || 8123);
 export const BACKEND_URL =
-  process.env.E2E_BACKEND_URL ||
-  `http://127.0.0.1:${process.env.E2E_BACKEND_PORT || '8123'}`;
+  process.env.E2E_BACKEND_URL || `http://127.0.0.1:${BACKEND_PORT}`;
 export const BACKEND_API_KEY = 'test-api-key';
+
+/**
+ * App URL that seeds the chat fixture and points the client at this thread's
+ * assigned backend. Without the explicit `e2e_api_url`, the loader falls back
+ * to port 8123 and parallel swarm threads talk to the wrong server.
+ */
+export function appUrl(seed: string = 'chat'): string {
+  const params = new URLSearchParams({
+    e2e_seed: seed,
+    e2e_api_url: BACKEND_URL,
+    e2e_api_key: BACKEND_API_KEY,
+  });
+  return `/?${params.toString()}`;
+}
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
 export const COMPOSER = /Ask Vela anything|Ask a question or request a task/;
@@ -412,13 +426,6 @@ export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.deleteGalleryImage(imageId);
   }, id);
-}
-
-/** App URL that seeds the client and points it at this run's E2E backend port. */
-export function appUrl(seed?: string): string {
-  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
-  if (seed) params.set('e2e_seed', seed);
-  return `/?${params.toString()}`;
 }
 
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {

@@ -156,10 +156,15 @@ Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright cov
 | B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
 | B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |
 
-## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges
+## Swarm coverage specs (added 2026-12-23)
 
 | Area | Spec Path | What is Asserted |
 |---|---|---|
+| Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Reminder hour/minute, weekday, and mute settings persist across a reload after Save. |
+| Message share | `client/e2e/ui/specs/share-message.spec.ts` | Share on an assistant reply hands the exact full reply text (markdown included) to the web share sheet; user messages do not offer Share. |
+| Raw markdown view | `client/e2e/ui/specs/raw-markdown.spec.ts` | Show Raw Markdown replaces the rendered reply with its verbatim source, Show Rendered Markdown restores it, and the toggle only affects the message it was opened on. |
+## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges
+
 | Floating overlay quick chat (B10) | `client/e2e/ui/specs/overlay.spec.ts` | Bubble expands to the Quick Chat panel; a delayed reply renders the `TypingIndicator`; minimise/reopen keeps the transcript; a backdrop tap minimises without disabling; close (X) disables the overlay; the Quick Chat thread is pinned in the main thread list and its transcript renders in the main feed. |
 | Chat feed primitives (B18) | `client/e2e/ui/specs/feed-primitives.spec.ts` | Multi-day history renders one `DateDividerPill` per day ("Yesterday"/"Today"); a URL in an assistant turn renders a `SourceCard` under "Reference Sources"; a delayed reply shows the composing line before the reply lands. `TypingIndicator` is covered in `overlay.spec.ts`: the Quick Chat streaming row is its production call site (the main feed deliberately keeps the static WF-447-06 composing line). |
 | Sync and health badges (B23) | `client/e2e/ui/specs/sync-indicators.spec.ts` | `SyncStatusIndicator`/`HealthIndicator` (one mounted instance) labels track online, offline, queued, syncing and error states; `QueueBadge` shows the pending count, is disabled while syncing, and unmounts when the queue is drained. |
