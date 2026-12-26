@@ -6,7 +6,8 @@ import { AppState } from 'react-native';
 import { createThrottledPersistStorage } from '../utils/throttledPersistStorage';
 import { useConfigStore } from './useConfigStore';
 import { clearAllTurnMetrics, clearTurnMetricsForThread } from './useTurnMetricsStore';
-import { initializeDatabase } from '../db/client';
+import { db, initializeDatabase } from '../db/client';
+import { isE2EEnabled } from '../utils/e2eConfig';
 import {
   saveThread,
   saveThreads,
@@ -600,6 +601,10 @@ export const useChatStore = create<ChatState>()(
         // store from the local database (source of truth) so the UI can render
         // history without a backend. If SQLite is unavailable/empty, fall back
         // to the AsyncStorage cache (already merged by the persist middleware).
+        if ((!isLocalDbAvailable() || typeof db?.select !== 'function') && !isE2EEnabled()) {
+          state?.setHasHydrated(true);
+          return;
+        }
         (async () => {
           try {
             await initializeDatabase().catch(() => {});
