@@ -10,7 +10,7 @@
  * Maintenance: Update this block when exports, invariants, side effects, or ownership change.
  */
 import { useCallback } from 'react';
-import { Alert, Share } from 'react-native';
+import { Alert, Platform, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -73,32 +73,29 @@ export function useMessageActions() {
     const wordCount = message.content.trim().split(/\s+/).filter(Boolean).length;
     const charCount = message.content.length;
     const metrics = perfUiEnabled ? getMessageMetrics(message.id) : null;
-    if (!metrics) {
-      Alert.alert(
-        'Response Metadata',
-        `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`
-      );
+    const metadata = metrics
+      ? [
+          `Engine: ${metrics.engine}${metrics.isSimulated ? ' (Simulated)' : ''}`,
+          `Model: ${metrics.model || (isLocalMode ? localModelName : modelName || 'default')}`,
+          `First token: ${formatDurationMs(metrics.ttftMs)}`,
+          `Response time: ${formatDurationMs(metrics.totalMs)}`,
+          `Streaming rate: ${
+            metrics.tokensPerSec !== null
+              ? formatRate(metrics.tokensPerSec, 'tok/s')
+              : formatRate(metrics.charsPerSec, 'chars/s')
+          }`,
+          `Output: ${
+            metrics.tokensGenerated !== null ? `${metrics.tokensGenerated} tokens` : `${charCount} chars`
+          } (${wordCount} words)`,
+          `Tools: ${metrics.toolCount ?? 0} | Retries: ${metrics.retries}`,
+        ].join('\n')
+      : `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`Response Metadata\n\n${metadata}`);
       return;
     }
-
-    const rateText =
-      metrics.tokensPerSec !== null
-        ? formatRate(metrics.tokensPerSec, 'tok/s')
-        : formatRate(metrics.charsPerSec, 'chars/s');
-    const tokenLine =
-      metrics.tokensGenerated !== null
-        ? `${metrics.tokensGenerated} tokens`
-        : `${charCount} chars`;
-    const lines = [
-      `Engine: ${metrics.engine}${metrics.isSimulated ? ' (Simulated)' : ''}`,
-      `Model: ${metrics.model || (isLocalMode ? localModelName : modelName || 'default')}`,
-      `First token: ${formatDurationMs(metrics.ttftMs)}`,
-      `Response time: ${formatDurationMs(metrics.totalMs)}`,
-      `Streaming rate: ${rateText}`,
-      `Output: ${tokenLine} (${wordCount} words)`,
-      `Tools: ${metrics.toolCount ?? 0} | Retries: ${metrics.retries}`,
-    ];
-    Alert.alert('Response Metadata', lines.join('\n'));
+    Alert.alert('Response Metadata', metadata);
   }, [modelName, isLocalMode, localModelName, perfUiEnabled]);
 
   return { handleCopyText, handleShareText, handleDownloadMd, handleCopyCodeBlocks, handleShowInfo };

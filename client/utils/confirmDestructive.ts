@@ -1,10 +1,15 @@
 import { Alert, Platform } from 'react-native';
 
+export interface ConfirmDestructiveOptions {
+  cancelLabel?: string;
+  confirmLabel?: string;
+}
+
 export function confirmDestructive(
   title: string,
   message: string,
   onConfirm: () => void,
-  confirmLabel = 'Remove'
+  { cancelLabel = 'Cancel', confirmLabel = 'Remove' }: ConfirmDestructiveOptions = {},
 ): void {
   if (Platform.OS === 'web') {
     const confirmed =
@@ -15,7 +20,7 @@ export function confirmDestructive(
     return;
   }
   Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
+    { text: cancelLabel, style: 'cancel' },
     { text: confirmLabel, style: 'destructive', onPress: onConfirm },
   ]);
 }
