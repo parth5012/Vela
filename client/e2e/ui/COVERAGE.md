@@ -66,6 +66,28 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Suggestion starters | `client/e2e/ui/specs/suggestion-starters.spec.ts` | Adding a starter grows the list and shows the new label (removal needs a native Alert, ADB-harness item). |
 | Browser URL hardening | `client/e2e/ui/specs/browser-unsafe-url.spec.ts` | A `javascript:` URL is never navigated to by the in-app browser. |
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
+
+## Visual baseline suite (advisory)
+
+`client/e2e/visual/visual.spec.ts` runs under `client/playwright.visual.config.ts` at 360x640 in two projects: normal motion and `prefers-reduced-motion: reduce`. Baselines generated in the Linux CI container are canonical; runs on any other platform are advisory. Regenerate with `npm run e2e:visual:update` from `client/`.
+
+| Screen | Baseline name | What is captured |
+|---|---|---|
+| Setup wizard | `setup` | First-launch welcome screen |
+| Chat, empty | `chat-empty` | Composer and welcome state |
+| Chat, thread | `chat-thread` | Seeded two-message transcript |
+| Settings, appearance | `settings-appearance` | Color scheme and font controls |
+| Settings, performance | `settings-performance` | Empty performance metrics view and threshold counter |
+| Tasks, empty | `tasks-empty` | Empty task scheduler |
+| Settings hub | `settings-hub` | Grouped settings categories |
+| Thread drawer | `thread-drawer` | Open drawer with pinned + active threads |
+| Journal | `journal-empty` | Empty journal state |
+| Gallery | `gallery-empty` | Empty image gallery |
+| Decisions | `decisions-workbench` | Decision workbench with empty results |
+| Browser | `browser-loaded` | Browser chrome with a seeded loaded page |
+| Message options (reduced motion) | `message-options-reduced` | Bottom sheet opens with no transform while the reduced-motion preference is active |
+
+The `reduced motion: message options opens settled` and `reduced motion: setup connect cards settle immediately` tests also assert that `prefers-reduced-motion: reduce` reaches the app (`matchMedia`), that key content is visible, and that entrance animations settle immediately with zero travel (`transform: none` on the message options sheet, `opacity: 1` and `matrix(1, 0, 0, 1, 0, 0)` on the setup fork cards).
 | Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
 | Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
 | Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
@@ -81,6 +103,8 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Browser depth | `client/e2e/ui/specs/browser-depth.spec.ts` | URL-bar navigation syncs the browser store; Back/Forward affordances track history flags and stay clickable; an AI takeover turn opens `/browser` with the "Vela is browsing" banner; a sensitive takeover action shows the Action Approval modal and Deny dismisses it; the persistent WebView is concealed (opacity 0, 1x1, off-screen, pointer-events none) after leaving for chat. **Native-boundary caveat**: Expo web renders an unsupported-WebView notice, so real page loads and history traversal stay an ADB-harness item (B36). |
 | Onboarding tour | `client/e2e/ui/specs/onboarding-tour.spec.ts` | Replaying onboarding from Settings keeps the saved connection, opens and closes the local-model step, walks all four feature-tour cards to completion, and a single-card Skip shrinks the deck; saved config survives the replay. |
 | JSON extraction settings | `client/e2e/ui/specs/json-extraction.spec.ts` | `/settings/extract` labels the mock engine, disables Extract until schema and source exist, and renders the INVALID SCHEMA, INPUT TOO LARGE and MOCK status badges; a mock run never shows extraction JSON or a confidence badge. **Native-boundary caveat**: success/refusal/parse-failure/engine-error badges need the on-device Needle engine (B27). |
+| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
+| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
 | Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
 | Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
 | Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
