@@ -51,7 +51,6 @@ import {
 import { evaluateNotificationDelivery } from '../utils/notificationGate';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
 import { messages, operationLog, tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
-import { flushPendingMessages } from '../utils/offlineSync';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
@@ -70,6 +69,8 @@ import {
 import type { ChatTurnMetrics } from '../utils/chatTurnMetrics';
 import type { E2EMetricsState } from './types';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
+import { flushPendingMessages } from '../utils/offlineSync';
+import { healthProbeManager } from '../utils/healthProbe';
 
 export const E2E_DEFAULT_API_URL =
   process.env.EXPO_PUBLIC_E2E_BACKEND_URL ||
@@ -228,7 +229,7 @@ export interface E2ESyncQueueState {
     content: string;
     created_at: number;
   }>;
-  /** Local SQLite `messages` rows, for conflict-resolution assertions. */
+  /** Local SQLite `messages` rows, including pending offline writes and conflict-resolution assertions. */
   messages: Array<{
     id: string;
     conversation_id: string;
@@ -350,6 +351,7 @@ export async function configure(input: E2EConfigInput = {}): Promise<E2EConfigSt
   apply();
   await waitForHydration();
   apply();
+  void healthProbeManager.executeProbe();
   return getConfigState();
 }
 

@@ -112,6 +112,7 @@ export interface RecordedAlert {
   message?: string;
 }
 
+
 export interface SyncQueueState {
   pendingOperations: Array<{
     id: string;
