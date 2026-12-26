@@ -92,7 +92,7 @@ export default function OmniLiveSessionScreen() {
         setStatus('error');
       }),
       controller.on('close', () => {
-        setStatus('disconnected');
+        setStatus((prev) => (prev === 'error' ? 'error' : 'disconnected'));
       }),
     ];
 
