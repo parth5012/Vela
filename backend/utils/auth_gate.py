@@ -5,16 +5,29 @@ Provides a single reusable helper that any credentialed Google tool
 OAuth tokens, refreshes them if expired, and signals when the user needs
 to authenticate via the Vela client app.
 """
+from __future__ import annotations
+
+import importlib
 import os
 from datetime import datetime
-
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
+from typing import TYPE_CHECKING
 
 from utils import config, env_keys
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
+
+if TYPE_CHECKING:
+    from google.oauth2.credentials import Credentials as GoogleCredentials
+
+# Lazy-loaded on first use to avoid eager google.* import memory/latency;
+# kept at module scope so tests can patch utils.auth_gate.{Credentials,Request,build}.
+Credentials = None
+Request = None
+build = None
+
+
+def _lazy_import(override, module_path: str, attr_name: str):
+    return override if override is not None else getattr(importlib.import_module(module_path), attr_name)
 
 logger = StructuredLogger("AuthGate")
 
@@ -49,7 +62,7 @@ def ensure_google_auth(
     conversation_id: str,
     db,
     scopes: list[str] | None = None,
-) -> Credentials | dict:
+) -> GoogleCredentials | dict:
     """Verify or refresh Google OAuth credentials for a conversation.
 
     Args:
@@ -85,7 +98,7 @@ def ensure_google_auth(
     expiry = _parse_expiry(token_data.get("expiry"))
 
     try:
-        creds = Credentials(
+        creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
             token=token_data.get("access_token"),
             refresh_token=token_data.get("refresh_token"),
             token_uri="https://oauth2.googleapis.com/token",
@@ -98,7 +111,7 @@ def ensure_google_auth(
         # 3. Auto-refresh expired credentials
         if creds.expired and creds.refresh_token:
             logger.info("Access token expired, refreshing", conversation_id=conversation_id)
-            creds.refresh(Request())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             _persist_tokens(db, creds, resolved_scopes)
             logger.info("Refreshed tokens persisted", conversation_id=conversation_id)
 
@@ -117,7 +130,7 @@ def _parse_expiry(expiry_str: str | None) -> datetime | None:
     return to_naive_utc(expiry_str)
 
 
-def _persist_tokens(db, creds: Credentials, scopes: list[str]) -> None:
+def _persist_tokens(db, creds: GoogleCredentials, scopes: list[str]) -> None:
     """Write refreshed credentials back to the Owner row, merging existing metadata."""
     existing = db.get_owner_oauth_tokens("google") or {}
     expiry_naive = to_naive_utc(creds.expiry) if creds.expiry else None
@@ -157,5 +170,5 @@ def get_authenticated_service(
     creds = ensure_google_auth(conversation_id, db)
     if creds is AUTH_REQUIRED:
         return None, _AUTH_MSG
-    service = build(api_name, api_version, credentials=creds)
+    service = _lazy_import(build, "googleapiclient.discovery", "build")(api_name, api_version, credentials=creds)
     return service, None

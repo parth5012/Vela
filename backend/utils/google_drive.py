@@ -1,20 +1,28 @@
+from __future__ import annotations
+
 import io
 import os
 from datetime import datetime
-
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
+from typing import TYPE_CHECKING
 
 from utils import config, env_keys
-from utils.auth_gate import resolve_google_token_data
+from utils.auth_gate import _lazy_import, resolve_google_token_data
 from utils.helpers import to_naive_utc
 from utils.logger import StructuredLogger
 
+if TYPE_CHECKING:
+    from google.oauth2.credentials import Credentials as GoogleCredentials
+
+# Lazy-loaded on first use to avoid eager google.* import memory/latency;
+# kept at module scope so tests can patch utils.google_drive.{Credentials,Request,build,MediaIoBaseUpload}.
+Credentials = None
+Request = None
+build = None
+MediaIoBaseUpload = None
+
 logger = StructuredLogger("GoogleDriveHelper")
 
-def get_google_credentials(conversation_id: str, db) -> Credentials | None:
+def get_google_credentials(conversation_id: str, db) -> GoogleCredentials | None:
     """
     Retrieves and validates Google OAuth credentials for a given conversation.
     If global environment variables for Google Refresh Token are set, they will be used as a fallback.
@@ -30,7 +38,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
     if global_refresh_token and client_id and client_secret:
         logger.info("Using global Google refresh token from environment variables")
         try:
-            creds = Credentials(
+            creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
                 token=None,
                 refresh_token=global_refresh_token,
                 token_uri="https://oauth2.googleapis.com/token",
@@ -39,7 +47,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
                 scopes=["https://www.googleapis.com/auth/drive.file"]
             )
             # Force refresh to populate access token
-            creds.refresh(Request())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             return creds
         except Exception as e:
             logger.error("Failed to authenticate with global refresh token", error=str(e))
@@ -62,7 +70,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
 
     try:
         # Construct credentials object
-        creds = Credentials(
+        creds = _lazy_import(Credentials, "google.oauth2.credentials", "Credentials")(
             token=token_data.get("access_token"),
             refresh_token=token_data.get("refresh_token"),
             token_uri="https://oauth2.googleapis.com/token",
@@ -75,7 +83,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
         # Check and refresh if token is expired
         if creds.expired and creds.refresh_token:
             logger.info("Google access token expired, refreshing...", conversation_id=conversation_id)
-            creds.refresh(Request())
+            creds.refresh(_lazy_import(Request, "google.auth.transport.requests", "Request")())
             
             # Save updated credentials back to the Owner-scoped row
             updated_expiry = to_naive_utc(creds.expiry) if creds.expiry else None
@@ -98,7 +106,7 @@ def get_google_credentials(conversation_id: str, db) -> Credentials | None:
         logger.error("Failed to load/refresh Google Credentials from database", error=str(e), conversation_id=conversation_id)
         return None
 
-def upload_to_google_drive(credentials: Credentials, file_name: str, file_bytes: bytes, mime_type: str, folder_name: str = "Vela_CarbonVoice_Dataset") -> str | None:
+def upload_to_google_drive(credentials: GoogleCredentials, file_name: str, file_bytes: bytes, mime_type: str, folder_name: str = "Vela_CarbonVoice_Dataset") -> str | None:
     """
     Uploads a file (in-memory bytes) to Google Drive inside the specified folder.
     Uses the global GOOGLE_DRIVE_FOLDER_ID environment variable if configured.
@@ -106,7 +114,7 @@ def upload_to_google_drive(credentials: Credentials, file_name: str, file_bytes:
     """
     logger.info("Uploading file to Google Drive", file_name=file_name, mime_type=mime_type)
     try:
-        service = build("drive", "v3", credentials=credentials)
+        service = _lazy_import(build, "googleapiclient.discovery", "build")("drive", "v3", credentials=credentials)
         
         # 1. Resolve folder_id
         global_folder_id = config.get(env_keys.GOOGLE_DRIVE_FOLDER_ID)
@@ -137,7 +145,7 @@ def upload_to_google_drive(credentials: Credentials, file_name: str, file_bytes:
             "name": file_name,
             "parents": [folder_id]
         }
-        media = MediaIoBaseUpload(io.BytesIO(file_bytes), mimetype=mime_type, resumable=True)
+        media = _lazy_import(MediaIoBaseUpload, "googleapiclient.http", "MediaIoBaseUpload")(io.BytesIO(file_bytes), mimetype=mime_type, resumable=True)
         uploaded_file = service.files().create(body=file_metadata, media_body=media, fields="id").execute()
         file_id = uploaded_file.get("id")
         logger.info("Successfully uploaded file to Google Drive", file_id=file_id)
