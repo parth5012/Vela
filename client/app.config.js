@@ -49,7 +49,14 @@ export default {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "asyncRoutes": {
+            "web": "production"
+          }
+        }
+      ],
       "expo-sharing",
       "./plugins/withAbiSplits",
       "./plugins/withVelaAccessibilityService",
