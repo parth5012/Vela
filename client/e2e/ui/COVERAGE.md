@@ -88,3 +88,13 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Message options (reduced motion) | `message-options-reduced` | Bottom sheet opens with no transform while the reduced-motion preference is active |
 
 The `reduced motion: message options opens settled` and `reduced motion: setup connect cards settle immediately` tests also assert that `prefers-reduced-motion: reduce` reaches the app (`matchMedia`), that key content is visible, and that entrance animations settle immediately with zero travel (`transform: none` on the message options sheet, `opacity: 1` and `matrix(1, 0, 0, 1, 0, 0)` on the setup fork cards).
+| Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
+| Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
+| Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
+| Browser history | `client/e2e/ui/specs/browser-history.spec.ts` | URL-bar navigation updates browser state; the back control matches history availability (real WebView history is ADB-harness). |
+| Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
+| Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
+| Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
+| Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
+| Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
