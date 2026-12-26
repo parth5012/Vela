@@ -36,7 +36,7 @@ import { isToolMarked, markToolExecuted } from '../db/chatRepository';
 import { useAurora } from '../hooks/useAurora';
 import RichText from '../components/chat/RichText';
 import MessageItem from '../components/chat/MessageItem';
-import MessageRow from '../components/chat/MessageRow';
+import MessageRow, { type MessageRowProps } from '../components/chat/MessageRow';
 import BubbleFooter from '../components/chat/BubbleFooter';
 import DateDividerPill from '../components/chat/DateDividerPill';
 import { buildChatFeedItems, type ChatFeedItem } from '../utils/chatFeed';
@@ -56,9 +56,14 @@ import { useRouter } from 'expo-router';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useGoogleAuthStore } from '../store/useGoogleAuthStore';
 import { perfTracker } from '../utils/perfTracker';
+import { nowMs } from '../utils/monotonicClock';
+import { startTurn, type TurnCapture } from '../utils/chatTurnMetrics';
+import { setTurnMetrics } from '../store/useTurnMetricsStore';
+import { record } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
 
 // Importing local mode modules
-import { initializeLocalModel, streamLocalLlmResponse, isLocalLlmDown, isStoredModelUsable, localModelStorageKey, LOCAL_MODELS } from '../utils/localLlm';
+import { initializeLocalModel, streamLocalLlmResponse, getLoadedModelName, isUsingMockFallback, isLocalLlmDown, isStoredModelUsable, localModelStorageKey, LOCAL_MODELS } from '../utils/localLlm';
 import {
   downloadResumableWithFallback,
   resolveModelDownloadSpec,
@@ -132,135 +137,212 @@ const generateId = (_prefix: string) => {
   return generateUlid();
 };
 
+const resolveAssistantPlaceholderId = (threadId: string, explicitId?: string): string => {
+  if (explicitId) return explicitId;
+  const threadMsgs = useChatStore.getState().messages[threadId] || [];
+  for (let i = threadMsgs.length - 1; i >= 0; i--) {
+    if (threadMsgs[i].role === 'assistant') {
+      return threadMsgs[i].id;
+    }
+  }
+  return generateId('msg_assistant');
+};
+
 // Shared implementation of the local prompt compiling, token streaming, and tool execution
-export const streamLocalResponse = async (threadId: string, userQuery: string, historyList: Message[]) => {
+export const streamLocalResponse = async (
+  threadId: string,
+  userQuery: string,
+  historyList: Message[],
+  assistantMsgId?: string,
+  tapAt?: number
+) => {
+  const cfg = useConfigStore.getState();
+  const localEngine = isUsingMockFallback()
+    ? 'local-mock'
+    : (cfg.localModelName || '').toLowerCase().includes('needle')
+      ? 'local-needle'
+      : 'local-gguf';
+  const localTurn = startTurn({
+    messageId: resolveAssistantPlaceholderId(threadId, assistantMsgId),
+    threadId,
+    engine: localEngine,
+    model: getLoadedModelName() || cfg.localModelName || null,
+    tapAt,
+  });
   try {
     await streamController.startStream(threadId, async (signal) => {
+      let iterationCount = 0;
       try {
         if (signal.aborted) return;
         await initializeLocalModel();
+        if (isUsingMockFallback()) {
+          localTurn.setEngine('local-mock');
+        }
         if (signal.aborted) return;
 
         let currentHistory = [...historyList];
         let hasMoreIterations = true;
-        let iterationCount = 0;
 
-        while (hasMoreIterations && iterationCount < 5) {
-          if (signal.aborted) return;
-          iterationCount++;
-          hasMoreIterations = false;
+        try {
+          while (hasMoreIterations && iterationCount < 5) {
+            if (signal.aborted) return;
+            iterationCount++;
+            hasMoreIterations = false;
 
-          const activeThread = useChatStore.getState().threads.find((t) => t.id === threadId);
-          const selectedAgentId = activeThread?.agent || 'personal assistant';
-          const agents = getCachedAgents();
-          const agentPrompt = resolveAgentPrompt(selectedAgentId, agents);
+            const activeThread = useChatStore.getState().threads.find((t) => t.id === threadId);
+            const selectedAgentId = activeThread?.agent || 'personal assistant';
+            const agents = getCachedAgents();
+            const agentPrompt = resolveAgentPrompt(selectedAgentId, agents);
 
-          // Inject active skill prompt if set (standalone mode)
-          const threadSkill = activeThread?.active_skill as SkillId | undefined;
-          let skillAugmented = threadSkill && SKILL_PROMPTS[threadSkill]
-            ? `${agentPrompt}\n\n# Active Skill Instructions\n${SKILL_PROMPTS[threadSkill]}`
-            : agentPrompt;
+            // Inject active skill prompt if set (standalone mode)
+            const threadSkill = activeThread?.active_skill as SkillId | undefined;
+            let skillAugmented = threadSkill && SKILL_PROMPTS[threadSkill]
+              ? `${agentPrompt}\n\n# Active Skill Instructions\n${SKILL_PROMPTS[threadSkill]}`
+              : agentPrompt;
 
-          const localToolsBlock = buildLocalPromptBlock();
-          if (localToolsBlock) {
-            skillAugmented = `${skillAugmented}\n\n# Available Tools\n${localToolsBlock}`;
-          }
-
-          const { localModelName, apiUrl, apiKey, connectionMode } = useConfigStore.getState();
-
-          // 2. Compile prompt using LLM native chat template
-          const compiledPrompt = compileLocalPrompt({
-            systemPrompt: skillAugmented,
-            history: currentHistory,
-            query: userQuery,
-            compactInstructions: "Format calls as <call name=\"tool\">PARAMS</call>.",
-            toolDeclarations: filterAvailable('local').map((t) => t.name),
-            modelName: localModelName,
-          });
-
-          // 3. Stream response from local inference engine
-          const STREAM_TIMEOUT_MS = 120000; // 2 minutes max per iteration
-          const streamStartTime = Date.now();
-
-          const generator = streamLocalLlmResponse(
-            compiledPrompt,
-            (token) => {
-              if (!signal.aborted) {
-                streamController.appendChunk(threadId, token);
-              }
-            },
-            signal
-          );
-
-          try {
-            for await (const _ of generator) {
-              if (signal.aborted) break;
-              if (Date.now() - streamStartTime > STREAM_TIMEOUT_MS) {
-                console.warn('[streamLocalResponse] Stream timeout reached, forcing stop');
-                break;
-              }
+            const localToolsBlock = buildLocalPromptBlock();
+            if (localToolsBlock) {
+              skillAugmented = `${skillAugmented}\n\n# Available Tools\n${localToolsBlock}`;
             }
-          } catch (genError: any) {
-            if (signal.aborted) return;
-            console.warn('[streamLocalResponse] Generator error:', genError);
-          }
 
-          if (signal.aborted) return;
+            const { localModelName, apiUrl, apiKey, connectionMode } = useConfigStore.getState();
 
-          // Flush any pending token chunks before checking tools
-          streamController.flush(threadId);
+            // 2. Compile prompt using LLM native chat template
+            const compiledPrompt = compileLocalPrompt({
+              systemPrompt: skillAugmented,
+              history: currentHistory,
+              query: userQuery,
+              compactInstructions: "Format calls as <call name=\"tool\">PARAMS</call>.",
+              toolDeclarations: filterAvailable('local').map((t) => t.name),
+              modelName: localModelName,
+            });
 
-          // 4. Check if generated content contains tool invocation requests
-          const currentMessagesSnapshot = useChatStore.getState().messages[threadId] || [];
-          const lastMessageSnapshot = currentMessagesSnapshot[currentMessagesSnapshot.length - 1];
+            // 3. Stream response from local inference engine
+            const STREAM_TIMEOUT_MS = 120000; // 2 minutes max per iteration
+            const streamStartTime = nowMs();
+            const currentIteration = iterationCount;
+            const iterationTurn: TurnCapture = {
+              ...localTurn,
+              markModelLoaded: (ms, opts) => {
+                if (currentIteration === 1) {
+                  localTurn.markModelLoaded(ms, opts);
+                }
+              },
+              setTokens: (prompt, completion) => {
+                localTurn.addTokens(prompt, completion);
+              },
+            };
 
-          if (lastMessageSnapshot && lastMessageSnapshot.role === 'assistant') {
-            if (signal.aborted) return;
-
-            const { hasInvocations, updatedContent } = await parseAndExecuteTools(
-              lastMessageSnapshot.content,
-              threadId,
-              apiUrl,
-              apiKey,
-              connectionMode
+            const generator = streamLocalLlmResponse(
+              compiledPrompt,
+              (token) => {
+                if (!signal.aborted) {
+                  streamController.appendChunk(threadId, token);
+                }
+              },
+              signal,
+              { turn: iterationTurn }
             );
 
+            try {
+              for await (const _ of generator) {
+                if (signal.aborted) break;
+                if (nowMs() - streamStartTime > STREAM_TIMEOUT_MS) {
+                  console.warn('[streamLocalResponse] Stream timeout reached, forcing stop');
+                  break;
+                }
+              }
+            } catch (genError: any) {
+              if (signal.aborted) return;
+              console.warn('[streamLocalResponse] Generator error:', genError);
+            }
+
+            if (isUsingMockFallback()) {
+              localTurn.setEngine('local-mock');
+            }
+
             if (signal.aborted) return;
 
-            if (hasInvocations) {
-              // Update local message state with response content directly without going through guarded setHistory
-              const updatedLastMessage = { ...lastMessageSnapshot, content: updatedContent };
-              const updatedHistory = [...currentMessagesSnapshot.slice(0, -1), updatedLastMessage];
-              useChatStore.setState((s) => ({
-                messages: {
-                  ...s.messages,
-                  [threadId]: updatedHistory,
-                },
-              }));
-              saveMessages(threadId, updatedHistory).catch(() => {});
+            // Flush any pending token chunks before checking tools
+            streamController.flush(threadId);
 
-              // Fetch latest history and loop back for another model reasoning pass
-              currentHistory = updatedHistory;
-              hasMoreIterations = true;
+            // 4. Check if generated content contains tool invocation requests
+            const currentMessagesSnapshot = useChatStore.getState().messages[threadId] || [];
+            const lastMessageSnapshot = currentMessagesSnapshot[currentMessagesSnapshot.length - 1];
+
+            if (lastMessageSnapshot && lastMessageSnapshot.role === 'assistant') {
+              if (signal.aborted) return;
+
+              const { hasInvocations, updatedContent } = await parseAndExecuteTools(
+                lastMessageSnapshot.content,
+                threadId,
+                apiUrl,
+                apiKey,
+                connectionMode
+              );
+
+              if (signal.aborted) return;
+
+              if (hasInvocations) {
+                // Update local message state with response content directly without going through guarded setHistory
+                const updatedLastMessage = { ...lastMessageSnapshot, content: updatedContent };
+                const updatedHistory = [...currentMessagesSnapshot.slice(0, -1), updatedLastMessage];
+                useChatStore.setState((s) => ({
+                  messages: {
+                    ...s.messages,
+                    [threadId]: updatedHistory,
+                  },
+                }));
+                saveMessages(threadId, updatedHistory).catch(() => {});
+
+                // Fetch latest history and loop back for another model reasoning pass
+                currentHistory = updatedHistory;
+                hasMoreIterations = true;
+              }
             }
+          }
+        } finally {
+          if (iterationCount > 0) {
+            record(METRIC_NAMES.LOCAL_ITERATIONS, iterationCount);
           }
         }
       } catch (e: any) {
         if (signal.aborted) return;
         console.error("[Local Stream Error]:", e);
+        localTurn.markError(e instanceof Error ? e.name : 'local_error');
         streamController.appendChunk(threadId, `\n\n⚠️ **Local Inference Error:** ${e?.message || 'Inference engine failed.'}`);
       }
-    });
+    }, { turn: localTurn });
   } catch (e: any) {
     console.error('[streamLocalResponse] Error:', e);
+    localTurn.markError(e instanceof Error ? e.name : 'local_error');
+    localTurn.finish('error');
   }
 };
 
 // Shared implementation of cloud model prompt compiling, token streaming, and tool execution
 export const streamCloudChatResponse = async (
   threadId: string,
-  historyList: Message[]
+  historyList: Message[],
+  assistantMsgId?: string,
+  tapAt?: number
 ) => {
+  const preCfg = useConfigStore.getState();
+  const preProvider = preCfg.activeCloudProvider || 'gemini';
+  const preProviderConfig = preCfg.cloudProviders?.[preProvider];
+  const preThread = useChatStore.getState().threads.find((t) => t.id === threadId);
+  const preAgentId = preThread?.agent || 'personal assistant';
+  const preAgent = getCachedAgents().find((candidate) => candidate.id === preAgentId);
+  const preModel = preAgent?.model?.trim() || preProviderConfig?.model || 'gemini-1.5-flash';
+  const cloudAssistantMsgId = resolveAssistantPlaceholderId(threadId, assistantMsgId);
+  const cloudTurn = startTurn({
+    messageId: cloudAssistantMsgId,
+    threadId,
+    engine: 'cloud',
+    provider: preProvider,
+    model: preModel,
+    tapAt,
+  });
   try {
     await streamController.startStream(threadId, async (signal) => {
       const config = useConfigStore.getState();
@@ -288,80 +370,82 @@ export const streamCloudChatResponse = async (
       });
 
       const pendingDecisionArgsQueue: Record<string, unknown>[] = [];
-      const cloudTools = buildVercelCloudTools(
-        {},
-        {
-          evaluateSafety,
-          signal,
-          memoryStore: {
-            saveMemory: (_convId, fact) => saveMemory(threadId, fact),
-            deleteMemory: (_convId, fact) => deleteMemory(threadId, fact),
+      try {
+        const cloudTools = await buildVercelCloudTools(
+          {},
+          {
+            evaluateSafety,
+            signal,
+            memoryStore: {
+              saveMemory: (_convId, fact) => saveMemory(threadId, fact),
+              deleteMemory: (_convId, fact) => deleteMemory(threadId, fact),
+            },
           },
-        },
-        {
-          onToolCall: (call) => {
-            if (signal.aborted) {
-              const err = new Error('AbortError');
-              err.name = 'AbortError';
-              throw err;
-            }
-            if (call.toolName === 'liquid_decision') {
-              pendingDecisionArgsQueue.push(call.args || {});
-            }
-            streamController.appendChunk(threadId, `\n\n🔧 *Executing ${call.toolName}...*\n`);
-          },
-          onToolResult: (res) => {
-            if (signal.aborted) {
-              const err = new Error('AbortError');
-              err.name = 'AbortError';
-              throw err;
-            }
-            if (res.toolName === 'liquid_decision') {
-              let matchedArgs: Record<string, unknown> = {};
-              if (pendingDecisionArgsQueue.length > 0) {
-                let envelopeQuestionsKey: string | null = null;
-                try {
-                  const parsed = JSON.parse(String(res.result?.output || ''));
-                  if (parsed?.questions && typeof parsed.questions === 'object') {
-                    envelopeQuestionsKey = JSON.stringify(parsed.questions);
-                  }
-                } catch {
-                  // fallback to FIFO dequeue
-                }
-                const idx = envelopeQuestionsKey
-                  ? pendingDecisionArgsQueue.findIndex((candidate) => {
-                      let normalizedCandidateQ: unknown = candidate.questions ?? null;
-                      if (typeof normalizedCandidateQ === 'string') {
-                        try {
-                          normalizedCandidateQ = JSON.parse(normalizedCandidateQ);
-                        } catch {
-                          return false;
-                        }
-                      }
-                      return JSON.stringify(normalizedCandidateQ) === envelopeQuestionsKey;
-                    })
-                  : -1;
-                matchedArgs =
-                  idx >= 0
-                    ? pendingDecisionArgsQueue.splice(idx, 1)[0]
-                    : (pendingDecisionArgsQueue.shift() ?? {});
+          {
+            onToolCall: (call) => {
+              if (signal.aborted) {
+                const err = new Error('AbortError');
+                err.name = 'AbortError';
+                throw err;
               }
-              if (res.result?.output) {
-                streamController.appendChunk(
-                  threadId,
-                  `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
-                );
-              } else {
+              if (call.toolName === 'liquid_decision') {
+                pendingDecisionArgsQueue.push(call.args || {});
+              }
+              streamController.appendChunk(threadId, `\n\n🔧 *Executing ${call.toolName}...*\n`);
+            },
+            onToolResult: (res) => {
+              if (signal.aborted) {
+                const err = new Error('AbortError');
+                err.name = 'AbortError';
+                throw err;
+              }
+              if (res.toolName === 'liquid_decision') {
+                let matchedArgs: Record<string, unknown> = {};
+                if (pendingDecisionArgsQueue.length > 0) {
+                  let envelopeQuestionsKey: string | null = null;
+                  try {
+                    const parsed = JSON.parse(String(res.result?.output || ''));
+                    if (parsed?.questions && typeof parsed.questions === 'object') {
+                      envelopeQuestionsKey = JSON.stringify(parsed.questions);
+                    }
+                  } catch {
+                    // fallback to FIFO dequeue
+                  }
+                  const idx = envelopeQuestionsKey
+                    ? pendingDecisionArgsQueue.findIndex((candidate) => {
+                        let normalizedCandidateQ: unknown = candidate.questions ?? null;
+                        if (typeof normalizedCandidateQ === 'string') {
+                          try {
+                            normalizedCandidateQ = JSON.parse(normalizedCandidateQ);
+                          } catch {
+                            return false;
+                          }
+                        }
+                        return JSON.stringify(normalizedCandidateQ) === envelopeQuestionsKey;
+                      })
+                    : -1;
+                  matchedArgs =
+                    idx >= 0
+                      ? pendingDecisionArgsQueue.splice(idx, 1)[0]
+                      : (pendingDecisionArgsQueue.shift() ?? {});
+                }
+                if (res.result?.output) {
+                  streamController.appendChunk(
+                    threadId,
+                    `\n${formatLiquidDecisionCallTag(matchedArgs, res.result.output)}\n`
+                  );
+                } else {
+                  streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
+                }
+              } else if (!res.result?.success) {
                 streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
               }
-            } else if (!res.result?.success) {
-              streamController.appendChunk(threadId, `\n⚠️ *Tool output: ${res.result?.output}*\n`);
-            }
-          },
-        }
-      );
+            },
+          }
+        );
 
-      try {
+        if (signal.aborted) return;
+
         await streamCloudResponse({
           provider,
           apiKey,
@@ -373,6 +457,7 @@ export const streamCloudChatResponse = async (
           messages: contextMessages,
           tools: cloudTools,
           signal,
+          turn: cloudTurn,
           onToken: (chunk) => {
             if (!signal.aborted) {
               streamController.appendChunk(threadId, chunk);
@@ -381,6 +466,10 @@ export const streamCloudChatResponse = async (
           onDone: () => {},
           onError: (error: any) => {
             if (signal.aborted) return;
+            const errClass =
+              (error as { kind?: string })?.kind ||
+              (error instanceof Error ? error.name : 'cloud_error');
+            cloudTurn.markError(errClass);
             const errText = `⚠️ **[${provider.toUpperCase()} Error]** ${error?.message || 'Cloud inference failed.'}`;
             const cur = useChatStore.getState().messages[threadId] || [];
             const last = cur[cur.length - 1];
@@ -388,7 +477,7 @@ export const streamCloudChatResponse = async (
               streamController.appendChunk(threadId, `\n\n${errText}`);
             } else {
               useChatStore.getState().addMessage(threadId, {
-                id: generateId('msg_assistant'),
+                id: cloudAssistantMsgId,
                 role: 'assistant',
                 content: errText,
                 created_at: new Date().toISOString(),
@@ -399,6 +488,10 @@ export const streamCloudChatResponse = async (
       } catch (e: any) {
         if (signal.aborted || e?.name === 'AbortError') return;
         console.error('[Cloud Stream Error]:', e);
+        const errClass =
+          (e as { kind?: string })?.kind ||
+          (e instanceof Error ? e.name : 'cloud_error');
+        cloudTurn.markError(errClass);
         const errText = `⚠️ **[${provider.toUpperCase()} Error]** ${e?.message || 'Cloud inference failed.'}`;
         const cur = useChatStore.getState().messages[threadId] || [];
         const last = cur[cur.length - 1];
@@ -406,16 +499,18 @@ export const streamCloudChatResponse = async (
           streamController.appendChunk(threadId, `\n\n${errText}`);
         } else {
           useChatStore.getState().addMessage(threadId, {
-            id: generateId('msg_assistant'),
+            id: cloudAssistantMsgId,
             role: 'assistant',
             content: errText,
             created_at: new Date().toISOString(),
           });
         }
       }
-    });
+    }, { turn: cloudTurn });
   } catch (e: any) {
     console.error('[streamCloudChatResponse] Error:', e);
+    cloudTurn.markError(e instanceof Error ? e.name : 'cloud_error');
+    cloudTurn.finish('error');
   }
 };
 
@@ -611,26 +706,25 @@ export function EmptyChatState({
  * the row mounts while its message is the one currently streaming, so history
  * bubbles never re-animate. Reduced motion keeps the fade, drops the rise.
  */
-function AssistantAnswerEntrance({
-  animate,
+function AnimatedAnswerEntrance({
   reducedMotion,
   children,
 }: {
-  animate: boolean;
   reducedMotion: boolean;
   children: React.ReactNode;
 }) {
-  const progress = React.useRef(new Animated.Value(animate ? 0 : 1)).current;
+  const progress = React.useRef(new Animated.Value(0)).current;
 
   React.useEffect(() => {
-    if (!animate) return;
-    Animated.timing(progress, {
+    const anim = Animated.timing(progress, {
       toValue: 1,
       duration: DURATIONS.reveal,
       easing: EASING.out,
       useNativeDriver: true,
-    }).start();
-  }, [animate, progress]);
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [progress]);
 
   return (
     <Animated.View
@@ -652,6 +746,254 @@ function AssistantAnswerEntrance({
     </Animated.View>
   );
 }
+
+function AssistantAnswerEntrance({
+  animate,
+  reducedMotion,
+  children,
+}: {
+  animate: boolean;
+  reducedMotion: boolean;
+  children: React.ReactNode;
+}) {
+  const [shouldAnimate, setShouldAnimate] = useState(animate);
+  if (animate && !shouldAnimate) {
+    setShouldAnimate(true);
+  }
+  if (!shouldAnimate) {
+    return <>{children}</>;
+  }
+  return (
+    <AnimatedAnswerEntrance reducedMotion={reducedMotion}>
+      {children}
+    </AnimatedAnswerEntrance>
+  );
+}
+
+const CHAT_FEED_DRAW_DISTANCE = Platform.OS === 'android' ? 300 : 250;
+
+const getChatFeedItemType = (item: ChatFeedItem) =>
+  item.type === 'date_divider' ? 'date_divider' : item.message.role;
+
+const getChatFeedItemKey = (item: ChatFeedItem) =>
+  item.type === 'date_divider' ? item.id : item.message.id;
+
+interface ChatActionBarHandlers {
+  onViewContent: (content: string) => void;
+  onCopyCodeBlocks: (content: string) => void | Promise<void>;
+  onRegenerate: (message: Message) => void | Promise<void>;
+  onToggleRaw: (messageId: string) => void;
+  onBranch: (message: Message) => void | Promise<void>;
+  onDownloadMd: (message: Message) => void | Promise<void>;
+  onShowInfo: (message: Message) => void;
+}
+
+function ChatMessageActionBar({
+  message,
+  isUser,
+  colors,
+  sizes,
+  onCopyText,
+  actionHandlersRef,
+}: {
+  message: Message;
+  isUser: boolean;
+  colors: AuroraBundle['colors'];
+  sizes: AuroraBundle['sizes'];
+  onCopyText: (text: string) => void;
+  actionHandlersRef: React.RefObject<ChatActionBarHandlers>;
+}) {
+  return (
+    <View style={styles.actionBar}>
+      <PressableScale accessibilityLabel="Copy message text" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => onCopyText(message.content)}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Copy</Text>
+      </PressableScale>
+      {!isUser && (
+        <>
+          <PressableScale accessibilityLabel="View message source" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onViewContent(message.content)}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>View</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Copy code blocks" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onCopyCodeBlocks(message.content)).catch((err) => console.error('[actionBar:copyCode] error:', err)); }}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Code</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Regenerate response" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onRegenerate(message)).catch((err) => console.error('[actionBar:regenerate] error:', err)); }}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Retry</Text>
+          </PressableScale>
+          <PressableScale accessibilityLabel="Toggle raw view" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onToggleRaw(message.id)}>
+            <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Raw</Text>
+          </PressableScale>
+        </>
+      )}
+      <PressableScale accessibilityLabel="Branch conversation" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onBranch(message)).catch((err) => console.error('[actionBar:branch] error:', err)); }}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Branch</Text>
+      </PressableScale>
+      <PressableScale accessibilityLabel="Download as Markdown" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => { Promise.resolve(actionHandlersRef.current.onDownloadMd(message)).catch((err) => console.error('[actionBar:download] error:', err)); }}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Download</Text>
+      </PressableScale>
+      <PressableScale accessibilityLabel="Message details" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => actionHandlersRef.current.onShowInfo(message)}>
+        <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Info</Text>
+      </PressableScale>
+    </View>
+  );
+}
+
+interface ChatFeedListProps {
+  data: ChatFeedItem[];
+  colors: AuroraBundle['colors'];
+  sizes: AuroraBundle['sizes'];
+  aurora: AuroraBundle['aurora'];
+  theme: AuroraBundle['theme'];
+  accentHex: string;
+  isLocalMode: boolean;
+  agentName: string;
+  showRawMap: Record<string, boolean>;
+  activeMenuMessageId: string | null;
+  streamingMessageId: string | null;
+  reduceMotion: boolean;
+  showPerfChip?: boolean;
+  onScroll: NonNullable<FlashListProps<ChatFeedItem>['onScroll']>;
+  onLongPress: (msg: Message) => void;
+  onCopyText: (text: string) => void;
+  renderSegment: MessageRowProps['renderSegment'];
+  actionHandlersRef: React.RefObject<ChatActionBarHandlers>;
+}
+
+const ChatFeedList = React.memo(
+  React.forwardRef<FlashListRef<ChatFeedItem>, ChatFeedListProps>(function ChatFeedList(
+    {
+      data,
+      colors,
+      sizes,
+      aurora,
+      theme,
+      accentHex,
+      isLocalMode,
+      agentName,
+      showRawMap,
+      activeMenuMessageId,
+      streamingMessageId,
+      reduceMotion,
+      showPerfChip,
+      onScroll,
+      onLongPress,
+      onCopyText,
+      renderSegment,
+      actionHandlersRef,
+    },
+    ref
+  ) {
+    const renderItem = useCallback<NonNullable<FlashListProps<ChatFeedItem>['renderItem']>>(
+      ({ item }) => {
+        if (item.type === 'date_divider') {
+          return (
+            <MessageRow
+              key={item.id}
+              item={item}
+              colors={colors}
+              sizes={sizes}
+              aurora={aurora}
+              theme={theme}
+              isStreamingMessage={false}
+            />
+          );
+        }
+        const message = item.message;
+        const isUser = message.role === 'user';
+        const isStreamingThis = !isUser && streamingMessageId === message.id;
+
+        const quietStreamIntro =
+          isStreamingThis && !message.content.trim() ? (
+            <Text style={[styles.quietStreamLine, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
+              {isLocalMode ? 'Composing on-device.' : 'Writing your answer.'}
+            </Text>
+          ) : null;
+
+        const actionBar =
+          activeMenuMessageId === message.id ? (
+            <ChatMessageActionBar
+              message={message}
+              isUser={isUser}
+              colors={colors}
+              sizes={sizes}
+              onCopyText={onCopyText}
+              actionHandlersRef={actionHandlersRef}
+            />
+          ) : null;
+
+        const row = (
+          <MessageRow
+            key={message.id}
+            item={item}
+            colors={colors}
+            sizes={sizes}
+            aurora={aurora}
+            theme={theme}
+            accentHex={accentHex}
+            isLocalMode={isLocalMode}
+            agentName={agentName}
+            showRaw={showRawMap[message.id]}
+            isStreamingMessage={isStreamingThis}
+            inViewport={true}
+            onLongPress={onLongPress}
+            onCopyText={onCopyText}
+            renderSegment={renderSegment}
+            actionBar={actionBar}
+            compilingIndicator={quietStreamIntro}
+            showPerfChip={showPerfChip}
+          />
+        );
+
+        if (isUser) {
+          return row;
+        }
+
+        return (
+          <AssistantAnswerEntrance
+            key={message.id}
+            animate={isStreamingThis}
+            reducedMotion={reduceMotion}
+          >
+            {row}
+          </AssistantAnswerEntrance>
+        );
+      },
+      [
+        colors,
+        sizes,
+        aurora,
+        theme,
+        accentHex,
+        isLocalMode,
+        agentName,
+        showRawMap,
+        activeMenuMessageId,
+        streamingMessageId,
+        reduceMotion,
+        showPerfChip,
+        onLongPress,
+        onCopyText,
+        renderSegment,
+        actionHandlersRef,
+      ]
+    );
+
+    return (
+      <FlashList
+        ref={ref}
+        data={data}
+        inverted
+        getItemType={getChatFeedItemType}
+        drawDistance={CHAT_FEED_DRAW_DISTANCE}
+        keyExtractor={getChatFeedItemKey}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.messagesList}
+        keyboardShouldPersistTaps="handled"
+        renderItem={renderItem}
+      />
+    );
+  })
+);
 
 export default function ChatScreen() {
   const router = useRouter();
@@ -683,6 +1025,7 @@ export default function ChatScreen() {
   const setLocalModelDownloadProgress = useConfigStore((state) => state.setLocalModelDownloadProgress);
   const maxImagesPerMessage = useConfigStore((state) => state.maxImagesPerMessage) || 2;
   const cloudPrivacyConsent = useConfigStore((state) => state.cloudPrivacyConsent);
+  const showMessagePerfChip = useConfigStore((state) => state.showMessagePerfChip);
 
   // #556: persistent "finish setup later" banner — shown while any onboarding
   // permission was explicitly denied during setup; links to Settings →
@@ -695,6 +1038,7 @@ export default function ChatScreen() {
   const googleIsConnected = useGoogleAuthStore((state) => state.isConnected);
   const [shizukuStatusForBanner, setShizukuStatusForBanner] = React.useState<ShizukuStatus | null>(null);
   useEffect(() => {
+    if (Platform.OS !== 'android') return;
     let cancelled = false;
     const readStatus = async () => {
       try {
@@ -802,6 +1146,10 @@ export default function ChatScreen() {
     [threads, activeThreadId]
   );
   const currentAgentId = currentThread?.agent || defaultAgent;
+  const currentAgentName = useMemo(
+    () => agents.find((p) => p.id === currentAgentId)?.name || 'Vela',
+    [agents, currentAgentId]
+  );
   const [showRawMap, setShowRawMap] = useState<Record<string, boolean>>({});
   const [activeMenuMessage, setActiveMenuMessage] = useState<Message | null>(null);
   const [authRequired, setAuthRequired] = useState<Record<string, boolean>>({});
@@ -972,6 +1320,8 @@ export default function ChatScreen() {
   const lastMsgContent = streamedLastMsgContent || lastMsg?.content || '';
 
   const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
+  const streamingMessageId =
+    isCurrentThreadStreaming && lastMsg && lastMsg.role !== 'user' ? lastMsg.id : null;
 
   // #583: push-to-talk voice input. The transcript lands in the ordinary
   // editable composer before send; no floating overlay.
@@ -1321,6 +1671,25 @@ export default function ChatScreen() {
     }));
   }, []);
 
+  const cleanupFailedAttachmentTurn = useCallback(
+    (threadId: string, assistantMsgId: string, tapAt: number) => {
+      useActiveStreamStore.getState().resetStream();
+      useChatStore.getState().removeLastEmptyAssistant(threadId);
+      setStreamingThread(threadId, false);
+      const uploadTurn = startTurn({
+        messageId: assistantMsgId,
+        threadId,
+        engine: 'server',
+        model: modelName || null,
+        tapAt,
+      });
+      uploadTurn.markError('attachment_upload_error');
+      const settledMetrics = uploadTurn.finish('error');
+      setTurnMetrics(settledMetrics);
+    },
+    [modelName, setStreamingThread]
+  );
+
   const handleSend = useCallback(async () => {
     if (!activeThreadId) return;
 
@@ -1362,7 +1731,7 @@ export default function ChatScreen() {
     const userText = input.trim() || (attachmentsToUpload.length > 0 ? (attachmentsToUpload[0].altText || `[Attached ${attachmentsToUpload.length} image(s)]`) : '');
     setInput('');
 
-    const syncStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const syncStart = nowMs();
 
     const userMsgId = generateId('msg_user');
     const assistantMsgId = generateId('msg_assistant');
@@ -1400,8 +1769,9 @@ export default function ChatScreen() {
     setStreamingThread(activeThreadId, true);
     triggerAutoScroll();
 
-    const syncDuration = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - syncStart;
+    const syncDuration = nowMs() - syncStart;
     perfTracker.recordMetric('sync_blocking_invariant_ms', syncDuration, 'ms');
+    record(METRIC_NAMES.CHAT_SEND_TAP_TO_BUBBLE_MS, Math.max(0, syncDuration));
 
     let uploadedAttachments: ChatAttachment[] = [];
     if (attachmentsToUpload.length > 0) {
@@ -1427,7 +1797,7 @@ export default function ChatScreen() {
         } catch (uploadErr) {
           console.error('[handleSend] Attachment upload error:', uploadErr);
           Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
-          setStreamingThread(activeThreadId, false);
+          cleanupFailedAttachmentTurn(activeThreadId, assistantMsgId, syncStart);
           return;
         }
       } else {
@@ -1437,17 +1807,24 @@ export default function ChatScreen() {
 
     try {
       if (isLocalMode) {
-        await streamLocalResponse(activeThreadId, userText, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+        await streamLocalResponse(activeThreadId, userText, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }], assistantMsgId, syncStart);
         return;
       }
 
       if (connectionMode === 'cloud') {
-        await streamCloudChatResponse(activeThreadId, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+        await streamCloudChatResponse(activeThreadId, [...originalHistory, { id: userMsgId, role: 'user', content: userText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }], assistantMsgId, syncStart);
         return;
       }
 
       const activeThread = threads.find((t) => t.id === activeThreadId);
       const selectedAgent = activeThread?.agent || 'personal assistant';
+      const serverTurn = startTurn({
+        messageId: assistantMsgId,
+        threadId: activeThreadId,
+        engine: 'server',
+        model: modelName || null,
+        tapAt: syncStart,
+      });
 
       await runServerStream({
         apiUrl,
@@ -1467,6 +1844,7 @@ export default function ChatScreen() {
         setAuthRequired,
         attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
         cloudPrivacyConsent,
+        turn: serverTurn,
       });
     } catch (err: any) {
       console.error('[handleSend] Stream error:', err);
@@ -1489,6 +1867,7 @@ export default function ChatScreen() {
     cloudPrivacyConsent,
     triggerAutoScroll,
     handleSkillCommand,
+    cleanupFailedAttachmentTurn,
   ]);
 
   const handleRegenerate = useCallback(async (message: Message) => {
@@ -1514,6 +1893,7 @@ export default function ChatScreen() {
       return;
     }
 
+    const regenTapAt = nowMs();
     const originalHistoryForRegen = threadMsgs.slice(0, userIndex);
 
     // Truncate thread history up to this assistant message
@@ -1530,20 +1910,27 @@ export default function ChatScreen() {
 
     beginStreamOverlay(assistantMsgId);
     setStreamingThread(activeThreadId, true);
-
+    record(METRIC_NAMES.CHAT_SEND_TAP_TO_BUBBLE_MS, Math.max(0, nowMs() - regenTapAt));
     try {
       if (isLocalMode) {
-        await streamLocalResponse(activeThreadId, userPrompt, [...originalHistoryForRegen, { id: generateId('msg_user'), role: 'user', content: userPrompt }]);
+        await streamLocalResponse(activeThreadId, userPrompt, [...originalHistoryForRegen, { id: generateId('msg_user'), role: 'user', content: userPrompt }], assistantMsgId, regenTapAt);
         return;
       }
 
       if (connectionMode === 'cloud') {
-        await streamCloudChatResponse(activeThreadId, [...originalHistoryForRegen, { id: generateId('msg_user'), role: 'user', content: userPrompt }]);
+        await streamCloudChatResponse(activeThreadId, [...originalHistoryForRegen, { id: generateId('msg_user'), role: 'user', content: userPrompt }], assistantMsgId, regenTapAt);
         return;
       }
 
       // Get the active thread agent
       const regenerateAgent = threads.find((t) => t.id === activeThreadId)?.agent || 'personal assistant';
+      const regenTurn = startTurn({
+        messageId: assistantMsgId,
+        threadId: activeThreadId,
+        engine: 'server',
+        model: modelName || null,
+        tapAt: regenTapAt,
+      });
 
       await runServerStream({
         apiUrl,
@@ -1560,6 +1947,7 @@ export default function ChatScreen() {
         threads,
         setThreads,
         setAuthRequired,
+        turn: regenTurn,
       });
     } catch (err: any) {
       console.error('[handleRegenerate] Stream error:', err);
@@ -1599,6 +1987,27 @@ export default function ChatScreen() {
     threads
   ]);
 
+  const actionHandlersRef = React.useRef<ChatActionBarHandlers>({
+    onViewContent: setViewerContent,
+    onCopyCodeBlocks: handleCopyCodeBlocks,
+    onRegenerate: handleRegenerate,
+    onToggleRaw: toggleRaw,
+    onBranch: handleBranch,
+    onDownloadMd: handleDownloadMd,
+    onShowInfo: handleShowInfo,
+  });
+  useEffect(() => {
+    actionHandlersRef.current = {
+      onViewContent: setViewerContent,
+      onCopyCodeBlocks: handleCopyCodeBlocks,
+      onRegenerate: handleRegenerate,
+      onToggleRaw: toggleRaw,
+      onBranch: handleBranch,
+      onDownloadMd: handleDownloadMd,
+      onShowInfo: handleShowInfo,
+    };
+  }, [handleCopyCodeBlocks, handleRegenerate, toggleRaw, handleBranch, handleDownloadMd, handleShowInfo]);
+
   const handleSendWelcome = useCallback(async (textToSend: string, agentId?: string) => {
     if (!textToSend.trim() && stagedAttachments.length === 0) return;
 
@@ -1628,6 +2037,7 @@ export default function ChatScreen() {
       }
     }
 
+    const syncStart = nowMs();
     Keyboard.dismiss();
 
     const attachmentsToUpload = [...stagedAttachments];
@@ -1673,6 +2083,10 @@ export default function ChatScreen() {
     setStreamingThread(newThreadId, true);
     triggerAutoScroll();
 
+    const syncDuration = Math.max(0, nowMs() - syncStart);
+    perfTracker.recordMetric('sync_blocking_invariant_ms', syncDuration, 'ms');
+    record(METRIC_NAMES.CHAT_SEND_TAP_TO_BUBBLE_MS, syncDuration);
+
     let uploadedAttachments: ChatAttachment[] = [];
     if (attachmentsToUpload.length > 0) {
       if (connectionMode === 'server' && apiUrl && apiKey) {
@@ -1697,7 +2111,7 @@ export default function ChatScreen() {
         } catch (uploadErr) {
           console.error('[handleSendWelcome] Upload error:', uploadErr);
           Alert.alert('Upload Failed', 'Failed to upload image attachments. Please check your network and try again.');
-          setStreamingThread(newThreadId, false);
+          cleanupFailedAttachmentTurn(newThreadId, assistantMsgId, syncStart);
           return;
         }
       } else {
@@ -1707,14 +2121,22 @@ export default function ChatScreen() {
 
     try {
       if (isLocalMode) {
-        await streamLocalResponse(newThreadId, effectiveText, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+        await streamLocalResponse(newThreadId, effectiveText, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }], assistantMsgId, syncStart);
         return;
       }
 
       if (connectionMode === 'cloud') {
-        await streamCloudChatResponse(newThreadId, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }]);
+        await streamCloudChatResponse(newThreadId, [{ id: userMsgId, role: 'user', content: effectiveText, attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined }], assistantMsgId, syncStart);
         return;
       }
+
+      const welcomeTurn = startTurn({
+        messageId: assistantMsgId,
+        threadId: newThreadId,
+        engine: 'server',
+        model: modelName || null,
+        tapAt: syncStart,
+      });
 
       await runServerStream({
         apiUrl,
@@ -1733,6 +2155,7 @@ export default function ChatScreen() {
         setAuthRequired,
         attachments: uploadedAttachments.length > 0 ? uploadedAttachments : undefined,
         cloudPrivacyConsent,
+        turn: welcomeTurn,
       });
     } catch (err: any) {
       console.error('[handleSendWelcome] Stream error:', err);
@@ -1750,6 +2173,7 @@ export default function ChatScreen() {
     connectionMode,
     triggerAutoScroll,
     handleSkillCommand,
+    cleanupFailedAttachmentTurn,
   ]);
 
   const handleSendPress = () => {
@@ -1907,7 +2331,7 @@ export default function ChatScreen() {
     }
   };
 
-  const renderSegment = (segment: any, idx: number) => {
+  const renderSegment = useCallback(function renderSegmentCb(segment: any, idx: number): React.ReactNode {
     const isClosed = segment.isClosed;
     const hasChildren = segment.children && segment.children.length > 0;
     const isThoughtOrIntent = segment.type === 'thought' || segment.type === 'intent';
@@ -2048,7 +2472,7 @@ export default function ChatScreen() {
       >
         {hasChildren ? (
           <View style={{ gap: 4, width: '100%' }}>
-            {segment.children.map((child: any, childIdx: number) => renderSegment(child, childIdx))}
+            {segment.children.map((child: any, childIdx: number) => renderSegmentCb(child, childIdx))}
           </View>
         ) : isThoughtOrIntent ? null : (
           <Text style={[styles.rawText, { color: colors.text, fontSize: sizes.sub, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }]}>
@@ -2057,7 +2481,7 @@ export default function ChatScreen() {
         )}
       </CollapsibleBlock>
     );
-  };
+  }, [colors, sizes, accentHex, connectionMode, router]);
 
   // #556: persistent "finish setup later" banner, shown in both the thread
   // view and the welcome screen while any onboarding permission was denied.
@@ -2170,110 +2594,26 @@ export default function ChatScreen() {
               <EmptyChatState colors={colors} sizes={sizes} aurora={aurora} onPressAsk={focusComposer} />
             </View>
           ) : (
-            <FlashList
+            <ChatFeedList
               ref={flashListRef}
               data={reversedChatItems}
-              inverted
-              getItemType={(item) => (item.type === 'date_divider' ? 'date_divider' : item.message.role)}
-              estimatedItemSize={110}
-              drawDistance={Platform.OS === 'android' ? 300 : 250}
-              keyExtractor={(item) => (item.type === 'date_divider' ? item.id : item.message.id)}
+              colors={colors}
+              sizes={sizes}
+              aurora={aurora}
+              theme={theme}
+              accentHex={accentHex}
+              isLocalMode={isLocalMode}
+              agentName={currentAgentName}
+              showRawMap={showRawMap}
+              activeMenuMessageId={activeMenuMessage?.id ?? null}
+              streamingMessageId={streamingMessageId}
+              reduceMotion={reduceMotion}
+              showPerfChip={showMessagePerfChip}
               onScroll={handleScroll}
-              scrollEventThrottle={16}
-              contentContainerStyle={styles.messagesList}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => {
-                // getCachedParse(message.content, isUser) delegated to memoized MessageRow (WF-455-03)
-                if (item.type === 'date_divider') {
-                  return (
-                    <MessageRow
-                      key={item.id}
-                      item={item}
-                      colors={colors}
-                      sizes={sizes}
-                      aurora={aurora}
-                      theme={theme}
-                      isStreamingMessage={false}
-                    />
-                  );
-                }
-                const message = item.message;
-                const isUser = message.role === 'user';
-                const showActionBar = activeMenuMessage?.id === message.id;
-                const isStreamingThis = !isUser && isCurrentThreadStreaming && activeMessages[activeMessages.length - 1]?.id === message.id;
-
-                // WF-447-06 authored silence: while the first tokens stream, the
-                // answer holds one quiet, static single line — no spinner, no
-                // pulse, no competing motion. It yields to the composed block the
-                // moment content arrives. (Formal MessageRow prop keeps the old
-                // `compilingIndicator` name.)
-                const quietStreamIntro =
-                  isStreamingThis && !message.content.trim() ? (
-                    <Text style={[styles.quietStreamLine, { color: colors.textMuted, fontSize: sizes.sub, lineHeight: sizes.subLineHeight }]}>
-                      {isLocalMode ? 'Composing on-device.' : 'Writing your answer.'}
-                    </Text>
-                  ) : null;
-
-                const actionBar = showActionBar ? (
-                  <View style={styles.actionBar}>
-                    <PressableScale accessibilityLabel="Copy message text" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleCopyText(message.content)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Copy</Text>
-                    </PressableScale>
-                    {!isUser && (
-                      <>
-                        <PressableScale accessibilityLabel="View message source" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => setViewerContent(message.content)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>View</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Copy code blocks" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleCopyCodeBlocks(message.content)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Code</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Regenerate response" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleRegenerate(message)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Retry</Text>
-                        </PressableScale>
-                        <PressableScale accessibilityLabel="Toggle raw view" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => toggleRaw(message.id)}>
-                          <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Raw</Text>
-                        </PressableScale>
-                      </>
-                    )}
-                    <PressableScale accessibilityLabel="Branch conversation" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleBranch(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Branch</Text>
-                    </PressableScale>
-                    <PressableScale accessibilityLabel="Download as Markdown" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleDownloadMd(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Download</Text>
-                    </PressableScale>
-                    <PressableScale accessibilityLabel="Message details" style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => handleShowInfo(message)}>
-                      <Text style={[styles.actionBtnText, { color: colors.textMuted, fontSize: sizes.sub }]}>Info</Text>
-                    </PressableScale>
-                  </View>
-                ) : null;
-
-                return (
-                  <AssistantAnswerEntrance
-                    key={message.id}
-                    animate={!isUser && isStreamingThis}
-                    reducedMotion={reduceMotion}
-                  >
-                    <MessageRow
-                      item={item}
-                      colors={colors}
-                      sizes={sizes}
-                      aurora={aurora}
-                      theme={theme}
-                      accentHex={accentHex}
-                      isLocalMode={isLocalMode}
-                      agentName={agents.find(p => p.id === currentAgentId)?.name || 'Vela'}
-                      showRaw={showRawMap[message.id]}
-                      isStreamingMessage={isStreamingThis}
-                      inViewport={true}
-                      onLongPress={handleMessageLongPress}
-                      onCopyText={handleCopyText}
-                      renderSegment={renderSegment}
-                      actionBar={actionBar}
-                      compilingIndicator={quietStreamIntro}
-                    />
-                  </AssistantAnswerEntrance>
-                );
-              }}
+              onLongPress={handleMessageLongPress}
+              onCopyText={handleCopyText}
+              renderSegment={renderSegment}
+              actionHandlersRef={actionHandlersRef}
             />
           )}
         </View>
@@ -2445,88 +2785,100 @@ export default function ChatScreen() {
         </View>
       </View>
 
-        <MessageOptionsModal
-          visible={activeMenuMessage !== null}
-          isRaw={activeMenuMessage ? !!showRawMap[activeMenuMessage.id] : false}
-          onClose={() => setActiveMenuMessage(null)}
-          onDownloadMd={() => activeMenuMessage && handleDownloadMd(activeMenuMessage)}
-          onRegenerate={() => activeMenuMessage && handleRegenerate(activeMenuMessage)}
-          onToggleRaw={() => activeMenuMessage && toggleRaw(activeMenuMessage.id)}
-          onBranch={() => activeMenuMessage && handleBranch(activeMenuMessage)}
-          onCopyText={() => activeMenuMessage && handleCopyText(activeMenuMessage.content)}
-          onCopyCode={() => activeMenuMessage && handleCopyCodeBlocks(activeMenuMessage.content)}
-          onShare={() => activeMenuMessage && handleShareText(activeMenuMessage.content)}
-          onShowInfo={() => activeMenuMessage && handleShowInfo(activeMenuMessage)}
-          onView={(content) => setViewerContent(content)}
-          messageContent={activeMenuMessage?.content}
-          themeColors={colors}
-        />
-        <MarkdownViewerOverlay
-          visible={!!viewerContent}
-          content={viewerContent || ''}
-          onClose={() => setViewerContent(null)}
-        />
+        {activeMenuMessage !== null ? (
+          <MessageOptionsModal
+            visible
+            isRaw={!!showRawMap[activeMenuMessage.id]}
+            onClose={() => setActiveMenuMessage(null)}
+            onDownloadMd={() => handleDownloadMd(activeMenuMessage)}
+            onRegenerate={() => handleRegenerate(activeMenuMessage)}
+            onToggleRaw={() => toggleRaw(activeMenuMessage.id)}
+            onBranch={() => handleBranch(activeMenuMessage)}
+            onCopyText={() => handleCopyText(activeMenuMessage.content)}
+            onCopyCode={() => handleCopyCodeBlocks(activeMenuMessage.content)}
+            onShare={() => handleShareText(activeMenuMessage.content)}
+            onShowInfo={() => handleShowInfo(activeMenuMessage)}
+            onView={(content) => setViewerContent(content)}
+            messageId={activeMenuMessage.id}
+            messageContent={activeMenuMessage.content}
+            themeColors={colors}
+            isUser={activeMenuMessage.role === 'user'}
+          />
+        ) : null}
+        {viewerContent ? (
+          <MarkdownViewerOverlay
+            visible
+            content={viewerContent}
+            onClose={() => setViewerContent(null)}
+          />
+        ) : null}
         {/* #158: in-app permission prompt for device actions requiring
             accessibility. Denying suppresses re-prompts for the session. */}
-        <Modal
-          visible={permissionPrompt !== null}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPermissionPrompt(null)}
-        >
-          <View style={styles.permissionPromptOverlay}>
-            <PermissionRequestCard
-              permission="accessibility"
-              rationale={getRationale('accessibility')}
-              onGrant={async () => {
-                await requestPermission('accessibility');
-                setPermissionPrompt(null);
-              }}
-              onDeny={() => {
-                sessionDeniedPermissionsRef.current.add('accessibility');
-                setPermissionPrompt(null);
-              }}
-              onDontAskAgain={() => {
-                sessionDeniedPermissionsRef.current.add('accessibility');
-                setPermissionPrompt(null);
-              }}
-            />
-          </View>
-        </Modal>
+        {permissionPrompt !== null ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setPermissionPrompt(null)}
+          >
+            <View style={styles.permissionPromptOverlay}>
+              <PermissionRequestCard
+                permission="accessibility"
+                rationale={getRationale('accessibility')}
+                onGrant={async () => {
+                  await requestPermission('accessibility');
+                  setPermissionPrompt(null);
+                }}
+                onDeny={() => {
+                  sessionDeniedPermissionsRef.current.add('accessibility');
+                  setPermissionPrompt(null);
+                }}
+                onDontAskAgain={() => {
+                  sessionDeniedPermissionsRef.current.add('accessibility');
+                  setPermissionPrompt(null);
+                }}
+              />
+            </View>
+          </Modal>
+        ) : null}
         {/* #583: just-in-time microphone consent on first mic tap. */}
-        <Modal
-          visible={voicePermissionPrompt}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setVoicePermissionPrompt(false)}
-        >
-          <View style={styles.permissionPromptOverlay}>
-            <PermissionRequestCard
-              permission="microphone"
-              rationale={getRationale('microphone')}
-              onGrant={async () => {
-                setVoicePermissionPrompt(false);
-                // Do not auto-start: granting permission is a tap on a modal,
-                // not a hold on the mic. The user presses and holds again.
-                await requestPermission('microphone');
-              }}
-              onDeny={() => {
-                sessionDeniedPermissionsRef.current.add('microphone');
-                setVoicePermissionPrompt(false);
-              }}
-              onDontAskAgain={() => {
-                sessionDeniedPermissionsRef.current.add('microphone');
-                setVoicePermissionPrompt(false);
-              }}
-            />
-          </View>
-        </Modal>
-        <VoiceConsentModal
-          visible={voice.state.consentProvider !== null}
-          provider={voice.state.consentProvider ?? ''}
-          onAccept={voice.acceptCloud}
-          onDecline={voice.declineCloud}
-        />
+        {voicePermissionPrompt ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setVoicePermissionPrompt(false)}
+          >
+            <View style={styles.permissionPromptOverlay}>
+              <PermissionRequestCard
+                permission="microphone"
+                rationale={getRationale('microphone')}
+                onGrant={async () => {
+                  setVoicePermissionPrompt(false);
+                  // Do not auto-start: granting permission is a tap on a modal,
+                  // not a hold on the mic. The user presses and holds again.
+                  await requestPermission('microphone');
+                }}
+                onDeny={() => {
+                  sessionDeniedPermissionsRef.current.add('microphone');
+                  setVoicePermissionPrompt(false);
+                }}
+                onDontAskAgain={() => {
+                  sessionDeniedPermissionsRef.current.add('microphone');
+                  setVoicePermissionPrompt(false);
+                }}
+              />
+            </View>
+          </Modal>
+        ) : null}
+        {voice.state.consentProvider !== null ? (
+          <VoiceConsentModal
+            visible
+            provider={voice.state.consentProvider}
+            onAccept={voice.acceptCloud}
+            onDecline={voice.declineCloud}
+          />
+        ) : null}
     </KeyboardAvoidingView>
     </LinearGradient>
   );

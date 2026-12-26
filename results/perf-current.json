@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "timestamp": "2026-11-24T12:47:31.537Z",
+  "timestamp": "2026-12-23T15:40:56.291Z",
   "platform": "mobile-android",
   "environment": {
     "os": "linux",
@@ -10,7 +10,7 @@
   },
   "metrics": {
     "cold_start_to_typeable_ms": {
-      "value": 0.67,
+      "value": 1,
       "unit": "ms",
       "lower_is_better": true,
       "target": 400,
@@ -19,7 +19,7 @@
       "description": "Process launch & store rehydration to interactive text input (Target: < 400 ms headless, < 1200 ms native)"
     },
     "send_to_bubble_ms": {
-      "value": 0,
+      "value": 0.33,
       "unit": "ms",
       "lower_is_better": true,
       "target": 4,
@@ -28,7 +28,7 @@
       "description": "Synchronous send action dispatch to optimistic state commit (Target: < 4.0 ms headless, < 16.6 ms native)"
     },
     "stream_100_token_settle_ms": {
-      "value": 2.33,
+      "value": 4.67,
       "unit": "ms",
       "lower_is_better": true,
       "target": 20,
@@ -55,7 +55,7 @@
       "description": "Historical cell re-render count during stream (Target: strictly 0)"
     },
     "stream_total_parse_ms": {
-      "value": 1.81,
+      "value": 1.17,
       "unit": "ms",
       "lower_is_better": true,
       "target": 2.5,
@@ -64,7 +64,7 @@
       "description": "Cumulative AST parse duration across 250 tokens (Target: < 2.5 ms)"
     },
     "parse_quadratic_ratio": {
-      "value": 1.95,
+      "value": 1.66,
       "unit": "ratio",
       "lower_is_better": true,
       "target": 2.2,
