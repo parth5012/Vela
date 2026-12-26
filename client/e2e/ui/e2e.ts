@@ -57,6 +57,23 @@ export interface ConfigState {
   perfUiEnabled?: boolean;
 }
 
+export interface SyncQueueState {
+  pendingOperations: Array<{
+    id: string;
+    conversation_id: string;
+    content: string;
+    created_at: number;
+  }>;
+  messages: Array<{
+    id: string;
+    conversation_id: string;
+    role: string;
+    content: string;
+    pending: boolean;
+    server_id: string | null;
+  }>;
+}
+
 export interface VelaE2EApi {
   configure(input?: { apiUrl?: string; apiKey?: string }): Promise<ConfigState>;
   seedChat(options?: {
@@ -84,6 +101,8 @@ export interface VelaE2EApi {
   getBrowserState(): any;
   seedOffline(offline?: any): any;
   getOfflineState(): any;
+  getSyncQueueState(): Promise<SyncQueueState>;
+  flushSync(): Promise<any>;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
   seedGallery(images?: any[], clearFirst?: boolean): Promise<any>;
@@ -337,6 +356,22 @@ export async function seedOffline(page: Page, offline?: any): Promise<any> {
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.seedOffline(o);
   }, offline);
+}
+
+export async function syncQueueState(page: Page): Promise<SyncQueueState> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getSyncQueueState();
+  });
+}
+
+export async function flushSync(page: Page): Promise<any> {
+  return page.evaluate(async () => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.flushSync();
+  });
 }
 
 export async function safetyState(page: Page): Promise<any> {

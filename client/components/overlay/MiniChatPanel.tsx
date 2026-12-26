@@ -23,6 +23,7 @@ import { isActiveStreamPhase, useThreadStreamPhase } from '../../utils/streamPha
 import { pickChatImages } from '../../utils/chatAttachments';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 import VoiceConsentModal from '../chat/VoiceConsentModal';
+import TypingIndicator from '../chat/TypingIndicator';
 import { isDarkTheme } from '../../utils/theme';
 
 interface MiniChatPanelProps {
@@ -137,6 +138,7 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       accessibilityViewIsModal={true}
+      testID="mini-chat-panel"
       style={[
         styles.panel,
         {
@@ -272,7 +274,7 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
         {isStreaming && (
           <View style={styles.assistantRow}>
             <View style={[styles.messageBubble, { backgroundColor: colors.border }]}>
-              <ActivityIndicator size="small" color={aurora.acc1} />
+              <TypingIndicator accessibilityLabel="Quick Chat is thinking" dotColor={aurora.acc1} />
             </View>
           </View>
         )}
@@ -363,6 +365,7 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
             onPress={handleSend}
             disabled={(!input.trim() && attachments.length === 0) || isSubmitting}
             hitSlop={8}
+            testID="mini-chat-send"
             style={[
               styles.sendBtn,
               {

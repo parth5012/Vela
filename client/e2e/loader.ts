@@ -29,6 +29,7 @@ import { router } from 'expo-router';
 import { useChatStore } from '../store/useChatStore';
 import type { Message, Thread } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
+import type { FloatingOverlayConfig } from '../store/useConfigStore';
 import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogleAuthStore';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
@@ -39,7 +40,8 @@ import {
   type GeneratedImageItem,
 } from '../store/useImageGalleryStore';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
-import { tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
+import { messages, operationLog, tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
+import { flushPendingMessages } from '../utils/offlineSync';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
@@ -60,7 +62,9 @@ import type { E2EMetricsState } from './types';
 import { getActiveStreamThreadIds } from '../utils/streamPhase';
 
 export const E2E_DEFAULT_API_URL =
-  process.env.EXPO_PUBLIC_E2E_BACKEND_URL || 'http://127.0.0.1:8123';
+  process.env.EXPO_PUBLIC_E2E_BACKEND_URL ||
+  process.env.EXPO_PUBLIC_E2E_API_URL ||
+  'http://127.0.0.1:8123';
 export const E2E_DEFAULT_API_KEY = 'test-api-key';
 export const E2E_THREAD_ID = '00000000-0000-4000-a000-000000000495';
 export const E2E_THREAD_TITLE = 'E2E Chat';
@@ -177,6 +181,7 @@ export interface E2EOfflineInput {
   isOnline?: boolean;
   isBackendReachable?: boolean;
   pendingQueueCount?: number;
+  syncState?: 'online' | 'offline' | 'syncing' | 'error';
 }
 
 export interface E2EOfflineState {
@@ -184,6 +189,25 @@ export interface E2EOfflineState {
   isBackendReachable: boolean;
   syncState: string;
   pendingQueueCount: number;
+}
+
+export interface E2ESyncQueueState {
+  /** Rows in `operation_log`, i.e. what the next flush would push. */
+  pendingOperations: Array<{
+    id: string;
+    conversation_id: string;
+    content: string;
+    created_at: number;
+  }>;
+  /** Local SQLite `messages` rows, for conflict-resolution assertions. */
+  messages: Array<{
+    id: string;
+    conversation_id: string;
+    role: string;
+    content: string;
+    pending: boolean;
+    server_id: string | null;
+  }>;
 }
 
 export interface E2ESafetyInput {
@@ -233,6 +257,7 @@ export interface E2ESettingsInput {
   connectionMode?: ConnectionMode;
   apiUrl?: string;
   apiKey?: string;
+  floatingOverlay?: Partial<FloatingOverlayConfig>;
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
@@ -435,6 +460,7 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
     store.setConfig(settings.apiUrl, settings.apiKey);
     store.setHasCompletedOnboarding(true);
   }
+  if (settings.floatingOverlay) store.setFloatingOverlay(settings.floatingOverlay);
   return getConfigState();
 }
 
@@ -651,6 +677,9 @@ export function seedOffline(options: E2EOfflineInput = {}): E2EOfflineState {
   if (options.isOnline !== undefined) store.setOnline(options.isOnline);
   if (options.isBackendReachable !== undefined) store.setBackendReachable(options.isBackendReachable);
   if (options.pendingQueueCount !== undefined) store.setPendingQueueCount(options.pendingQueueCount);
+  // Applied last so a spec can pin an exact state (e.g. 'syncing') after the
+  // connectivity setters above derive one from the booleans.
+  if (options.syncState !== undefined) store.setSyncState(options.syncState);
   return getOfflineState();
 }
 
@@ -662,6 +691,47 @@ export function getOfflineState(): E2EOfflineState {
     syncState: state.syncState,
     pendingQueueCount: state.pendingQueueCount,
   };
+}
+
+/**
+ * Inspect the local sync queue: operation_log rows plus messages rows.
+ */
+export async function getSyncQueueState(): Promise<E2ESyncQueueState> {
+  await initializeDatabase();
+  const operations = await db.select().from(operationLog);
+  const messageRows = await db.select().from(messages);
+  return {
+    pendingOperations: operations.map((op: any) => {
+      let content = '';
+      try {
+        content = JSON.parse(op.payload)?.content ?? '';
+      } catch {
+        content = '';
+      }
+      return {
+        id: op.id,
+        conversation_id: op.conversation_id,
+        content,
+        created_at: op.created_at,
+      };
+    }),
+    messages: messageRows.map((message: any) => ({
+      id: message.id,
+      conversation_id: message.conversation_id,
+      role: message.role,
+      content: message.content,
+      pending: Boolean(message.pending),
+      server_id: message.server_id ?? null,
+    })),
+  };
+}
+
+/**
+ * Run one real offline-queue flush (pull remote changes, push pending ops).
+ */
+export async function flushSync(): Promise<E2EOfflineState> {
+  await flushPendingMessages();
+  return getOfflineState();
 }
 
 /**
@@ -1014,6 +1084,8 @@ const api = {
   getBrowserState,
   seedOffline,
   getOfflineState,
+  getSyncQueueState,
+  flushSync,
   seedSafety,
   getSafetyState,
   seedGallery,
