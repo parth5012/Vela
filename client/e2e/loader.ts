@@ -34,7 +34,10 @@ import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
-import { useImageGalleryStore, type GeneratedImageItem } from '../store/useImageGalleryStore';
+import {
+  useImageGalleryStore,
+  type GeneratedImageItem,
+} from '../store/useImageGalleryStore';
 import {
   useNotificationStore,
   type ChannelSettings,
@@ -42,7 +45,7 @@ import {
 } from '../store/useNotificationStore';
 import { evaluateNotificationDelivery } from '../utils/notificationGate';
 import { db, initializeDatabase, resetE2EDatabase } from '../db/client';
-import { tasks, taskExecutions, type TaskEntity } from '../db/schema';
+import { tasks, taskExecutions, taskRuns, type TaskEntity, type TaskRunEntity } from '../db/schema';
 import { type ConnectionMode, resolveConnectionMode } from '../types/connection';
 import type { ThemeName } from '../utils/theme';
 import { parseNotificationData } from '../utils/notificationRouting';
@@ -144,6 +147,12 @@ export interface E2ETasksState {
   count: number;
 }
 
+export interface E2ETaskRunsState {
+  runs: TaskRunEntity[];
+  count: number;
+  runningCount: number;
+}
+
 export interface E2EOAuthInput {
   isConnected?: boolean;
   email?: string;
@@ -206,6 +215,27 @@ export interface E2ESafetyState {
   thoughts?: string;
 }
 
+export interface E2EGalleryInput {
+  id?: string;
+  prompt: string;
+  negativePrompt?: string;
+  model?: string;
+  timestamp?: number;
+  width?: number;
+  height?: number;
+  steps?: number;
+  seed?: number;
+  uri?: string;
+  isPinned?: boolean;
+}
+
+export interface E2EGalleryState {
+  images: GeneratedImageItem[];
+  count: number;
+  searchQuery: string;
+  unlimitedStorage: boolean;
+}
+
 export interface E2ESettingsInput {
   theme?: ThemeName;
   fontSize?: 'small' | 'medium' | 'large';
@@ -229,12 +259,6 @@ export interface E2ESettingsInput {
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
   perfUiEnabled?: boolean;
-}
-
-export interface E2EGalleryState {
-  count: number;
-  images: GeneratedImageItem[];
-  unlimitedStorage: boolean;
 }
 
 export interface E2ENotificationState {
@@ -563,6 +587,20 @@ export async function getTasksState(): Promise<E2ETasksState> {
   };
 }
 
+/**
+ * Inspect recorded task runs so a spec can wait on a real terminal status
+ * instead of a UI badge, and prove a deleted task leaves no run in progress.
+ */
+export async function getTaskRunsState(): Promise<E2ETaskRunsState> {
+  await initializeDatabase();
+  const rows = (await db.select().from(taskRuns)) as TaskRunEntity[];
+  return {
+    runs: rows,
+    count: rows.length,
+    runningCount: rows.filter((run) => run.status === 'running').length,
+  };
+}
+
 export async function seedExecution(task: Partial<TaskEntity> = {}, execution: any = {}): Promise<void> {
   await initializeDatabase();
   const taskId = task.id || 'task-progress-demo';
@@ -716,6 +754,90 @@ export function getSafetyState(): E2ESafetyState {
   };
 }
 
+const E2E_GALLERY_IMAGE_URI = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#818cf8"/><circle cx="32" cy="32" r="18" fill="#0f172a"/></svg>'
+)}`;
+
+async function waitForGalleryHydration(timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (useImageGalleryStore.getState().hasHydrated) return;
+    await sleep(25);
+  }
+  throw new Error('E2E: image gallery store never hydrated');
+}
+
+/**
+ * Seed generated images into the persisted gallery store.
+ */
+export async function seedGallery(
+  imagesList?: E2EGalleryInput[],
+  clearFirst = true
+): Promise<E2EGalleryState> {
+  await waitForGalleryHydration();
+
+  const defaults: E2EGalleryInput[] = [
+    {
+      id: 'gen-e2e-001',
+      prompt: 'Aurora lighthouse over a calm sea',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_000_000,
+      width: 512,
+      height: 512,
+      steps: 20,
+      seed: 42,
+    },
+    {
+      id: 'gen-e2e-002',
+      prompt: 'Neon forest at midnight',
+      model: 'SD 1.5 LCM Q4_0',
+      timestamp: 1_700_000_060_000,
+      width: 384,
+      height: 384,
+      steps: 12,
+      seed: -1,
+    },
+  ];
+
+  const source = imagesList && imagesList.length > 0 ? imagesList : defaults;
+  const items: GeneratedImageItem[] = source.map((img, index) => ({
+    id: img.id ?? `gen-e2e-${String(index + 1).padStart(3, '0')}`,
+    prompt: img.prompt,
+    negativePrompt: img.negativePrompt,
+    model: img.model ?? 'SD 1.5 LCM Q4_0',
+    timestamp: img.timestamp ?? Date.now() + index,
+    width: img.width ?? 512,
+    height: img.height ?? 512,
+    steps: img.steps ?? 20,
+    seed: img.seed ?? -1,
+    uri: img.uri ?? E2E_GALLERY_IMAGE_URI,
+    isPinned: img.isPinned ?? false,
+  }));
+
+  const existing = clearFirst ? [] : useImageGalleryStore.getState().images;
+  useImageGalleryStore.setState({ images: [...items, ...existing] });
+  return getGalleryState();
+}
+
+export function getGalleryState(): E2EGalleryState {
+  const state = useImageGalleryStore.getState();
+  return {
+    images: state.images,
+    count: state.images.length,
+    searchQuery: state.searchQuery,
+    unlimitedStorage: state.unlimitedStorage,
+  };
+}
+
+/**
+ * Delete one gallery image through the store action the viewer calls.
+ * The viewer's own confirm uses `Alert.alert`, which is a no-op on web.
+ */
+export async function deleteGalleryImage(id: string): Promise<E2EGalleryState> {
+  await useImageGalleryStore.getState().deleteImage(id);
+  return getGalleryState();
+}
+
 /**
  * Seed generated images into the gallery store (#B06). Uses the store's own
  * item shape with lightweight data URIs so no native file I/O is needed on web.
@@ -762,15 +884,6 @@ export function seedGalleryImages(
   );
   useImageGalleryStore.setState({ images: constructed, hasHydrated: true });
   return getGalleryState();
-}
-
-export function getGalleryState(): E2EGalleryState {
-  const state = useImageGalleryStore.getState();
-  return {
-    count: state.images.length,
-    images: state.images,
-    unlimitedStorage: state.unlimitedStorage,
-  };
 }
 
 /** Read the notification store (quiet hours + channel switches). */
@@ -1027,6 +1140,7 @@ const api = {
   goTo,
   seedTasks,
   getTasksState,
+  getTaskRunsState,
   seedExecution,
   seedSettings,
   seedThreads,
@@ -1040,8 +1154,10 @@ const api = {
   getOfflineState,
   seedSafety,
   getSafetyState,
+  seedGallery,
   seedGalleryImages,
   getGalleryState,
+  deleteGalleryImage,
   getNotificationState,
   evaluateNotification,
   getMetricsState,
