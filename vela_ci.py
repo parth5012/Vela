@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -130,7 +131,7 @@ def check_environment(stacks: list[str]) -> None:
     if any(stack in ("backend", "corpus") for stack in stacks):
         require_tool("uv", "Install uv: https://docs.astral.sh/uv/getting-started/installation/")
         require_dir(BACKEND_DIR, "Run the gate from a full checkout.")
-    if any(stack in ("client", "e2e") for stack in stacks):
+    if any(stack in ("client", "e2e", "design-lint") for stack in stacks):
         require_tool("npm", "Install Node.js 20+ (npm ships with it).")
         require_dir(CLIENT_DIR, "Run the gate from a full checkout.")
         if not (CLIENT_DIR / "node_modules").is_dir():
@@ -151,8 +152,39 @@ def check_environment(stacks: list[str]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_merge_base(base: str) -> str | None:
+    """Resolve `git merge-base <base> HEAD` when available (real git repo)."""
+    probe = subprocess.run(
+        ["git", "merge-base", base, "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    lines = [line.strip() for line in (probe.stdout or "").splitlines() if line.strip()]
+    if len(lines) == 1 and re.fullmatch(r"[0-9a-fA-F]{7,64}", lines[0]):
+        return lines[0]
+    return None
+
+
+def _untracked_python_files() -> list[str]:
+    """Return untracked non-ignored `.py` paths relative to ROOT."""
+    res = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", "*.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    return [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+
+
 def _changed_python_files(base: str) -> list[str] | str:
-    """Python files changed vs `base`, or a skip reason string."""
+    """Python files changed vs `base` (including staged, unstaged, and untracked), or a skip reason string."""
     if shutil.which("git") is None:
         return "git not available, cannot diff-scope ruff"
     try:
@@ -167,8 +199,11 @@ def _changed_python_files(base: str) -> list[str] | str:
         return f"git failed ({exc})"
     if probe.returncode != 0:
         return f"base ref {base!r} not found (fetch it, or pass --ruff-base)"
+
+    merge_base = _resolve_merge_base(base)
+    diff_spec = merge_base if merge_base is not None else f"{base}...HEAD"
     diff = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD", "--", "*.py"],
+        ["git", "diff", "--name-only", "--diff-filter=d", diff_spec, "--", "*.py"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -176,7 +211,12 @@ def _changed_python_files(base: str) -> list[str] | str:
     )
     if diff.returncode != 0:
         return "git diff failed"
-    files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+    files = [line.strip() for line in (diff.stdout or "").splitlines() if line.strip()]
+    if merge_base is not None:
+        for extra in _untracked_python_files():
+            if extra not in files:
+                files.append(extra)
     if not files:
         return f"no Python files changed vs {base}"
     # `git diff` is repo-relative, but the ruff step runs with cwd=BACKEND_DIR,
@@ -191,14 +231,16 @@ _PY_POINTER_RE = re.compile(r"^[^\s:]+\.py:\d+:\s+[A-Z]+\d+")
 
 
 def _changed_line_ranges(base: str) -> dict[Path, list[tuple[int, int]]] | str:
-    """New-side line ranges this change touches, keyed by absolute path.
+    """New-side line ranges this change touches (committed + staged + unstaged + untracked), keyed by absolute path.
 
     Returns a skip/error reason string when git cannot answer.
     """
     if shutil.which("git") is None:
         return "git not available, cannot diff-scope ruff"
+    merge_base = _resolve_merge_base(base)
+    diff_spec = merge_base if merge_base is not None else f"{base}...HEAD"
     diff = subprocess.run(
-        ["git", "diff", "--unified=0", "--no-color", f"{base}...HEAD", "--", "*.py"],
+        ["git", "diff", "--unified=0", "--no-color", diff_spec, "--", "*.py"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -230,6 +272,14 @@ def _changed_line_ranges(base: str) -> dict[Path, list[tuple[int, int]]] | str:
         count = int(match.group(2)) if match.group(2) is not None else 1
         if count > 0:
             ranges[current].append((start, start + count - 1))
+
+    if merge_base is not None:
+        for rel in _untracked_python_files():
+            full = (ROOT / rel).resolve()
+            if full.is_file():
+                line_count = max(1, len(full.read_text(encoding="utf-8", errors="replace").splitlines()))
+                ranges[full] = [(1, line_count)]
+
     return {path: spans for path, spans in ranges.items() if spans}
 
 
@@ -366,6 +416,7 @@ def build_steps(stack: str, *, ruff_base: str = DEFAULT_RUFF_BASE) -> list[Step]
         return [
             Step(name="arch", cmd=["npm", "run", "arch:check"], cwd=CLIENT_DIR),
             Step(name="eslint", cmd=["npm", "run", "lint"], cwd=CLIENT_DIR),
+            Step(name="design", cmd=["npm", "run", "design:lint"], cwd=CLIENT_DIR),
             Step(name="tsc", cmd=["npx", "tsc", "--noEmit"], cwd=CLIENT_DIR),
             Step(name="jest", cmd=["npx", "jest", "--ci", "--maxWorkers=2"], cwd=CLIENT_DIR),
             # Coverage gate: same suite minus the perf timing lanes and the
@@ -373,7 +424,10 @@ def build_steps(stack: str, *, ruff_base: str = DEFAULT_RUFF_BASE) -> list[Step]
             # client/package.json. Kept a separate step so the main jest run
             # above stays at full speed and includes every suite.
             Step(name="jest-coverage", cmd=jest_coverage_cmd, cwd=CLIENT_DIR),
+            Step(name="e2e-coverage", cmd=["npm", "run", "e2e:coverage"], cwd=CLIENT_DIR),
         ]
+    if stack == "design-lint":
+        return [Step(name="design-lint", cmd=["npm", "run", "design:lint"], cwd=CLIENT_DIR)]
     if stack == "e2e":
         return [Step(name="playwright", cmd=["npx", "playwright", "test"], cwd=CLIENT_DIR)]
     if stack == "bugs":
@@ -476,34 +530,31 @@ _BUG_ID_RE = re.compile(r"^BUG-(?P<domain>[a-z][a-z0-9]*)-(?P<number>\d{3,})$")
 _VALID_STATUS = {"open", "mitigated", "fixed"}
 
 
-def _parse_toml_sections(text: str) -> dict[str, dict[str, str]]:
-    """Minimal TOML section reader (flat `key = value` tables, stdlib only).
+def _parse_toml_sections(text: str) -> dict[str, dict[str, object]]:
+    """Parse `BUGS.toml` tables using stdlib `tomllib`."""
+    data = tomllib.loads(text)
+    return {
+        str(name): dict(body)
+        for name, body in data.items()
+        if isinstance(body, dict)
+    }
 
-    The registry only needs flat tables, so this avoids depending on `tomllib`
-    (Python 3.11+) or third-party parsers on older interpreters.
-    """
-    sections: dict[str, dict[str, str]] = {}
-    current: str | None = None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        match = _SECTION_RE.match(line)
-        if match:
-            current = match.group("name").strip()
-            sections[current] = {}
-            continue
-        if current is None or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        sections[current][key.strip()] = value.strip().strip('"')
-    return sections
+
+def _has_non_empty_value(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return len(value) > 0 and all(isinstance(item, str) and bool(item.strip()) for item in value)
+    return False
 
 
 def validate_bugs_registry(text: str) -> list[str]:
     """Return human-readable problems with a `BUGS.toml` body (empty = valid)."""
     problems: list[str] = []
-    sections = _parse_toml_sections(text)
+    try:
+        sections = _parse_toml_sections(text)
+    except tomllib.TOMLDecodeError as exc:
+        return [f"invalid TOML syntax: {exc}"]
     if not sections:
         return ["registry has no [BUG-<domain>-<n>] entries"]
 
@@ -511,19 +562,22 @@ def validate_bugs_registry(text: str) -> list[str]:
         if not _BUG_ID_RE.match(name):
             problems.append(f"[{name}]: id must match [BUG-<domain>-<n>] (e.g. [BUG-backend-001])")
         for required in ("title", "status", "repro_steps"):
-            if not body.get(required):
+            if not _has_non_empty_value(body.get(required)):
                 problems.append(f"[{name}]: missing required key `{required}`")
         status = body.get("status", "")
-        if status and status not in _VALID_STATUS:
+        if status and (not isinstance(status, str) or status not in _VALID_STATUS):
             problems.append(f"[{name}]: status {status!r} must be one of {sorted(_VALID_STATUS)}")
-        if status == "fixed" and not body.get("failing_test"):
+        if status == "fixed" and not _has_non_empty_value(body.get("failing_test")):
             problems.append(
                 f"[{name}]: status=fixed requires `failing_test` "
                 "(a bugfix PR must ship a test that failed before the fix)"
             )
-        fixed_in_pr = body.get("fixed_in_pr", "")
-        if fixed_in_pr and not fixed_in_pr.isdigit():
-            problems.append(f"[{name}]: fixed_in_pr must be a PR number")
+        fixed_in_pr = body.get("fixed_in_pr")
+        if fixed_in_pr is not None and fixed_in_pr != "":
+            valid_int = isinstance(fixed_in_pr, int) and not isinstance(fixed_in_pr, bool) and fixed_in_pr > 0
+            valid_str = isinstance(fixed_in_pr, str) and fixed_in_pr.isdigit()
+            if not (valid_int or valid_str):
+                problems.append(f"[{name}]: fixed_in_pr must be a PR number")
     return problems
 
 
@@ -563,6 +617,9 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         subparsers.add_parser(name, help=help_text)
 
+    design_lint = subparsers.add_parser("design-lint", help="run client design-lint checks")
+    design_lint.add_argument("--strict", action="store_true", help="treat design-lint warnings as errors")
+
     # Internal: the backend stack's ruff step. Not part of STACKS because it is
     # only meaningful as a step of `ci`.
     ruff = subparsers.add_parser("_ruff", help=argparse.SUPPRESS)
@@ -572,6 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def stacks_for(args: argparse.Namespace) -> list[str]:
+    if args.command == "design-lint":
+        return ["design-lint"]
     if args.command not in STACKS + ("ci",):
         return []
     if args.command != "ci":
@@ -607,6 +666,12 @@ def main(argv: list[str] | None = None) -> int:
             results.append(run_bugs_check())
             continue
         for step in build_steps(stack, **({"ruff_base": args.ruff_base} if stack == "backend" else {})):
+            if stack == "design-lint" and getattr(args, "strict", False):
+                step = Step(
+                    name="design-lint",
+                    cmd=["node", "scripts/design-lint.mjs", "--strict"],
+                    cwd=CLIENT_DIR,
+                )
             print(f"vela ci: {stack}/{step.name} ... ", end="", flush=True)
             result = run_step(step)
             results.append(result)

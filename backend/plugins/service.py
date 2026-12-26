@@ -7,16 +7,29 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from db.models import InstalledPlugin, Plugin, PluginStarter, PluginVersion, utcnow_naive
+from db.models import (
+    InstalledPlugin,
+    Plugin,
+    PluginStarter,
+    PluginVersion,
+    SkillsRegistry,
+    utcnow_naive,
+)
 from db.session import get_db_session
 from plugins.manifest import AgentManifestEntry, PluginManifest, StarterPluginManifest
-from plugins.registry import build_personas_bundle, validate_plugin_manifest
+from plugins.registry import (
+    BUNDLED_SKILLS_PATH,
+    build_personas_bundle,
+    build_skills_bundle,
+    validate_plugin_manifest,
+)
 from plugins.store import (
     PluginStoreClient,
     PluginStoreUnavailableError,
@@ -33,18 +46,36 @@ class PluginNotFoundError(LookupError):
 
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
-    payload = json.dumps(manifest.model_dump(by_alias=True), sort_keys=True).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    payload = manifest.model_dump(by_alias=True)
+    if not payload.get("skills"):
+        payload.pop("skills", None)
+    encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _serialize_plugin(
     manifest: PluginManifest,
-    installed_row: InstalledPlugin | None,
-) -> dict:
-    data = manifest.model_dump(by_alias=True)
-    data["installed"] = installed_row is not None and bool(installed_row.enabled)
-    data["installed_version"] = installed_row.version if installed_row else None
-    data.setdefault("starter_cards", [])
+    installed_state: tuple[bool, str] | None,
+    skill_enabled_by_name: dict[str, bool] | None = None,
+    template: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
+    if installed_state is None:
+        data["installed"] = False
+        data["installed_version"] = None
+    else:
+        enabled, version = installed_state
+        data["installed"] = bool(enabled)
+        data["installed_version"] = version
+    if "starter_cards" not in data:
+        data["starter_cards"] = []
+    enabled_map = skill_enabled_by_name or {}
+    skills = data.get("skills")
+    if isinstance(skills, list):
+        data["skills"] = [
+            {**skill, "enabled": bool(enabled_map.get(skill.get("name", ""), False))}
+            for skill in skills
+        ]
     return data
 
 
@@ -57,7 +88,154 @@ def _serialize_installed(row: InstalledPlugin) -> dict:
         "installed_at": row.installed_at.isoformat() if row.installed_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         "agents": payload.get("agents", []),
+        "skills": payload.get("skills", []),
     }
+
+
+def _skill_enabled_map(session: Session) -> dict[str, bool]:
+    rows = session.query(SkillsRegistry.name, SkillsRegistry.enabled).all()
+    return {name: bool(enabled) for name, enabled in rows}
+
+
+def _apply_plugin_metadata_update(
+    plugin_row: Plugin,
+    manifest: PluginManifest,
+    now,
+) -> bool:
+    capabilities = list(manifest.capabilities)
+    permissions = list(manifest.permissions)
+    if (
+        plugin_row.name == manifest.name
+        and plugin_row.description == manifest.description
+        and plugin_row.author == manifest.author
+        and plugin_row.latest_version == manifest.version
+        and list(plugin_row.capabilities or []) == capabilities
+        and list(plugin_row.permissions or []) == permissions
+    ):
+        return False
+    plugin_row.name = manifest.name
+    plugin_row.description = manifest.description
+    plugin_row.author = manifest.author
+    plugin_row.latest_version = manifest.version
+    plugin_row.capabilities = capabilities
+    plugin_row.permissions = permissions
+    plugin_row.updated_at = now
+    return True
+
+
+def _upsert_skill_registry_rows(
+    session: Session,
+    manifest: PluginManifest,
+    enabled: bool,
+    preserve_existing_enabled: bool = False,
+) -> None:
+    if not manifest.skills:
+        return
+    for skill in manifest.skills:
+        row = session.query(SkillsRegistry).filter_by(name=skill.name).first()
+        if row is None:
+            session.add(
+                SkillsRegistry(
+                    name=skill.name,
+                    description=skill.description,
+                    enabled=enabled,
+                    created_at=utcnow_naive(),
+                )
+            )
+        else:
+            row.description = skill.description
+            if not preserve_existing_enabled:
+                row.enabled = enabled
+
+
+@lru_cache(maxsize=1)
+def _cached_bundled_skills_map(path_str: str, mtime_ns: int) -> dict[str, str]:
+    bundled = build_skills_bundle()
+    return {entry.name: entry.prompt for entry in bundled.skills}
+
+
+def _extract_skill_names(payload: object) -> set[str]:
+    if not isinstance(payload, dict):
+        return set()
+    return {
+        skill.get("name")
+        for skill in payload.get("skills", [])
+        if isinstance(skill, dict) and isinstance(skill.get("name"), str)
+    }
+
+
+def _find_skill_prompt_in_payload(payload: object, skill_name: str) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    for skill in payload.get("skills", []):
+        if isinstance(skill, dict) and skill.get("name") == skill_name:
+            prompt = skill.get("prompt")
+            if isinstance(prompt, str) and prompt.strip():
+                return prompt.strip()
+    return None
+
+
+def get_active_skill_prompt(session: Session, skill_name: str) -> str | None:
+    """Return declarative prompt text for an enabled skill, or None if disabled/absent."""
+    if not skill_name:
+        return None
+    registry_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
+    if registry_row is None or not registry_row.enabled:
+        return None
+
+    installed_rows = (
+        session.query(InstalledPlugin)
+        .filter_by(enabled=True)
+        .order_by(InstalledPlugin.installed_at.asc())
+        .all()
+    )
+    for row in installed_rows:
+        prompt = _find_skill_prompt_in_payload(row.manifest_json, skill_name)
+        if prompt is not None:
+            return prompt
+
+    version_rows = (
+        session.query(PluginVersion)
+        .order_by(PluginVersion.created_at.desc())
+        .all()
+    )
+    for version_row in version_rows:
+        prompt = _find_skill_prompt_in_payload(version_row.manifest_json, skill_name)
+        if prompt is not None:
+            return prompt
+
+    if BUNDLED_SKILLS_PATH.is_file():
+        return _cached_bundled_skills_map(
+            str(BUNDLED_SKILLS_PATH),
+            BUNDLED_SKILLS_PATH.stat().st_mtime_ns,
+        ).get(skill_name)
+    return None
+
+
+@lru_cache(maxsize=2)
+def _load_bundled_manifests_cached(
+    personas_path_str: str,
+    personas_mtime_ns: int | None,
+    skills_path_str: str,
+    skills_mtime_ns: int | None,
+) -> tuple[PluginManifest, ...]:
+    manifests: list[PluginManifest] = []
+    if personas_mtime_ns is not None:
+        raw = json.loads(Path(personas_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw))
+    else:
+        manifests.append(build_personas_bundle())
+    if skills_mtime_ns is not None:
+        raw_skills = json.loads(Path(skills_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_skills))
+    return tuple(manifests)
+
+
+def _file_mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 class PluginCatalogService:
@@ -75,6 +253,7 @@ class PluginCatalogService:
         self._cached_manifests: list[PluginManifest] | None = None
         self._cached_source: str = "bundled"
         self._cached_at: float = 0.0
+        self._manifest_templates: dict[tuple[str, str], tuple[PluginManifest, dict[str, Any]]] = {}
         self._lock = threading.RLock()
 
     def clear_cache(self) -> None:
@@ -83,18 +262,33 @@ class PluginCatalogService:
             self._cached_manifests = None
             self._cached_source = "bundled"
             self._cached_at = 0.0
+            self._manifest_templates.clear()
+
+    def _manifest_template(self, manifest: PluginManifest) -> dict[str, Any]:
+        key = (manifest.id, manifest.version)
+        with self._lock:
+            cached = self._manifest_templates.get(key)
+            if cached is not None and (cached[0] is manifest or cached[0] == manifest):
+                return cached[1]
+        template = manifest.model_dump(by_alias=True)
+        with self._lock:
+            self._manifest_templates[key] = (manifest, template)
+        return template
 
     def _bundled_manifests(self) -> list[PluginManifest]:
-        if BUNDLED_PERSONAS_PATH.is_file():
-            raw = json.loads(BUNDLED_PERSONAS_PATH.read_text(encoding="utf-8"))
-            return [validate_plugin_manifest(raw)]
-        return [build_personas_bundle()]
+        return list(
+            _load_bundled_manifests_cached(
+                str(BUNDLED_PERSONAS_PATH),
+                _file_mtime_ns(BUNDLED_PERSONAS_PATH),
+                str(BUNDLED_SKILLS_PATH),
+                _file_mtime_ns(BUNDLED_SKILLS_PATH),
+            )
+        )
 
     def get_catalog_manifests(self, force_refresh: bool = False) -> tuple[list[PluginManifest], str]:
         """Return validated plugin manifests from cache, remote store, or bundled fallback."""
-        bundled = self._bundled_manifests()
         if not self._store_client.store_url:
-            return bundled, "bundled"
+            return self._bundled_manifests(), "bundled"
 
         now = time.monotonic()
         ttl = self._store_client.cache_ttl_seconds
@@ -118,7 +312,7 @@ class PluginCatalogService:
             logger.warning("Plugin store fetch failed; using bundled fallback", error=str(exc))
 
         self.clear_cache()
-        return bundled, "bundled_fallback"
+        return self._bundled_manifests(), "bundled_fallback"
 
     def _upsert_plugin_row(
         self,
@@ -148,12 +342,23 @@ class PluginCatalogService:
             except IntegrityError:
                 plugin_row = session.query(Plugin).filter_by(id=manifest.id).first()
         if plugin_row is not None and update_existing:
+            capabilities = list(manifest.capabilities)
+            permissions = list(manifest.permissions)
+            if (
+                plugin_row.name == manifest.name
+                and plugin_row.description == manifest.description
+                and plugin_row.author == manifest.author
+                and plugin_row.latest_version == manifest.version
+                and list(plugin_row.capabilities or []) == capabilities
+                and list(plugin_row.permissions or []) == permissions
+            ):
+                return
             plugin_row.name = manifest.name
             plugin_row.description = manifest.description
             plugin_row.author = manifest.author
             plugin_row.latest_version = manifest.version
-            plugin_row.capabilities = list(manifest.capabilities)
-            plugin_row.permissions = list(manifest.permissions)
+            plugin_row.capabilities = capabilities
+            plugin_row.permissions = permissions
             plugin_row.updated_at = now
 
     def _upsert_version_row(
@@ -215,16 +420,36 @@ class PluginCatalogService:
         manifests: list[PluginManifest],
         update_existing: bool = False,
     ) -> None:
+        if not manifests:
+            return
         with self._lock:
             now = utcnow_naive()
+            manifest_ids = [manifest.id for manifest in manifests]
+            if not update_existing:
+                existing_ids = {
+                    row[0]
+                    for row in session.query(Plugin.id).filter(Plugin.id.in_(manifest_ids)).all()
+                }
+                for manifest in manifests:
+                    if manifest.id not in existing_ids:
+                        self._upsert_plugin_row(session, manifest, now, update_existing=False)
+                        existing_ids.add(manifest.id)
+                return
+
+            existing_by_id = {
+                row.id: row
+                for row in session.query(Plugin).filter(Plugin.id.in_(manifest_ids)).all()
+            }
+            dirty = False
             for manifest in manifests:
-                self._upsert_plugin_row(
-                    session,
-                    manifest,
-                    now,
-                    update_existing=update_existing,
-                )
-            session.flush()
+                plugin_row = existing_by_id.get(manifest.id)
+                if plugin_row is None:
+                    self._upsert_plugin_row(session, manifest, now, update_existing=True)
+                    dirty = True
+                elif _apply_plugin_metadata_update(plugin_row, manifest, now):
+                    dirty = True
+            if dirty:
+                session.flush()
 
     def _sync_with_bundled_fallback(
         self,
@@ -256,14 +481,99 @@ class PluginCatalogService:
         manifests, source = self.get_catalog_manifests(force_refresh=force_refresh)
         manifests, source = self._sync_with_bundled_fallback(session, manifests, source)
         installed_by_id = {
-            row.plugin_id: row for row in session.query(InstalledPlugin).all()
+            plugin_id: (bool(enabled), version)
+            for plugin_id, enabled, version in session.query(
+                InstalledPlugin.plugin_id,
+                InstalledPlugin.enabled,
+                InstalledPlugin.version,
+            ).all()
         }
+        skill_enabled_by_name = _skill_enabled_map(session)
         return {
             "source": source,
             "plugins": [
-                _serialize_plugin(manifest, installed_by_id.get(manifest.id))
+                _serialize_plugin(
+                    manifest,
+                    installed_by_id.get(manifest.id),
+                    skill_enabled_by_name,
+                    template=self._manifest_template(manifest),
+                )
                 for manifest in manifests
             ],
+        }
+
+    def list_skills(self, session: Session) -> list[dict]:
+        """Return all skills from catalog manifests annotated with SkillsRegistry.enabled."""
+        manifests, source = self.get_catalog_manifests()
+        manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
+        enabled_map = _skill_enabled_map(session)
+        result: list[dict] = []
+        seen_names: set[str] = set()
+        for manifest in manifests:
+            for skill in manifest.skills:
+                if skill.name in seen_names:
+                    continue
+                seen_names.add(skill.name)
+                result.append(
+                    {
+                        "name": skill.name,
+                        "description": skill.description,
+                        "prompt": skill.prompt,
+                        "plugin_id": manifest.id,
+                        "enabled": bool(enabled_map.get(skill.name, False)),
+                    }
+                )
+        return result
+
+    def set_skill_enabled(self, session: Session, skill_name: str, enabled: bool) -> dict:
+        """Enable or disable a single skill via SkillsRegistry.enabled."""
+        manifests, source = self.get_catalog_manifests()
+        manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
+        matched_manifest: PluginManifest | None = None
+        matched_skill = None
+        for manifest in manifests:
+            for skill in manifest.skills:
+                if skill.name == skill_name:
+                    matched_manifest = manifest
+                    matched_skill = skill
+                    break
+            if matched_skill is not None:
+                break
+        if matched_skill is None or matched_manifest is None:
+            if not enabled:
+                existing_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
+                if existing_row is not None:
+                    existing_row.enabled = False
+                    session.flush()
+                    return {
+                        "name": existing_row.name,
+                        "description": existing_row.description,
+                        "prompt": "",
+                        "plugin_id": None,
+                        "enabled": False,
+                    }
+            msg = f"Skill '{skill_name}' not found in plugin catalog"
+            raise PluginNotFoundError(msg)
+
+        row = session.query(SkillsRegistry).filter_by(name=matched_skill.name).first()
+        if row is None:
+            row = SkillsRegistry(
+                name=matched_skill.name,
+                description=matched_skill.description,
+                enabled=bool(enabled),
+                created_at=utcnow_naive(),
+            )
+            session.add(row)
+        else:
+            row.description = matched_skill.description
+            row.enabled = bool(enabled)
+        session.flush()
+        return {
+            "name": matched_skill.name,
+            "description": matched_skill.description,
+            "prompt": matched_skill.prompt,
+            "plugin_id": matched_manifest.id,
+            "enabled": bool(row.enabled),
         }
 
     def get_plugin(self, session: Session, plugin_id: str) -> dict | None:
@@ -357,6 +667,7 @@ class PluginCatalogService:
         if trusted_bundled:
             payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        is_upgrade = row is not None and bool(row.enabled)
         if row is None:
             row = InstalledPlugin(
                 plugin_id=plugin_id,
@@ -372,6 +683,12 @@ class PluginCatalogService:
             row.manifest_json = payload
             row.enabled = True
             row.updated_at = now
+        _upsert_skill_registry_rows(
+            session,
+            manifest,
+            enabled=True,
+            preserve_existing_enabled=is_upgrade,
+        )
         session.flush()
         if sync_runtime:
             self.sync_installed_agents(session)
@@ -388,6 +705,21 @@ class PluginCatalogService:
         if row is None:
             msg = f"Plugin '{plugin_id}' is not installed"
             raise PluginNotFoundError(msg)
+        skill_names = _extract_skill_names(row.manifest_json)
+        other_installed_rows = (
+            session.query(InstalledPlugin)
+            .filter(InstalledPlugin.enabled.is_(True), InstalledPlugin.plugin_id != plugin_id)
+            .all()
+        )
+        still_provided_skills: set[str] = set()
+        for other in other_installed_rows:
+            still_provided_skills.update(_extract_skill_names(other.manifest_json))
+        for skill_name in skill_names:
+            if skill_name in still_provided_skills:
+                continue
+            skill_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
+            if skill_row is not None:
+                skill_row.enabled = False
         session.delete(row)
         session.flush()
         if sync_runtime:
@@ -395,24 +727,29 @@ class PluginCatalogService:
         return {"status": "uninstalled", "plugin_id": plugin_id}
 
 
-def _starter_dict(row: PluginStarter) -> dict[str, Any]:
-    return {
-        "id": row.card_id,
-        "label": row.label,
-        "text": row.text,
-        "agent": row.agent,
-        "pluginId": row.plugin_id,
-    }
-
-
 def list_installed_starters(session: Session) -> list[dict[str, Any]]:
     """Return installed starters ordered by plugin, manifest position, card id."""
     rows = (
-        session.query(PluginStarter)
+        session.query(
+            PluginStarter.card_id,
+            PluginStarter.label,
+            PluginStarter.text,
+            PluginStarter.agent,
+            PluginStarter.plugin_id,
+        )
         .order_by(PluginStarter.plugin_id, PluginStarter.position, PluginStarter.card_id)
         .all()
     )
-    return [_starter_dict(row) for row in rows]
+    return [
+        {
+            "id": card_id,
+            "label": label,
+            "text": text,
+            "agent": agent,
+            "pluginId": plugin_id,
+        }
+        for card_id, label, text, agent, plugin_id in rows
+    ]
 
 
 def _install_starter_once(manifest: StarterPluginManifest) -> list[dict[str, Any]]:

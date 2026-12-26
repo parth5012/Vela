@@ -1,0 +1,22 @@
+{
+  "id": "vela-skills-fixture",
+  "version": "1.1.0",
+  "name": "Skills Pack Fixture",
+  "description": "Test-only skills bundle fixture for PLG-02 blackbox verification.",
+  "author": "Vela",
+  "capabilities": ["skills"],
+  "permissions": [],
+  "minAppVersion": "1.0.0",
+  "skills": [
+    {
+      "name": "BrainstormingSkill",
+      "description": "Explore intent, constraints, and alternatives before implementation.",
+      "prompt": "### Brainstorming Fixture\nAsk clarifying questions one at a time before designing."
+    },
+    {
+      "name": "MermaidGraphSkill",
+      "description": "Generate clear Mermaid diagrams for architectures and workflows.",
+      "prompt": "### Mermaid Fixture\nWrap every diagram in a mermaid code fence."
+    }
+  ]
+}
