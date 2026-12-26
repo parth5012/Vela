@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { counter, record } from './metrics';
 import { nowMs } from './monotonicClock';
 import { METRIC_NAMES, redactSecrets } from './metricsCatalog';
@@ -43,35 +42,106 @@ export interface ChatTurnMetrics {
   createdAt?: number;
 }
 
-export const ChatTurnMetricsSchema = z.object({
-  messageId: z.string().min(1),
-  threadId: z.string().min(1),
-  engine: z.enum(['server', 'cloud', 'local-gguf', 'local-needle', 'local-gemma', 'local-mock']),
-  provider: z.string().nullable(),
-  model: z.string().nullable(),
-  tapAt: z.number().min(0),
-  requestAt: z.number().min(0),
-  firstTokenAt: z.number().min(0).nullable(),
-  settledAt: z.number().min(0),
-  ttftMs: z.number().min(0).nullable(),
-  engineTtftMs: z.number().min(0).nullable(),
-  modelLoadMs: z.number().min(0).nullable(),
-  totalMs: z.number().min(0),
-  generationMs: z.number().min(0).nullable(),
-  charsGenerated: z.number().int().min(0),
-  tokensGenerated: z.number().int().min(0).nullable(),
-  promptTokens: z.number().int().min(0).nullable(),
-  tokensPerSec: z.number().min(0).nullable(),
-  charsPerSec: z.number().min(0).nullable(),
-  maxIdleGapMs: z.number().min(0).nullable(),
-  toolCount: z.number().int().min(0).nullable(),
-  toolDurationMs: z.number().min(0).nullable(),
-  retries: z.number().int().min(0),
-  outcome: z.enum(['completed', 'aborted', 'error', 'empty']),
-  errorClass: z.string().nullable(),
-  isSimulated: z.boolean(),
-  createdAt: z.number().min(0).optional(),
-});
+export type ChatTurnMetricsParseResult =
+  | { success: true; data: ChatTurnMetrics }
+  | { success: false; error: { issues: string[] } };
+
+type FieldGuard = (value: unknown) => boolean;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+const VALID_ENGINES = new Set<string>([
+  'server',
+  'cloud',
+  'local-gguf',
+  'local-needle',
+  'local-gemma',
+  'local-mock',
+]);
+const VALID_OUTCOMES = new Set<string>(['completed', 'aborted', 'error', 'empty']);
+
+const isNonEmptyString: FieldGuard = (v) => typeof v === 'string' && v.length >= 1;
+const isNullableString: FieldGuard = (v) => v === null || typeof v === 'string';
+const isNonNegativeNumber: FieldGuard = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isNullableNonNegativeNumber: FieldGuard = (v) => v === null || isNonNegativeNumber(v);
+const isNonNegativeInt: FieldGuard = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isNullableNonNegativeInt: FieldGuard = (v) => v === null || isNonNegativeInt(v);
+const isBoolean: FieldGuard = (v) => typeof v === 'boolean';
+const isChatEngine: FieldGuard = (v) => typeof v === 'string' && VALID_ENGINES.has(v);
+const isTurnOutcome: FieldGuard = (v) => typeof v === 'string' && VALID_OUTCOMES.has(v);
+
+const REQUIRED_FIELDS: ReadonlyArray<readonly [keyof Omit<ChatTurnMetrics, 'createdAt'>, FieldGuard]> = [
+  ['messageId', isNonEmptyString],
+  ['threadId', isNonEmptyString],
+  ['engine', isChatEngine],
+  ['provider', isNullableString],
+  ['model', isNullableString],
+  ['tapAt', isNonNegativeNumber],
+  ['requestAt', isNonNegativeNumber],
+  ['firstTokenAt', isNullableNonNegativeNumber],
+  ['settledAt', isNonNegativeNumber],
+  ['ttftMs', isNullableNonNegativeNumber],
+  ['engineTtftMs', isNullableNonNegativeNumber],
+  ['modelLoadMs', isNullableNonNegativeNumber],
+  ['totalMs', isNonNegativeNumber],
+  ['generationMs', isNullableNonNegativeNumber],
+  ['charsGenerated', isNonNegativeInt],
+  ['tokensGenerated', isNullableNonNegativeInt],
+  ['promptTokens', isNullableNonNegativeInt],
+  ['tokensPerSec', isNullableNonNegativeNumber],
+  ['charsPerSec', isNullableNonNegativeNumber],
+  ['maxIdleGapMs', isNullableNonNegativeNumber],
+  ['toolCount', isNullableNonNegativeInt],
+  ['toolDurationMs', isNullableNonNegativeNumber],
+  ['retries', isNonNegativeInt],
+  ['outcome', isTurnOutcome],
+  ['errorClass', isNullableString],
+  ['isSimulated', isBoolean],
+];
+
+const MAX_VALIDATION_ISSUES = 32;
+
+function hasOwn(raw: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(raw, key);
+}
+
+function parseChatTurnMetricsObject(raw: unknown): ChatTurnMetricsParseResult {
+  if (!isPlainObject(raw)) {
+    return { success: false, error: { issues: ['expected plain object'] } };
+  }
+  const issues: string[] = [];
+  const data: Record<string, unknown> = {};
+  for (const [key, guard] of REQUIRED_FIELDS) {
+    const value = hasOwn(raw, key) ? raw[key] : undefined;
+    if (guard(value)) {
+      data[key] = value;
+    } else if (issues.length < MAX_VALIDATION_ISSUES) {
+      issues.push(key);
+    }
+  }
+  if (hasOwn(raw, 'createdAt')) {
+    const createdAt = raw.createdAt;
+    if (createdAt === undefined || isNonNegativeNumber(createdAt)) {
+      data.createdAt = createdAt;
+    } else if (issues.length < MAX_VALIDATION_ISSUES) {
+      issues.push('createdAt');
+    }
+  }
+  if (issues.length > 0) {
+    return { success: false, error: { issues } };
+  }
+  return { success: true, data: data as unknown as ChatTurnMetrics };
+}
+
+export const ChatTurnMetricsSchema = {
+  safeParse(raw: unknown): ChatTurnMetricsParseResult {
+    return parseChatTurnMetricsObject(raw);
+  },
+};
 
 export interface StartTurnParams {
   messageId: string;
