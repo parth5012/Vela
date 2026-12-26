@@ -42,6 +42,13 @@ export interface ConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  detectedRamBytes?: number | null;
+  localModelName?: string;
+  localContextSize?: number;
+  localMaxTokens?: number;
+  localConfigAutoApplied?: boolean;
+  gpuBackendPreference?: string;
+  modelOverrides?: Record<string, any>;
   maxImagesPerMessage?: number;
   cloudPrivacyConsent?: boolean;
   floatingOverlay?: {
@@ -57,13 +64,52 @@ export interface ConfigState {
   perfUiEnabled?: boolean;
 }
 
+export interface GalleryState {
+  count: number;
+  images: any[];
+  unlimitedStorage: boolean;
+}
+
+export interface NotificationState {
+  quietHours: {
+    enabled: boolean;
+    startHour: number;
+    startMinute: number;
+    endHour: number;
+    endMinute: number;
+  };
+  channels: Record<string, boolean>;
+}
+
+export interface DeliveryEvaluation {
+  shouldDeliver: boolean;
+  isDeferred: boolean;
+  deferredDate: string | null;
+  channel: string | null;
+  reason: string;
+}
+
 export interface VelaE2EApi {
   configure(input?: { apiUrl?: string; apiKey?: string }): Promise<ConfigState>;
   seedChat(options?: {
     threadId?: string;
     title?: string;
     agent?: string;
-    messages?: Array<{ id?: string; role: 'user' | 'assistant'; content: string }>;
+    messages?: Array<{
+      id?: string;
+      role: 'user' | 'assistant';
+      content: string;
+      attachments?: Array<{
+        id?: string;
+        storage_path: string;
+        mime_type: string;
+        file_size: number;
+        width?: number;
+        height?: number;
+        alt_text?: string;
+        url?: string;
+      }>;
+    }>;
     clearFirst?: boolean;
   }): ChatState;
   getChatState(): ChatState;
@@ -86,6 +132,10 @@ export interface VelaE2EApi {
   getOfflineState(): any;
   seedSafety(safety?: any): any;
   getSafetyState(): any;
+  seedGalleryImages(imagesList?: any[], clearFirst?: boolean): GalleryState;
+  getGalleryState(): GalleryState;
+  getNotificationState(): NotificationState;
+  evaluateNotification(rawType?: string, localIsoDate?: string, isAlreadyDeferred?: boolean): DeliveryEvaluation;
   getMetricsState(): E2EMetricsState;
   getPersistedTurnMetrics(limit?: number): Promise<ChatTurnMetrics[]>;
   resetMetrics(): Promise<void>;
@@ -164,6 +214,17 @@ export async function waitForIdle(page: Page, timeoutMs = 60_000): Promise<ChatS
     },
     timeoutMs,
   );
+}
+
+export async function seedChat(
+  page: Page,
+  options?: Parameters<VelaE2EApi['seedChat']>[0],
+): Promise<ChatState> {
+  return page.evaluate((opts) => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.seedChat(opts);
+  }, options);
 }
 
 /** `role:content` for each active-thread message — compact exact comparison. */
@@ -350,6 +411,53 @@ export async function seedSafety(page: Page, safety?: any): Promise<any> {
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.seedSafety(s);
   }, safety);
+}
+
+export async function seedGalleryImages(
+  page: Page,
+  imagesList?: any[],
+  clearFirst?: boolean,
+): Promise<GalleryState> {
+  return page.evaluate(
+    ({ list, clear }) => {
+      const api = window.__VELA_E2E__;
+      if (!api) throw new Error('__VELA_E2E__ missing');
+      return api.seedGalleryImages(list, clear);
+    },
+    { list: imagesList, clear: clearFirst },
+  );
+}
+
+export async function galleryState(page: Page): Promise<GalleryState> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getGalleryState();
+  });
+}
+
+export async function notificationState(page: Page): Promise<NotificationState> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getNotificationState();
+  });
+}
+
+export async function evaluateNotification(
+  page: Page,
+  rawType?: string,
+  localIsoDate?: string,
+  isAlreadyDeferred = false,
+): Promise<DeliveryEvaluation> {
+  return page.evaluate(
+    ({ type, isoDate, deferred }) => {
+      const api = window.__VELA_E2E__;
+      if (!api) throw new Error('__VELA_E2E__ missing');
+      return api.evaluateNotification(type, isoDate, deferred);
+    },
+    { type: rawType, isoDate: localIsoDate, deferred: isAlreadyDeferred },
+  );
 }
 
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {

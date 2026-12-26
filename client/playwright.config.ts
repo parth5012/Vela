@@ -63,6 +63,7 @@ export default defineConfig({
         CI: '1',
         EXPO_PUBLIC_E2E: '1',
         EXPO_PUBLIC_E2E_BACKEND_URL: `http://127.0.0.1:${BACKEND_PORT}`,
+        EXPO_PUBLIC_E2E_API_URL: `http://127.0.0.1:${BACKEND_PORT}`,
       },
       stdout: 'pipe',
       stderr: 'pipe',
