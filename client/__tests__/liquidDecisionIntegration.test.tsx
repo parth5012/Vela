@@ -99,7 +99,7 @@ describe('Liquid Decision End-to-End Integration (#683 / #693)', () => {
     });
 
     const controller = new AbortController();
-    const tools = buildVercelCloudTools({}, { signal: controller.signal });
+    const tools = await buildVercelCloudTools({}, { signal: controller.signal });
     const rawArgs = {
       questions: {
         q_urgency: { type: 'noul', instructions: 'Is this an outage?' },

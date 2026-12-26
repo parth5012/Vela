@@ -13,11 +13,13 @@
  * intentionally left in place: production never reads it.
  */
 
+import { AppState, type AppStateStatus } from 'react-native';
 import { reset, snapshot, type MetricsSnapshot } from '../utils/metrics';
 import {
   FRAME_DROPPED_METRIC,
   LONG_TASK_COUNT_METRIC,
   LONG_TASK_MAX_METRIC,
+  UI_FPS_METRIC,
   checkFrameBudget,
   startFrameTracking,
   stopFrameTracking,
@@ -399,6 +401,61 @@ describe('frameMetrics', () => {
 
     it('stopFrameTracking returns null when no session is active', () => {
       expect(stopFrameTracking()).toBeNull();
+    });
+  });
+
+  describe('background stall guard and FPS tracking', () => {
+    it('ignores frame deltas > 1000ms so backgrounding does not fabricate long tasks or dropped frames', () => {
+      const session = startFrameTracking({ expectedFrameMs: 16 });
+
+      raf.tick(0);
+      raf.tick(16);
+      raf.tick(180_016);
+      raf.tick(180_032);
+
+      const summary = stopFrameTracking(session);
+      expect(summary?.droppedFrames).toBe(0);
+      expect(summary?.longTaskCount).toBe(0);
+      expect(summary?.longTaskMaxMs).toBe(0);
+    });
+
+    it('resets frame baseline when AppState changes', () => {
+      const listenerRef: { current?: (state: AppStateStatus) => void } = {};
+      const removeSpy = jest.fn();
+      const addSpy = jest
+        .spyOn(AppState, 'addEventListener')
+        .mockImplementation((_event, listener) => {
+          listenerRef.current = listener as (state: AppStateStatus) => void;
+          return { remove: removeSpy } as unknown as ReturnType<typeof AppState.addEventListener>;
+        });
+
+      const session = startFrameTracking({ expectedFrameMs: 16 });
+      raf.tick(0);
+      listenerRef.current?.('background');
+      listenerRef.current?.('active');
+      raf.tick(400);
+
+      const summary = stopFrameTracking(session);
+      expect(summary?.droppedFrames).toBe(0);
+      expect(summary?.longTaskCount).toBe(0);
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+      addSpy.mockRestore();
+    });
+
+    it('computes 1s window ui.fps samples and exposes currentFps on FrameTrackingSummary', () => {
+      const session = startFrameTracking({ expectedFrameMs: 16.67 });
+      expect(session.summary().currentFps).toBeNull();
+
+      raf.tick(0);
+      for (let i = 1; i <= 60; i++) {
+        raf.tick((i * 1000) / 60);
+      }
+
+      expect(session.summary().currentFps).toBe(60);
+      expect(snapshot().stats[UI_FPS_METRIC]).toMatchObject({ count: 1, max: 60, min: 60 });
+
+      const stopped = stopFrameTracking(session);
+      expect(stopped?.currentFps).toBe(60);
     });
   });
 });

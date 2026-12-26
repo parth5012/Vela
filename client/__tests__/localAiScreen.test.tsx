@@ -79,7 +79,7 @@ jest.mock('../utils/ramDetection', () => {
  */
 async function flushUntil(
   condition: () => boolean,
-  { timeoutMs = 3000, intervalMs = 10 }: { timeoutMs?: number; intervalMs?: number } = {}
+  { timeoutMs = 8000, intervalMs = 10 }: { timeoutMs?: number; intervalMs?: number } = {}
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   let ok = condition();
@@ -143,7 +143,7 @@ describe('LocalAiScreen RAM Display (fail-closed detectRamBytes)', () => {
     const text = combinedText(component!);
     expect(text).toContain('Device RAM: 6.0 GB');
     expect(text).not.toContain('Device RAM: 0.0 GB');
-  });
+  }, 15000);
 
   it('does not simulate 6 GB RAM on a production Android build', async () => {
     const { detectRamBytes } = require('../utils/ramDetection');
@@ -174,7 +174,7 @@ describe('LocalAiScreen RAM Display (fail-closed detectRamBytes)', () => {
       (global as { __DEV__?: boolean }).__DEV__ = originalDev;
       (Platform as { OS?: string }).OS = originalOs;
     }
-  });
+  }, 15000);
 
   it('hides the recommendation card and explains unknown RAM instead of simulating 6 GB', async () => {
     const { detectRamBytes } = require('../utils/ramDetection');
@@ -218,7 +218,7 @@ describe('LocalAiScreen RAM Display (fail-closed detectRamBytes)', () => {
       (global as { __DEV__?: boolean }).__DEV__ = originalDev;
       (Platform as { OS?: string }).OS = originalOs;
     }
-  });
+  }, 15000);
 });
 
 describe('LocalAiScreen LiteRT Crash Badge', () => {

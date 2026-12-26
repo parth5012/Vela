@@ -10,6 +10,9 @@ import {
 } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import useForegroundTaskStore from '../store/useForegroundTaskStore';
+import { counter, record } from './metrics';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
 
 export const VELA_FOREGROUND_TASK = 'vela-foreground-task';
 
@@ -79,21 +82,27 @@ TaskManager.defineTask(VELA_FOREGROUND_TASK, async (body: any) => {
     console.error('[ForegroundTask] Task error:', error.message);
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
-  try {
-    const store = useForegroundTaskStore.getState();
-    if (!store.isRunning || !store.execution_id) {
-      return BackgroundTask.BackgroundTaskResult.Success;
-    }
-    if (!db) return BackgroundTask.BackgroundTaskResult.Failed;
+  const store = useForegroundTaskStore.getState();
+  if (!store.isRunning || !store.execution_id) {
+    return BackgroundTask.BackgroundTaskResult.Success;
+  }
+  if (!db) return BackgroundTask.BackgroundTaskResult.Failed;
 
+  const startedAt = nowMs();
+  let workRan = true;
+  try {
     const execution = await db
       .select()
       .from(taskExecutions)
       .where(eq(taskExecutions.id, store.execution_id))
       .limit(1)
       .then((rows: any[]) => rows[0]);
-    if (!execution) return BackgroundTask.BackgroundTaskResult.Success;
+    if (!execution) {
+      workRan = false;
+      return BackgroundTask.BackgroundTaskResult.Success;
+    }
 
+    counter(METRIC_NAMES.TASK_RUN_COUNT).inc();
     const stepCount = await db
       .select()
       .from(taskStepExecutions)
@@ -108,6 +117,10 @@ TaskManager.defineTask(VELA_FOREGROUND_TASK, async (body: any) => {
   } catch (e) {
     console.error('[ForegroundTask] Task handler error:', e);
     return BackgroundTask.BackgroundTaskResult.Failed;
+  } finally {
+    if (workRan) {
+      record(METRIC_NAMES.TASK_RUN_DURATION_MS, Math.max(0, nowMs() - startedAt));
+    }
   }
 });
 

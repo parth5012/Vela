@@ -2,6 +2,14 @@ import { create } from 'zustand';
 
 export type SyncState = 'online' | 'offline' | 'syncing' | 'error';
 
+export interface LastHealthProbe {
+  ok: boolean;
+  latencyMs: number | null;
+  status?: number;
+  error?: string;
+  checkedAt: number;
+}
+
 export interface OfflineStoreState {
   isOnline: boolean;
   isBackendReachable: boolean;
@@ -9,6 +17,7 @@ export interface OfflineStoreState {
   pendingQueueCount: number;
   lastChecked: number | null;
   isChecking: boolean;
+  lastHealthProbe: LastHealthProbe | null;
 
   setOnline: (isOnline: boolean) => void;
   setBackendReachable: (isBackendReachable: boolean) => void;
@@ -18,6 +27,7 @@ export interface OfflineStoreState {
   decrementPendingQueue: (amount?: number) => void;
   setLastChecked: (timestamp: number) => void;
   setIsChecking: (isChecking: boolean) => void;
+  setLastHealthProbe: (probe: LastHealthProbe | null) => void;
   reset: () => void;
 }
 
@@ -28,6 +38,7 @@ export const useOfflineStore = create<OfflineStoreState>((set) => ({
   pendingQueueCount: 0,
   lastChecked: null,
   isChecking: false,
+  lastHealthProbe: null,
 
   setOnline: (isOnline: boolean) =>
     set((state) => {
@@ -74,6 +85,8 @@ export const useOfflineStore = create<OfflineStoreState>((set) => ({
 
   setIsChecking: (isChecking: boolean) => set({ isChecking }),
 
+  setLastHealthProbe: (lastHealthProbe: LastHealthProbe | null) => set({ lastHealthProbe }),
+
   reset: () =>
     set({
       isOnline: true,
@@ -82,5 +95,6 @@ export const useOfflineStore = create<OfflineStoreState>((set) => ({
       pendingQueueCount: 0,
       lastChecked: null,
       isChecking: false,
+      lastHealthProbe: null,
     }),
 }));

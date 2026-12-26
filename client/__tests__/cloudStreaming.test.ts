@@ -96,17 +96,17 @@ describe('Cloud Provider Layer', () => {
   });
 
   describe('getLanguageModel', () => {
-    it('instantiates models for each supported provider slug', () => {
-      expect(getLanguageModel('gemini', 'key', 'gemini-1.5-flash')).toBeDefined();
-      expect(getLanguageModel('openai', 'key', 'gpt-4o-mini')).toBeDefined();
-      expect(getLanguageModel('anthropic', 'key', 'claude-3-5-sonnet-20241022')).toBeDefined();
-      expect(getLanguageModel('openrouter', 'key', 'anthropic/claude-3.5-sonnet')).toBeDefined();
-      expect(getLanguageModel('groq', 'key', 'llama-3.3-70b-versatile')).toBeDefined();
-      expect(getLanguageModel('custom', 'key', 'custom-model', 'https://api.my-llm.com/v1')).toBeDefined();
+    it('instantiates models for each supported provider slug', async () => {
+      expect(await getLanguageModel('gemini', 'key', 'gemini-1.5-flash')).toBeDefined();
+      expect(await getLanguageModel('openai', 'key', 'gpt-4o-mini')).toBeDefined();
+      expect(await getLanguageModel('anthropic', 'key', 'claude-3-5-sonnet-20241022')).toBeDefined();
+      expect(await getLanguageModel('openrouter', 'key', 'anthropic/claude-3.5-sonnet')).toBeDefined();
+      expect(await getLanguageModel('groq', 'key', 'llama-3.3-70b-versatile')).toBeDefined();
+      expect(await getLanguageModel('custom', 'key', 'custom-model', 'https://api.my-llm.com/v1')).toBeDefined();
     });
 
-    it('throws error on unsupported provider slug', () => {
-      expect(() => getLanguageModel('unsupported' as any, 'key', 'model')).toThrow('Unsupported cloud provider');
+    it('throws error on unsupported provider slug', async () => {
+      await expect(getLanguageModel('unsupported' as any, 'key', 'model')).rejects.toThrow('Unsupported cloud provider');
     });
   });
 

@@ -12,14 +12,21 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   METRICS_STORAGE_KEY,
+  MAX_METRIC_SAMPLES,
+  countOf,
   counter,
   flush,
   histogram,
+  latestSample,
   load,
+  percentile,
   record,
   reset,
+  clearPersistedMetrics,
   snapshot,
+  snapshotWindow,
   timer,
+  toJSON,
   type MetricsSnapshot,
 } from '../utils/metrics';
 
@@ -234,6 +241,306 @@ describe('metrics', () => {
       await AsyncStorage.setItem(METRICS_STORAGE_KEY, 'not-json');
       await load();
       expect(snapshot().samples).toHaveLength(0);
+    });
+
+    it('guards load() with loadedOnce so double load() never doubles samples', async () => {
+      counter('once_counter').inc(2);
+      record('once_hist', 42);
+      await flush();
+
+      reset();
+      await load();
+      await load();
+
+      const snap = snapshot();
+      expect(snap.counters['once_counter']).toBe(2);
+      expect(snap.samples.filter((s) => s.name === 'once_counter')).toHaveLength(1);
+      expect(snap.samples.filter((s) => s.name === 'once_hist')).toHaveLength(1);
+    });
+
+    it('slices oversized persisted samples to MAX_METRIC_SAMPLES on load()', async () => {
+      const largeSamples = Array.from({ length: MAX_METRIC_SAMPLES + 250 }, (_, i) => ({
+        name: 'persisted_seq',
+        kind: 'histogram',
+        value: i,
+      }));
+      await AsyncStorage.setItem(METRICS_STORAGE_KEY, JSON.stringify({ samples: largeSamples }));
+
+      reset();
+      await load();
+
+      const snap = snapshot();
+      expect(snap.samples).toHaveLength(MAX_METRIC_SAMPLES);
+      expect(snap.samples[0]?.value).toBe(250);
+      expect(snap.samples[snap.samples.length - 1]?.value).toBe(MAX_METRIC_SAMPLES + 249);
+    });
+
+    it('single-flights concurrent flush() calls and serializes trailing writes cleanly', async () => {
+      let resolveFirst!: () => void;
+      const firstWrite = new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      });
+      const setItemMock = AsyncStorage.setItem as jest.Mock;
+      setItemMock.mockClear();
+      setItemMock
+        .mockImplementationOnce(() => firstWrite)
+        .mockImplementationOnce(async () => undefined);
+
+      counter('inflight_counter').inc(1);
+      const p1 = flush();
+      const p2 = flush();
+      expect(p1).toBe(p2);
+
+      // Mutate while first flush is in flight to trigger one serialized trailing write
+      counter('inflight_counter').inc(4);
+      resolveFirst();
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).toBe(true);
+      expect(r2).toBe(true);
+      expect(setItemMock).toHaveBeenCalledTimes(2);
+      const finalPayload = JSON.parse(setItemMock.mock.calls[1][1] as string) as {
+        counters: Record<string, number>;
+      };
+      expect(finalPayload.counters['inflight_counter']).toBe(5);
+      setItemMock.mockClear();
+    });
+
+    it('returns false on flush() when AsyncStorage.setItem fails and recovers on retry', async () => {
+      (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+      counter('retry_flush').inc(1);
+
+      await expect(flush()).resolves.toBe(false);
+
+      await expect(flush()).resolves.toBe(true);
+      const raw = await AsyncStorage.getItem(METRICS_STORAGE_KEY);
+      expect(raw).not.toBeNull();
+    });
+
+    it('tolerates AsyncStorage.getItem rejection in load() and retries on next load()', async () => {
+      counter('persisted_after_err').inc(2);
+      await flush();
+      reset();
+
+      (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('io error'));
+      await expect(load()).resolves.toBeUndefined();
+      expect(snapshot().samples).toHaveLength(0);
+
+      await load();
+      expect(snapshot().counters['persisted_after_err']).toBe(2);
+    });
+
+    it('ignores stale load() results if reset() runs while getItem is pending', async () => {
+      let resolveGet!: (val: string | null) => void;
+      (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveGet = resolve;
+          })
+      );
+
+      const loadPromise = load();
+      reset();
+      resolveGet(JSON.stringify({ samples: [{ name: 'stale', kind: 'histogram', value: 99 }], counters: { stale_c: 5 } }));
+      await loadPromise;
+
+      expect(snapshot().samples).toHaveLength(0);
+      expect(snapshot().counters['stale_c']).toBeUndefined();
+    });
+
+    it('clearPersistedMetrics() waits for in-flight flush() and removes persisted key safely', async () => {
+      let resolveWrite!: () => void;
+      const setItemMock = AsyncStorage.setItem as jest.Mock;
+      const removeMock = AsyncStorage.removeItem as jest.Mock;
+      setItemMock.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveWrite = resolve;
+          })
+      );
+      removeMock.mockClear();
+
+      counter('race_metric').inc(3);
+      const flushPromise = flush();
+      const clearPromise = clearPersistedMetrics();
+
+      resolveWrite();
+      await Promise.all([flushPromise, clearPromise]);
+
+      expect(removeMock).toHaveBeenCalledWith(METRICS_STORAGE_KEY);
+      expect(snapshot().samples).toHaveLength(0);
+      expect(snapshot().counters['race_metric']).toBeUndefined();
+    });
+
+    it('clearPersistedMetrics() catches errors from failing in-flight flush and removeItem', async () => {
+      let rejectWrite!: (err: Error) => void;
+      (AsyncStorage.setItem as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectWrite = reject;
+          })
+      );
+      (AsyncStorage.removeItem as jest.Mock).mockRejectedValueOnce(new Error('remove failed'));
+
+      counter('err_clear').inc(1);
+      const flushPromise = flush();
+      const clearPromise = clearPersistedMetrics();
+
+      rejectWrite(new Error('write failed'));
+      await expect(flushPromise).resolves.toBe(false);
+      await expect(clearPromise).resolves.toBeUndefined();
+    });
+
+    it('assigns non-positive seq to prepended historical samples so snapshotWindow excludes them', async () => {
+      record('boot_hist', 10);
+      record('boot_hist', 20);
+      await flush();
+      reset();
+
+      const preLoadBefore = snapshot();
+      record('live_before', 30);
+      const postLiveBefore = snapshot();
+
+      await load();
+      record('live_after', 40);
+
+      const all = snapshot().samples;
+      const historical = all.filter((s) => s.name === 'boot_hist');
+      const live = all.filter((s) => s.name.startsWith('live_'));
+      expect(historical.map((s) => s.seq)).toEqual([-2, -1]);
+      expect(live.every((s) => (s.seq ?? 0) >= 1)).toBe(true);
+      for (let i = 1; i < all.length; i++) {
+        expect((all[i].seq ?? 0)).toBeGreaterThan(all[i - 1].seq ?? -Infinity);
+      }
+
+      const winFromEmpty = snapshotWindow(preLoadBefore);
+      expect(winFromEmpty.samples.some((s) => s.name === 'boot_hist')).toBe(false);
+      expect(winFromEmpty.samples.map((s) => s.name)).toEqual(['live_before', 'live_after']);
+
+      const winAfterLive = snapshotWindow(postLiveBefore);
+      expect(winAfterLive.samples.map((s) => s.name)).toEqual(['live_after']);
+    });
+
+    it('discards stale flush() on overlapping reset() so stale samples do not survive', async () => {
+      let resolveWrite!: () => void;
+      (AsyncStorage.setItem as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveWrite = resolve;
+          })
+      );
+
+      counter('stale_flush_counter').inc(4);
+      const flushPromise = flush();
+      reset();
+      resolveWrite();
+
+      await expect(flushPromise).resolves.toBe(false);
+      await load();
+      expect(snapshot().samples).toHaveLength(0);
+      expect(snapshot().counters['stale_flush_counter']).toBeUndefined();
+    });
+
+    it('still executes trailing post-reset flush() when reset() and flush() overlap an in-flight write', async () => {
+      let resolveFirst!: () => void;
+      (AsyncStorage.setItem as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirst = resolve;
+          })
+      );
+
+      counter('stale_before_reset').inc(1);
+      const p1 = flush();
+      reset();
+      counter('fresh_after_reset').inc(2);
+      const p2 = flush();
+      resolveFirst();
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).toBe(true);
+      expect(r2).toBe(true);
+
+      reset();
+      await load();
+      expect(snapshot().counters['stale_before_reset']).toBeUndefined();
+      expect(snapshot().counters['fresh_after_reset']).toBe(2);
+    });
+  });
+
+  describe('lifetimeCounters, percentile, countOf, snapshotWindow', () => {
+    it('preserves lifetimeCounters across 1,000-sample eviction and clears on reset()', () => {
+      counter('surviving_counter').inc(7);
+      for (let i = 0; i < MAX_METRIC_SAMPLES + 50; i++) {
+        record('fill', i);
+      }
+
+      const snap = snapshot();
+      expect(snap.samples.some((s) => s.name === 'surviving_counter')).toBe(false);
+      expect(snap.counters['surviving_counter']).toBe(7);
+      expect(countOf('surviving_counter')).toBe(7);
+
+      reset();
+      expect(snapshot().counters['surviving_counter']).toBeUndefined();
+      expect(countOf('surviving_counter')).toBe(0);
+    });
+
+    it('computes percentile(name, p) and countOf(name) accurately', () => {
+      expect(percentile('missing_metric', 0.95)).toBeNull();
+      expect(countOf('missing_metric')).toBe(0);
+
+      for (let i = 1; i <= 100; i++) {
+        record('lat_ms', i);
+      }
+
+      expect(countOf('lat_ms')).toBe(100);
+      expect(percentile('lat_ms', 0.5)).toBe(50);
+      expect(percentile('lat_ms', 0.95)).toBe(95);
+      expect(percentile('lat_ms', 95)).toBe(95);
+      expect(percentile('lat_ms', 0.99)).toBe(99);
+      expect(percentile('lat_ms', Number.NaN)).toBeNull();
+    });
+
+    it('resolves snapshotWindow(before) accurately across buffer wrap', () => {
+      counter('req_count').inc(2);
+      record('req_ms', 10);
+      const before = snapshot();
+
+      for (let i = 0; i < MAX_METRIC_SAMPLES + 10; i++) {
+        record('noise', i);
+      }
+      counter('req_count').inc(3);
+      record('req_ms', 40);
+
+      const win = snapshotWindow(before);
+      expect(win.counters['req_count']).toBe(3);
+      expect(win.stats['req_ms']).toMatchObject({ count: 1, min: 40, max: 40 });
+    });
+
+    it('serializes current snapshot via toJSON()', () => {
+      counter('json_c').inc(2);
+      const parsed = JSON.parse(toJSON()) as MetricsSnapshot;
+      expect(parsed.counters['json_c']).toBe(2);
+    });
+
+    it('reads latestSample(name, snap?) from live buffer and explicit snapshots', () => {
+      expect(latestSample('missing')).toBeNull();
+
+      record('ui.fps', 45);
+      record('ui.fps', 59);
+      record('other', 100);
+
+      expect(latestSample('ui.fps')).toBe(59);
+      expect(
+        latestSample('ui.fps', {
+          samples: [
+            { name: 'ui.fps', kind: 'histogram', value: 30 },
+            { name: 'ui.fps', kind: 'histogram', value: 60 },
+          ],
+          counters: {},
+          stats: {},
+        })
+      ).toBe(60);
     });
   });
 });

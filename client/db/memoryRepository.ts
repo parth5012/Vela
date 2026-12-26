@@ -1,6 +1,7 @@
 import { db, expoDb } from './client';
 import { memories, MemoryEntity } from './schema';
 import { eq, asc } from 'drizzle-orm';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
 
 // In-memory fallback for test environments where db is mock/null
 const inMemoryStore: MemoryEntity[] = [];
@@ -40,10 +41,12 @@ export async function saveMemory(conversationId: string, fact: string): Promise<
   if (db) {
     try {
       ensureMemoriesTable();
-      const existing = await db
-        .select()
-        .from(memories)
-        .where(eq(memories.conversation_id, convId));
+      const existing = await instrumentQuery<MemoryEntity[]>('memories.listForSave', () =>
+        db
+          .select()
+          .from(memories)
+          .where(eq(memories.conversation_id, convId))
+      );
 
       const duplicate = existing.find(
         (m: MemoryEntity) => m.fact.trim().toLowerCase() === cleanFact.toLowerCase()
@@ -53,12 +56,14 @@ export async function saveMemory(conversationId: string, fact: string): Promise<
       }
 
       const id = `mem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      await db.insert(memories).values({
-        id,
-        conversation_id: convId,
-        fact: cleanFact,
-        created_at: Date.now(),
-      });
+      await instrumentWrite('memories.save', () =>
+        db.insert(memories).values({
+          id,
+          conversation_id: convId,
+          fact: cleanFact,
+          created_at: Date.now(),
+        })
+      );
       return `Successfully saved new memory: '${cleanFact}'`;
     } catch (err: unknown) {
       console.warn('[MemoryRepository] DB operation failed, falling back to in-memory store:', err);
@@ -94,16 +99,20 @@ export async function deleteMemory(conversationId: string, fact: string): Promis
   if (db) {
     try {
       ensureMemoriesTable();
-      const existing = await db
-        .select()
-        .from(memories)
-        .where(eq(memories.conversation_id, convId));
+      const existing = await instrumentQuery<MemoryEntity[]>('memories.listForDelete', () =>
+        db
+          .select()
+          .from(memories)
+          .where(eq(memories.conversation_id, convId))
+      );
 
       const exactMatch = existing.find(
         (m: MemoryEntity) => m.fact.trim().toLowerCase() === targetLower
       );
       if (exactMatch) {
-        await db.delete(memories).where(eq(memories.id, exactMatch.id));
+        await instrumentWrite('memories.delete', () =>
+          db.delete(memories).where(eq(memories.id, exactMatch.id))
+        );
         return `Successfully deleted memory: '${exactMatch.fact}'`;
       }
 
@@ -112,7 +121,9 @@ export async function deleteMemory(conversationId: string, fact: string): Promis
       );
       if (partialMatches.length === 1) {
         const match = partialMatches[0];
-        await db.delete(memories).where(eq(memories.id, match.id));
+        await instrumentWrite('memories.delete', () =>
+          db.delete(memories).where(eq(memories.id, match.id))
+        );
         return `Successfully deleted memory: '${match.fact}'`;
       }
       if (partialMatches.length > 1) {
@@ -160,13 +171,17 @@ export async function listMemories(conversationId?: string): Promise<MemoryEntit
     try {
       ensureMemoriesTable();
       if (convId) {
-        return await db
-          .select()
-          .from(memories)
-          .where(eq(memories.conversation_id, convId))
-          .orderBy(asc(memories.created_at));
+        return await instrumentQuery<MemoryEntity[]>('memories.list', () =>
+          db
+            .select()
+            .from(memories)
+            .where(eq(memories.conversation_id, convId))
+            .orderBy(asc(memories.created_at))
+        );
       }
-      return await db.select().from(memories).orderBy(asc(memories.created_at));
+      return await instrumentQuery<MemoryEntity[]>('memories.list', () =>
+        db.select().from(memories).orderBy(asc(memories.created_at))
+      );
     } catch (err: unknown) {
       console.warn('[MemoryRepository] DB operation failed, falling back to in-memory store:', err);
     }

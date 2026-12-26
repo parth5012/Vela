@@ -296,7 +296,7 @@ describe('liquid_decision tool, consent & wiring (#691)', () => {
       output: JSON.stringify({ ok: true, mode: 'cloud', model: 'd1.2', response: SAMPLE_RESPONSE }),
     });
 
-    const tools = buildVercelCloudTools(
+    const tools = await buildVercelCloudTools(
       {},
       { executeLiquidDecision },
       { onToolCall, onToolResult }

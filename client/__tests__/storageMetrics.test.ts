@@ -42,7 +42,9 @@ jest.mock('expo-file-system', () => {
     __setFsState(next: Partial<typeof state>) {
       Object.assign(state, next);
     },
-    documentDirectory: state.documentDirectory,
+    get documentDirectory() {
+      return state.documentDirectory;
+    },
     getInfoAsync: () => Promise.resolve({ exists: state.exists, size: state.size }),
   };
 });
@@ -52,11 +54,14 @@ import * as FileSystem from 'expo-file-system';
 import {
   STORAGE_QUERY_COUNT_METRIC,
   STORAGE_QUERY_DURATION_METRIC,
+  STORAGE_WRITE_COUNT_METRIC,
+  STORAGE_WRITE_DURATION_METRIC,
   STORAGE_DB_SIZE_METRIC,
   HISTORY_MAX_QUERIES,
   HISTORY_MAX_DURATION_MS,
   THREAD_LIST_MAX_QUERIES,
   instrumentQuery,
+  instrumentWrite,
   checkStorageBudget,
   checkStorageWindow,
   resolveStorageWindow,
@@ -318,10 +323,22 @@ describe('recordDatabaseSizeMib (DB size helper)', () => {
   });
 
   it('returns null without recording when the db file is absent', async () => {
+    fsMock.__setFsState({ documentDirectory: 'file:///docs/', exists: false, size: 0 });
     const size = await recordDatabaseSizeMib();
 
     expect(size).toBeNull();
     expect(snapshot().samples.some((s) => s.name === STORAGE_DB_SIZE_METRIC)).toBe(false);
+  });
+
+  it('returns null without calling getInfoAsync when documentDirectory is null and normalizes missing trailing slash', async () => {
+    const customGetInfo = jest.fn(async () => ({ exists: true, size: 2 * 1024 * 1024 }));
+    const nullFs = { documentDirectory: null, getInfoAsync: customGetInfo };
+    expect(await recordDatabaseSizeMib(nullFs)).toBeNull();
+    expect(customGetInfo).not.toHaveBeenCalled();
+
+    const noSlashFs = { documentDirectory: 'file:///docs', getInfoAsync: customGetInfo };
+    expect(await recordDatabaseSizeMib(noSlashFs)).toBe(2);
+    expect(customGetInfo).toHaveBeenCalledWith('file:///docs/SQLite/vela.db', { size: true });
   });
 });
 
@@ -393,5 +410,47 @@ describe('storage window resolution under bounded-buffer wrap (regression)', () 
     const win = resolveStorageWindow(before, after);
     expect(win.queryCount).toBe(3);
     expect(win.durationSamples).toEqual([1, 1, 1]);
+  });
+});
+
+describe('instrumentWrite (wrapped db write helper)', () => {
+  let harness: PerfHarness;
+
+  beforeEach(() => {
+    harness = installClockHarness();
+  });
+
+  afterEach(() => {
+    harness.restore();
+  });
+
+  it('records storage.write.count and storage.write.duration on success', async () => {
+    harness.set([10, 35]);
+
+    const out = await instrumentWrite('chat.saveMessage', async () => 'saved');
+
+    expect(out).toBe('saved');
+    const snap = snapshot();
+    expect(snap.counters[STORAGE_WRITE_COUNT_METRIC]).toBe(1);
+    expect(snap.stats[STORAGE_WRITE_DURATION_METRIC]).toMatchObject({
+      count: 1,
+      sum: 25,
+      max: 25,
+    });
+  });
+
+  it('records write metrics and rethrows when the write rejects', async () => {
+    harness.set([100, 120]);
+    const err = new Error('disk full');
+
+    await expect(
+      instrumentWrite('chat.saveThread', async () => {
+        throw err;
+      })
+    ).rejects.toBe(err);
+
+    const snap = snapshot();
+    expect(snap.counters[STORAGE_WRITE_COUNT_METRIC]).toBe(1);
+    expect(snap.stats[STORAGE_WRITE_DURATION_METRIC]).toMatchObject({ count: 1, max: 20 });
   });
 });

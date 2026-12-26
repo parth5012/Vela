@@ -145,6 +145,7 @@ export function DecisionConsentDialog() {
 
           <View style={styles.actions}>
             <PressableScale
+              testID="decision-consent-cancel"
               style={[styles.button, { backgroundColor: colors.glass, borderColor: colors.glassBorder, borderWidth: 1 }]}
               onPress={handleCancel}
               disabled={isSubmitting}
@@ -154,6 +155,7 @@ export function DecisionConsentDialog() {
               </Text>
             </PressableScale>
             <PressableScale
+              testID="decision-consent-confirm"
               style={[styles.button, { backgroundColor: aurora.acc1 }]}
               onPress={handleConfirm}
               disabled={isSubmitting}

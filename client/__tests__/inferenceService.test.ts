@@ -245,8 +245,43 @@ describe('WF-06: Inference Foreground Service + Internal Bridge', () => {
       expect(telemetry.tokensGenerated).toBe(3);
       expect(telemetry.tokensPerSec).toBeGreaterThan(0);
       expect(telemetry.peakRamMb).toBe(1750);
+      expect(telemetry.telemetryMeasured).toBe(true);
       expect(streamed.join('')).toBe('Hello from MiniCPM5-2B');
       expect(completionResult.text).toBe('Hello from MiniCPM5-2B');
+    });
+
+    it('returns null for unmeasured peakRamMb and ttftMs instead of fabricated fallbacks', async () => {
+      const noTelemetryDriver = {
+        init: jest.fn().mockResolvedValue(true),
+        generate: jest.fn().mockResolvedValue({ text: '', tokenCount: 0 }),
+        unload: jest.fn().mockResolvedValue(undefined),
+      };
+      const serviceWithDriver = new InferenceForegroundService({
+        driver: noTelemetryDriver,
+        notifications: mockNotifications,
+      });
+
+      const measuredNoTokens = await serviceWithDriver.infer({
+        requestId: 'no-tokens-1',
+        prompt: 'Hi',
+        onToken: () => {},
+      });
+
+      expect(measuredNoTokens.peakRamMb).toBeNull();
+      expect(measuredNoTokens.ttftMs).toBeNull();
+      expect(measuredNoTokens.telemetryMeasured).toBe(true);
+
+      const fallbackService = new InferenceForegroundService({
+        notifications: mockNotifications,
+      });
+      const fallbackTelemetry = await fallbackService.infer({
+        requestId: 'fallback-1',
+        prompt: 'Hi',
+        onToken: () => {},
+      });
+
+      expect(fallbackTelemetry.peakRamMb).toBeNull();
+      expect(fallbackTelemetry.telemetryMeasured).toBe(false);
     });
   });
 });

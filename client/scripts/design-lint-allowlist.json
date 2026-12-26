@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "file": "components/ui/m3Expression.tsx",
+    "rule": "no-native-driver-false",
+    "reason": "WavyRing animates SVG strokeDasharray and ShapeBadge animates View borderRadius; neither layout/SVG-geometry property supports React Native's native driver, and both animations are decorative."
+  }
+]

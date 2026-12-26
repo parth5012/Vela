@@ -15,6 +15,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useConfigStore } from '../store/useConfigStore';
+import { getMessageMetrics } from '../store/useTurnMetricsStore';
+import { formatDurationMs, formatRate } from '../utils/metricsFormat';
 import type { Message } from '../types/chat';
 
 export function useMessageActions() {
@@ -22,6 +24,7 @@ export function useMessageActions() {
   const connectionMode = useConfigStore((state) => state.connectionMode);
   const isLocalMode = connectionMode === 'local';
   const localModelName = useConfigStore((state) => state.localModelName);
+  const perfUiEnabled = useConfigStore((state) => state.perfUiEnabled);
 
   const handleCopyText = useCallback(async (text: string) => {
     await Clipboard.setStringAsync(text);
@@ -69,11 +72,34 @@ export function useMessageActions() {
   const handleShowInfo = useCallback((message: Message) => {
     const wordCount = message.content.trim().split(/\s+/).filter(Boolean).length;
     const charCount = message.content.length;
-    Alert.alert(
-      'Response Metadata',
-      `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`
-    );
-  }, [modelName, isLocalMode, localModelName]);
+    const metrics = perfUiEnabled ? getMessageMetrics(message.id) : null;
+    if (!metrics) {
+      Alert.alert(
+        'Response Metadata',
+        `Model: ${isLocalMode ? `Local (${localModelName})` : (modelName || 'gemini-1.5-flash')}\nWords: ${wordCount}\nCharacters: ${charCount}`
+      );
+      return;
+    }
+
+    const rateText =
+      metrics.tokensPerSec !== null
+        ? formatRate(metrics.tokensPerSec, 'tok/s')
+        : formatRate(metrics.charsPerSec, 'chars/s');
+    const tokenLine =
+      metrics.tokensGenerated !== null
+        ? `${metrics.tokensGenerated} tokens`
+        : `${charCount} chars`;
+    const lines = [
+      `Engine: ${metrics.engine}${metrics.isSimulated ? ' (Simulated)' : ''}`,
+      `Model: ${metrics.model || (isLocalMode ? localModelName : modelName || 'default')}`,
+      `First token: ${formatDurationMs(metrics.ttftMs)}`,
+      `Response time: ${formatDurationMs(metrics.totalMs)}`,
+      `Streaming rate: ${rateText}`,
+      `Output: ${tokenLine} (${wordCount} words)`,
+      `Tools: ${metrics.toolCount ?? 0} | Retries: ${metrics.retries}`,
+    ];
+    Alert.alert('Response Metadata', lines.join('\n'));
+  }, [modelName, isLocalMode, localModelName, perfUiEnabled]);
 
   return { handleCopyText, handleShareText, handleDownloadMd, handleCopyCodeBlocks, handleShowInfo };
 }

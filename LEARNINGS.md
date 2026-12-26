@@ -27,6 +27,7 @@ Why decisions were made, alternatives considered, consequences.
 
 ## Edge Cases
 
+- **Consent Gates Must Read the WF-455 Overlay, Not Just Persisted Messages**: While a turn streams, `streamController` diverts tokens into `useActiveStreamStore`; `useChatStore` receives the full text only when the stream finalizes. Any effect that parses the last assistant message for `<call:...>` tags (device consent, webview, liquid decisions) must read the overlay text for the streaming message, or it never fires until the tool times out. See the device-tool effect in `client/app/index.tsx` and `client/e2e/ui/specs/tool-consent.spec.ts`.
 Known edge cases, gotchas, non-obvious behaviors discovered during work.
 
 - **Reasoning Model `<think>` Tag Separation in Chat Parsers**: Frontier and distilled reasoning models (like Liquid LFM-D1 and DeepSeek-R1) wrap their step-by-step reasoning tokens in `<think>...</think>` instead of custom XML like `<thought>...</thought>`. If a parser treats unknown tags as raw text, the user interface leaks internal monologues and unformatted scratchpads into the main message bubble. The parser must normalize both `<thought>` and `<think>` tokens into a unified collapsible thought segment representation in the client AST.

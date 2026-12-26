@@ -6,6 +6,37 @@ import { useConfigStore } from '../store/useConfigStore';
 import { useAurora } from '../hooks/useAurora';
 import OAuthCallbackScreen from '../components/oauth/OAuthCallbackScreen';
 
+const ALLOWED_AUTH_SCHEMES = new Set(['https:', 'http:', 'vela-client:']);
+
+export function isAllowedAuthUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+  if (!schemeMatch) return false;
+  const scheme = `${schemeMatch[1].toLowerCase()}:`;
+  if (!ALLOWED_AUTH_SCHEMES.has(scheme)) return false;
+  if (scheme === 'vela-client:') {
+    return /^vela-client:\/\/[^\s]+$/i.test(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAuthUrl(baseApiUrl: string, authorizeUrl: unknown): string | null {
+  if (typeof authorizeUrl !== 'string') return null;
+  const trimmedAuth = authorizeUrl.trim();
+  if (!trimmedAuth) return null;
+  const hasExplicitScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmedAuth);
+  const candidate = hasExplicitScheme
+    ? trimmedAuth
+    : `${baseApiUrl}${trimmedAuth.startsWith('/') ? '' : '/'}${trimmedAuth}`;
+  return isAllowedAuthUrl(candidate) ? candidate : null;
+}
+
 export default function OAuthCallbackRoute() {
   const router = useRouter();
   const { status, message } = useLocalSearchParams<{ status?: string; message?: string }>();
@@ -119,11 +150,16 @@ export default function OAuthCallbackRoute() {
       });
       if (!res.ok) return;
       const data = await res.json();
-      const authUrl = `${formatted}${data.authorize_url.startsWith('/') ? '' : '/'}${data.authorize_url}`;
+      const authUrl = resolveAuthUrl(formatted, data?.authorize_url);
+      if (!authUrl || (!authUrl.startsWith('https://') && !authUrl.startsWith('http://'))) {
+        setVerdict('error');
+        setErrorMessage('Received an invalid authorization URL.');
+        return;
+      }
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.location.href = authUrl;
       } else {
-        Linking.openURL(authUrl);
+        await Linking.openURL(authUrl);
       }
     } catch {
       // ignore

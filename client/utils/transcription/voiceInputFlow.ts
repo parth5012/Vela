@@ -8,6 +8,9 @@
  */
 import type { CloudTranscribe, CloudTranscriptionEndpoint, Transcriber } from './types';
 import { getCloudTranscriptionEndpoint, getCloudTranscriptionProviderName } from './cloudProviders';
+import { record } from '../metrics';
+import { nowMs } from '../monotonicClock';
+import { METRIC_NAMES } from '../metricsCatalog';
 
 export type TranscriptionSource = 'on-device' | 'cloud' | 'none';
 
@@ -32,7 +35,16 @@ export interface FinalizeDeps {
   getEndpoint?: (slug: string) => CloudTranscriptionEndpoint | null;
 }
 
-export async function finalizeRecording({
+export async function finalizeRecording(deps: FinalizeDeps): Promise<FinalizeResult> {
+  const startedAt = nowMs();
+  try {
+    return await finalizeRecordingInner(deps);
+  } finally {
+    record(METRIC_NAMES.VOICE_TRANSCRIBE_MS, Math.max(0, nowMs() - startedAt));
+  }
+}
+
+async function finalizeRecordingInner({
   transcriber,
   cloudTranscribe,
   providerSlug,

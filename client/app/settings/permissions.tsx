@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, AppState, ActivityIndicator, Alert, Switch } from 'react-native';
+import { View, Text, Pressable, StyleSheet, AppState, ActivityIndicator, Alert, Switch, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AuroraScreen, Card, useAurora, PrimaryButton } from '../../components/ui/settingsKit';
 import {
@@ -11,9 +11,10 @@ import {
   type OSPermission,
   type PermissionStatus,
 } from '../../utils/permissionManager';
-import { useConfigStore } from '../../store/useConfigStore';
+import { useConfigStore, DEFAULT_DEVICE_AGENT_PERMISSIONS } from '../../store/useConfigStore';
 import { registerAndPostToken } from '../../utils/pushRegistration';
 import AccessibilityGuide from '../../components/ui/AccessibilityGuide';
+import { confirmDestructive } from '../../utils/confirmDestructive';
 
 function StatusPill({
   status,
@@ -61,30 +62,7 @@ export default function PermissionsHubScreen() {
   const setOSPermission = useConfigStore((s) => s.setOSPermission);
   const resetAgentTiers = useCallback(() => {
     const store = useConfigStore.getState();
-    // Reset to defaults matching initial state in useConfigStore
-    const defaults: Record<string, 'auto' | 'confirm' | 'deny'> = {
-      screen_read: 'auto',
-      info: 'auto',
-      screenshot: 'auto',
-      open_app: 'auto',
-      scroll: 'auto',
-      swipe: 'auto',
-      press_key: 'auto',
-      set_volume: 'auto',
-      type: 'auto',
-      tap: 'auto',
-      send_communication: 'confirm',
-      calls: 'confirm',
-      purchases: 'confirm',
-      deletions: 'confirm',
-      settings_changes: 'confirm',
-      play_installs: 'confirm',
-      passwords_otps: 'deny',
-      sideloads: 'deny',
-      permission_toggles: 'deny',
-      root_shizuku: 'deny',
-    };
-    Object.entries(defaults).forEach(([k, v]) => {
+    Object.entries(DEFAULT_DEVICE_AGENT_PERMISSIONS).forEach(([k, v]) => {
       store.setDeviceAgentPermission(k as never, v as never);
     });
   }, []);
@@ -195,17 +173,17 @@ export default function PermissionsHubScreen() {
   }, [statuses, setOSPermission, refreshAll]);
 
   const handleResetTiers = useCallback(() => {
-    Alert.alert('Reset Agent Tiers', 'Reset all Device Agent permissions to defaults?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Reset',
-        style: 'destructive',
-        onPress: () => {
-          resetAgentTiers();
+    confirmDestructive(
+      'Reset Agent Tiers',
+      'Reset all Device Agent permissions to defaults?',
+      () => {
+        resetAgentTiers();
+        if (Platform.OS !== 'web') {
           Alert.alert('Done', 'Agent tiers reset to defaults.');
-        },
+        }
       },
-    ]);
+      'Reset'
+    );
   }, [resetAgentTiers]);
 
   return (

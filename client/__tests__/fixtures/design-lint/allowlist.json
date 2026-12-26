@@ -1,8 +1,11 @@
 [
   { "file": "app/PureBlack.tsx", "rule": "no-pure-black-background", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
   { "file": "app/PureBlack.tsx", "rule": "no-black-shadow", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
+  { "file": "app/PureBlackAnywhere.tsx", "rule": "no-pure-black-anywhere", "reason": "fixture: demonstrates allowlist suppression for pure black color props" },
   { "file": "app/NeonGlow.tsx", "rule": "no-neon-glow-text", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
   { "file": "app/GradientText.tsx", "rule": "no-gradient-text", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
   { "file": "app/MotionBans.tsx", "rule": "no-ease-in", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
-  { "file": "app/MotionBans.tsx", "rule": "no-transition-all", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" }
+  { "file": "app/MotionBans.tsx", "rule": "no-transition-all", "reason": "fixture: demonstrates allowlist suppression in the design-lint tests" },
+  { "file": "app/NativeDriverAndDuration.tsx", "rule": "no-native-driver-false", "reason": "fixture: demonstrates allowlist suppression for non-native-driver animation" },
+  { "file": "app/HardenedCases.tsx", "rule": "no-native-driver-false", "reason": "fixture: demonstrates omitted useNativeDriver in Animated.timing" }
 ]

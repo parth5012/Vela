@@ -9,6 +9,7 @@ import type { Message } from '../../types/chat';
 import { useActiveStreamStore } from '../../store/useActiveStreamStore';
 import type { ThemeName } from '../../utils/theme';
 import { FONT_SIZES } from '../../utils/theme';
+import { DEFAULT_ELEVATION } from '../../utils/elevation';
 
 export interface MessageItemProps {
   message: Message;
@@ -32,6 +33,7 @@ export interface MessageItemProps {
   actionBar?: React.ReactNode;
   compilingIndicator?: React.ReactNode;
   testID?: string;
+  showPerfChip?: boolean;
 }
 
 /**
@@ -62,6 +64,7 @@ function MessageItemBase({
   actionBar,
   compilingIndicator,
   testID,
+  showPerfChip,
 }: MessageItemProps) {
   const streamingText = useActiveStreamStore((s) =>
     isStreaming && s.streamingMessageId === message.id ? s.streamingText : ''
@@ -223,12 +226,15 @@ function MessageItemBase({
           )}
 
           <BubbleFooter
+            messageId={message.id}
             createdAt={message.created_at}
             isUser={isUser}
             isStreaming={isStreaming}
             inViewport={inViewport}
             aurora={aurora}
             colors={colors}
+            sizes={sizes}
+            showPerfChip={showPerfChip}
           />
         </Pressable>
 
@@ -258,20 +264,61 @@ function MessageItemBase({
   );
 }
 
-export const MessageItem = memo(MessageItemBase, (prev, next) => {
+const MESSAGE_ITEM_DIRECT_KEYS: ReadonlyArray<keyof MessageItemProps> = [
+  'isUser',
+  'colors',
+  'theme',
+  'sizes',
+  'accentHex',
+  'isLocalMode',
+  'agentName',
+  'showRaw',
+  'isStreaming',
+  'inViewport',
+  'onLongPress',
+  'onCopyText',
+  'renderSegment',
+  'headerSegments',
+  'bubbleContent',
+  'sources',
+  'actionBar',
+  'compilingIndicator',
+  'testID',
+  'showPerfChip',
+];
+
+function isAuroraEqual(prev: any, next: any): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
   return (
-    prev.message.id === next.message.id &&
-    prev.message.content === next.message.content &&
-    prev.message.created_at === next.message.created_at &&
-    prev.isStreaming === next.isStreaming &&
-    prev.inViewport === next.inViewport &&
-    prev.showRaw === next.showRaw &&
-    prev.accentHex === next.accentHex &&
-    prev.theme === next.theme &&
-    prev.sizes === next.sizes &&
-    prev.isUser === next.isUser
+    prev.acc1 === next.acc1 &&
+    prev.acc2 === next.acc2 &&
+    prev.glow === next.glow &&
+    prev.onAccent === next.onAccent
   );
-});
+}
+
+function areMessageItemPropsEqual(prev: MessageItemProps, next: MessageItemProps): boolean {
+  if (
+    prev.message.id !== next.message.id ||
+    prev.message.content !== next.message.content ||
+    prev.message.created_at !== next.message.created_at ||
+    prev.message.attachments !== next.message.attachments
+  ) {
+    return false;
+  }
+  if (!isAuroraEqual(prev.aurora, next.aurora)) {
+    return false;
+  }
+  for (const key of MESSAGE_ITEM_DIRECT_KEYS) {
+    if (prev[key] !== next[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const MessageItem = memo(MessageItemBase, areMessageItemPropsEqual);
 
 export default MessageItem;
 
@@ -293,7 +340,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     maxWidth: '88%',
-    shadowColor: '#1D1B20',
+    shadowColor: DEFAULT_ELEVATION.e1.shadowColor,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.06,
     shadowRadius: 10,

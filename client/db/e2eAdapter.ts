@@ -206,6 +206,7 @@ export async function initE2EDatabase(): Promise<SQLJsDatabase<typeof schema>> {
   if (!isMigrated) {
     persistEnabled = false;
     applyMigrationsToSqlJs(rawDbInstance);
+    rawDbInstance.execSync('PRAGMA foreign_keys = ON;');
     isMigrated = true;
     persistEnabled = true;
     persistDatabase();
@@ -237,6 +238,7 @@ export async function resetE2EDatabase(): Promise<void> {
   rawDbInstance = new SQL.Database();
   wrapDatabaseForPersistence(rawDbInstance);
   applyMigrationsToSqlJs(rawDbInstance);
+  rawDbInstance.execSync('PRAGMA foreign_keys = ON;');
   isMigrated = true;
   persistEnabled = true;
   persistDatabase();

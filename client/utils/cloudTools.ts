@@ -1,5 +1,4 @@
-import { tool } from 'ai'
-import { z } from 'zod'
+import type { z as ZodNamespace } from 'zod'
 import { StandaloneCapabilities, filterAvailable, isAvailable } from './toolRegistry'
 import { executeDeviceAction } from './deviceActionExecutor'
 import { executeLiquidDecisionTool } from './liquidDecisionTool'
@@ -79,22 +78,23 @@ export function buildCloudToolDescriptions(caps: StandaloneCapabilities = {}): R
   return descriptions
 }
 
-export function buildVercelCloudTools(
+export async function buildVercelCloudTools(
   caps: StandaloneCapabilities = {},
   deps: CloudExecutorDeps = {},
   callbacks?: {
     onToolCall?: (call: { toolName: string; args: any }) => void
     onToolResult?: (res: { toolName: string; result: any }) => void
   }
-): Record<string, any> {
+): Promise<Record<string, any>> {
+  const { tool, z } = await import('./providers/cloudSdk')
   const tools = filterAvailable('cloud', caps)
   const vercelTools: Record<string, any> = {}
 
   for (const t of tools) {
-    const schemaObj: Record<string, z.ZodTypeAny> = {}
+    const schemaObj: Record<string, ZodNamespace.ZodTypeAny> = {}
     if (t.parameters) {
       for (const [key, param] of Object.entries(t.parameters)) {
-        let base: z.ZodTypeAny
+        let base: ZodNamespace.ZodTypeAny
         if (param.type === 'number') {
           base = z.number()
         } else if (param.type === 'boolean') {

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, Pressable, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useConfigStore } from '../store/useConfigStore';
 import { AuroraScreen, Card, useAurora } from '../components/ui/settingsKit';
+import type { FontSizes, ThemeColors } from '../utils/theme';
 
 interface BriefingRecord {
   id: string;
@@ -12,52 +13,26 @@ interface BriefingRecord {
   created_at?: string;
 }
 
-export default function BriefingHistoryScreen() {
-  const router = useRouter();
-  const { colors, sizes, aurora } = useAurora();
-  const accentColor = aurora.acc1;
-  const { apiUrl, apiKey } = useConfigStore();
+const briefingKeyExtractor = (item: BriefingRecord) => item.id || item.date;
 
-  const [briefings, setBriefings] = useState<BriefingRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+const BriefingItemSeparator = React.memo(function BriefingItemSeparator() {
+  return <View style={styles.itemSeparator} />;
+});
 
-  const fetchHistory = async () => {
-    if (!apiUrl) {
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-    try {
-      const res = await fetch(`${apiUrl}/api/briefings?days=14`, {
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'X-API-Key': apiKey,
-        },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : (data.briefings || []);
-        setBriefings(list);
-      }
-    } catch (e) {
-      console.warn('Failed to fetch briefing history:', e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+interface BriefingCardItemProps {
+  item: BriefingRecord;
+  accentColor: string;
+  colors: ThemeColors;
+  sizes: FontSizes;
+}
 
-  useEffect(() => {
-    fetchHistory();
-  }, []);
-
-  const handleRefresh = () => {
-    setRefreshing(true);
-    fetchHistory();
-  };
-
-  const renderBriefingCard = ({ item }: { item: BriefingRecord }) => (
+const BriefingCardItem = React.memo(function BriefingCardItem({
+  item,
+  accentColor,
+  colors,
+  sizes,
+}: BriefingCardItemProps) {
+  return (
     <Card style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={[styles.dateText, { color: accentColor, fontSize: sizes.title }]}>
@@ -95,6 +70,65 @@ export default function BriefingHistoryScreen() {
       ) : null}
     </Card>
   );
+});
+
+export default function BriefingHistoryScreen() {
+  const router = useRouter();
+  const { colors, sizes, aurora } = useAurora();
+  const accentColor = aurora.acc1;
+  const apiUrl = useConfigStore((s) => s.apiUrl);
+  const apiKey = useConfigStore((s) => s.apiKey);
+
+  const [briefings, setBriefings] = useState<BriefingRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchHistory = useCallback(async () => {
+    if (!apiUrl) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    try {
+      const res = await fetch(`${apiUrl}/api/briefings?days=14`, {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'X-API-Key': apiKey,
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data.briefings || []);
+        setBriefings(list);
+      }
+    } catch (e) {
+      console.warn('Failed to fetch briefing history:', e);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [apiUrl, apiKey]);
+
+  useEffect(() => {
+    void fetchHistory();
+  }, [fetchHistory]);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    void fetchHistory();
+  }, [fetchHistory]);
+
+  const renderBriefingCard = useCallback(
+    ({ item }: { item: BriefingRecord }) => (
+      <BriefingCardItem item={item} accentColor={accentColor} colors={colors} sizes={sizes} />
+    ),
+    [accentColor, colors, sizes]
+  );
+
+  const refreshControl = useMemo(
+    () => <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={accentColor} />,
+    [refreshing, handleRefresh, accentColor]
+  );
 
   return (
     <AuroraScreen title="Briefing History" onBack={() => router.back()} scrollable={false}>
@@ -123,10 +157,11 @@ export default function BriefingHistoryScreen() {
       ) : (
         <FlatList
           data={briefings}
-          keyExtractor={(item) => item.id || item.date}
+          keyExtractor={briefingKeyExtractor}
           renderItem={renderBriefingCard}
+          ItemSeparatorComponent={BriefingItemSeparator}
           contentContainerStyle={styles.listContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={accentColor} />}
+          refreshControl={refreshControl}
         />
       )}
     </AuroraScreen>
@@ -135,11 +170,13 @@ export default function BriefingHistoryScreen() {
 
 const styles = StyleSheet.create({
   listContent: {
-    paddingVertical: 12,
+    paddingVertical: 20,
+  },
+  itemSeparator: {
+    height: 16,
   },
   card: {
     marginHorizontal: 16,
-    marginVertical: 8,
     padding: 16,
   },
   cardHeader: {

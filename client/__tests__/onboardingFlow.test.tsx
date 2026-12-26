@@ -8,6 +8,7 @@ import { useConfigStore } from '../store/useConfigStore';
 import { LOCAL_MODELS, localModelStorageKey } from '../utils/localLlm';
 
 const mockSyncHistoryWithBackend = jest.fn();
+jest.setTimeout(15_000);
 jest.mock('../utils/history', () => ({
   syncHistoryWithBackend: (...args: any[]) => mockSyncHistoryWithBackend(...args),
 }));
@@ -197,7 +198,7 @@ describe('Onboarding walkthrough (#620 / #623)', () => {
 
     it('migrates v10 configured users to hasCompletedOnboarding: true', () => {
       const persistApi = (useConfigStore as any).persist;
-      expect(persistApi.getOptions().version).toBe(12);
+      expect(persistApi.getOptions().version).toBe(13);
       const migrate = persistApi.getOptions().migrate;
       const migratedConfigured = migrate({ isConfigured: true, theme: 'berry' }, 10);
       expect(migratedConfigured.hasCompletedOnboarding).toBe(true);

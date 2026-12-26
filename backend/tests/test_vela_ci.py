@@ -86,14 +86,23 @@ def test_backend_steps_run_pytest_in_backend(gate):
 
 def test_client_steps_cover_lint_typecheck_and_tests(gate):
     steps = gate.build_steps("client")
-    assert [step.name for step in steps] == ["arch", "eslint", "tsc", "jest", "jest-coverage"]
+    assert [step.name for step in steps] == [
+        "arch",
+        "eslint",
+        "design",
+        "tsc",
+        "jest",
+        "jest-coverage",
+        "e2e-coverage",
+    ]
     for step in steps:
         assert step.cwd == REPO_ROOT / "client"
     # The coverage lane enforces the client floor (50%, package.json
     # coverageThreshold) minus the perf-timing and quarantined suites.
-    coverage_step = steps[-1]
+    coverage_step = steps[-2]
     assert "--coverage" in coverage_step.cmd
     assert "perf\\.(benchmark|cuj)\\.test\\." in coverage_step.cmd
+    assert steps[-1].cmd == ["npm", "run", "e2e:coverage"]
 
 
 def test_corpus_step_uses_the_corpus_mark(gate):
@@ -205,6 +214,35 @@ def test_ruff_step_delegates_to_the_driver(gate):
     assert ruff_step.name == "ruff"
     assert ruff_step.cmd[1] == str(gate.ROOT / "vela_ci.py")
     assert ruff_step.cmd[-2:] == ["--base", gate.DEFAULT_RUFF_BASE]
+
+
+def test_changed_python_files_include_working_tree_and_untracked_via_merge_base(gate, monkeypatch):
+    sha = "a" * 40
+
+    class FakeCompleted:
+        def __init__(self, stdout: str = "", returncode: int = 0) -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+
+    seen_diff_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        if "rev-parse" in cmd:
+            return FakeCompleted()
+        if "merge-base" in cmd:
+            return FakeCompleted(stdout=f"{sha}\n")
+        if "diff" in cmd:
+            seen_diff_cmds.append(cmd)
+            return FakeCompleted(stdout="backend/agent/graph.py\n")
+        if "ls-files" in cmd:
+            return FakeCompleted(stdout="backend/tests/test_api.py\n")
+        return FakeCompleted()
+
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    files = gate._changed_python_files("origin/main")
+
+    assert seen_diff_cmds == [["git", "diff", "--name-only", "--diff-filter=d", sha, "--", "*.py"]]
+    assert [Path(name) for name in files] == [Path("agent/graph.py"), Path("tests/test_api.py")]
 
 
 def test_summary_extracts_python_lint_pointers(gate):
@@ -324,6 +362,28 @@ def test_registry_rejects_unknown_status(gate):
         'repro_steps = ["do a thing"]'
     )
     assert any("must be one of" in problem for problem in gate.validate_bugs_registry(text))
+
+
+def test_registry_uses_tomllib_and_rejects_empty_repro_steps_or_bad_toml(gate):
+    empty_repro = (
+        "[BUG-client-043]\n"
+        'title = "empty steps"\n'
+        'status = "open"\n'
+        "repro_steps = []\n"
+    )
+    assert any("repro_steps" in p for p in gate.validate_bugs_registry(empty_repro))
+
+    bad_pr = (
+        "[BUG-client-044]\n"
+        'title = "bad pr"\n'
+        'status = "open"\n'
+        'repro_steps = [\n  "step 1",\n  "step 2"\n]\n'
+        'fixed_in_pr = "not-a-number"\n'
+    )
+    assert any("fixed_in_pr" in p for p in gate.validate_bugs_registry(bad_pr))
+
+    bad_toml = "[BUG-client-045\ntitle = unclosed"
+    assert any("invalid TOML" in p for p in gate.validate_bugs_registry(bad_toml))
 
 
 def test_bugs_command_passes_on_the_real_registry(gate):

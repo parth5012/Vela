@@ -4,6 +4,13 @@ import { stripReasoning, EMPTY_RESPONSE_ERROR_HINT } from './reasoning';
 import { withRetry, isTransientError } from './retry';
 import { streamController } from './streamController';
 import { counter, record, timer } from './metrics';
+import { nowMs } from './monotonicClock';
+import { METRIC_NAMES } from './metricsCatalog';
+import type { TurnCapture } from './chatTurnMetrics';
+
+type ExtendedTurnCapture = TurnCapture & {
+  markError?: (cls: string) => void;
+};
 
 const normalizeUrl = (rawUrl: string): string => {
   let formattedUrl = (rawUrl || '').trim();
@@ -12,14 +19,6 @@ const normalizeUrl = (rawUrl: string): string => {
     formattedUrl = 'https://' + formattedUrl;
   }
   return formattedUrl.replace(/\/+$/, '');
-};
-
-/** Monotonic clock for idle-gap measurement; mirrors utils/metrics. */
-const transportNowMs = (): number => {
-  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    return performance.now();
-  }
-  return Date.now();
 };
 
 /**
@@ -52,7 +51,8 @@ async function executeStreamRequest(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   streamGeneration?: number,
   attachments?: ChatAttachment[],
-  cloudPrivacyConsent?: boolean
+  cloudPrivacyConsent?: boolean,
+  turn?: TurnCapture
 ): Promise<void> {
   // Create a timeout controller to abort the request if it takes too long
   let resetTimeout: () => void = () => {};
@@ -62,14 +62,17 @@ async function executeStreamRequest(
   }, timeoutMs);
 
   // Transport metrics (WF-501): one sample set per stream attempt.
-  counter('sse.attempts').inc();
+  counter(METRIC_NAMES.SSE_ATTEMPTS).inc();
+  const streamStart = nowMs();
   let chunkCount = 0;
   let bytesReceived = 0;
   let maxIdleGapMs = 0;
   let lastReadEnd: number | null = null;
   let succeeded = false;
   let failureType: string | null = null;
-  const ttfc = timer('sse.ttfc');
+  let firstContentDeltaSeen = false;
+  let firstVisibleContentAt: number | null = null;
+  const ttfc = timer(METRIC_NAMES.SSE_TTFC);
   ttfc.start();
 
   // Combine external signal with timeout controller
@@ -128,7 +131,10 @@ async function executeStreamRequest(
     }
 
     const requestBody = JSON.stringify(bodyObj);
-    record('sse.request_bytes', typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(requestBody).length : requestBody.length);
+    record(
+      METRIC_NAMES.SSE_REQUEST_BYTES,
+      typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(requestBody).length : requestBody.length
+    );
     resetTimeout = () => {
       clearTimeout(timeoutId);
       timeoutId = setTimeout(() => {
@@ -173,12 +179,24 @@ async function executeStreamRequest(
     let accumulatedContent = '';
     let emittedLength = 0;
 
+    const markVisibleContent = () => {
+      if (firstVisibleContentAt !== null) return;
+      firstVisibleContentAt = nowMs();
+      turn?.markFirstToken();
+    };
+
     const handleDelta = (delta: string) => {
+      if (!firstContentDeltaSeen && delta.length > 0) {
+        firstContentDeltaSeen = true;
+        ttfc.stop();
+      }
       accumulatedContent += delta;
       const stripped = stripReasoning(accumulatedContent, true);
       if (stripped.length > emittedLength) {
         const newSegment = stripped.slice(emittedLength);
         emittedLength = stripped.length;
+        markVisibleContent();
+        turn?.addChars(newSegment.length);
         onChunk(newSegment);
       }
     };
@@ -191,6 +209,8 @@ async function executeStreamRequest(
       if (finalContent.length > emittedLength) {
         const remaining = finalContent.slice(emittedLength);
         emittedLength = finalContent.length;
+        markVisibleContent();
+        turn?.addChars(remaining.length);
         onChunk(remaining);
       }
       onDone(threadTitle);
@@ -199,11 +219,9 @@ async function executeStreamRequest(
     resetTimeout();
     while (true) {
       const { value, done } = await reader.read();
-      const readEnd = transportNowMs();
+      const readEnd = nowMs();
       if (value && value.byteLength > 0) {
         bytesReceived += value.byteLength;
-        // TTFC: first transport chunk for the attempt; stop() is a no-op once recorded.
-        ttfc.stop();
       }
       // Idle gap: time between consecutive read() completions (first read excluded).
       if (lastReadEnd !== null) {
@@ -232,6 +250,8 @@ async function executeStreamRequest(
               return;
             } else if (parsed.type === 'error') {
               failureType = 'server_error';
+              (turn as ExtendedTurnCapture | undefined)?.markError?.('server_error');
+              turn?.setErrorClass('server_error');
               onError(new Error(parsed.message || 'Unknown server error'));
               return;
             } else if (parsed.type === 'auth_required') {
@@ -273,6 +293,8 @@ async function executeStreamRequest(
               return;
             } else if (parsed.type === 'error') {
               failureType = 'server_error';
+              (turn as ExtendedTurnCapture | undefined)?.markError?.('server_error');
+              turn?.setErrorClass('server_error');
               onError(new Error(parsed.message || 'Unknown server error'));
               return;
             } else if (parsed.type === 'auth_required') {
@@ -288,19 +310,22 @@ async function executeStreamRequest(
     }
   } catch (err: unknown) {
     failureType = classifySseFailure(err);
+    turn?.setErrorClass(failureType);
     throw err;
   } finally {
     clearTimeout(timeoutId);
-    // Per-attempt transport metrics (WF-501); recorded for success and error paths.
-    // TTFC only counts as time-to-FIRST-CHUNK when at least one byte arrived.
-    if (bytesReceived > 0) {
-      ttfc.stop();
+    if (firstVisibleContentAt !== null && !turn) {
+      record(METRIC_NAMES.CHAT_FIRST_CONTENT_MS, Math.max(0, firstVisibleContentAt - streamStart));
     }
-    record('sse.chunk_count', chunkCount);
-    record('sse.bytes_received', bytesReceived);
-    record('sse.idle_gap_max', maxIdleGapMs);
+    if (lastReadEnd !== null) {
+      turn?.setMaxIdleGap(maxIdleGapMs);
+    }
+    record(METRIC_NAMES.SSE_CHUNK_COUNT, chunkCount);
+    record(METRIC_NAMES.SSE_BYTES_RECEIVED, bytesReceived);
+    record(METRIC_NAMES.SSE_IDLE_GAP_MAX, maxIdleGapMs);
     if (succeeded) {
-      counter('sse.successes').inc();
+      turn?.setErrorClass(null);
+      counter(METRIC_NAMES.SSE_SUCCESSES).inc();
     } else {
       counter(`sse.failures.${failureType ?? 'other'}`).inc();
     }
@@ -313,6 +338,7 @@ export interface StreamAgentResponseOptions {
   sleepFn?: (ms: number) => Promise<void>;
   attachments?: ChatAttachment[];
   cloudPrivacyConsent?: boolean;
+  turn?: TurnCapture;
 }
 
 export async function streamAgentResponse(
@@ -328,21 +354,31 @@ export async function streamAgentResponse(
   onAuthRequired?: (provider: string) => void,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   retryOptions?: StreamAgentResponseOptions,
-  streamGeneration?: number
+  streamGeneration?: number,
+  turn?: TurnCapture
 ): Promise<void> {
+  const activeTurn = turn ?? retryOptions?.turn;
   let emittedAny = false;
   const trackedOnChunk = (chunk: string) => {
     emittedAny = true;
     onChunk(chunk);
   };
 
-  const turnTimer = timer('sse.turn_duration');
+  const turnTimer = timer(METRIC_NAMES.SSE_TURN_DURATION);
   turnTimer.start();
 
   try {
     await withRetry(
-      () =>
-        executeStreamRequest(
+      (attempt) => {
+        if (attempt === 0) {
+          activeTurn?.markRequestStart();
+        } else {
+          activeTurn?.incrementRetry();
+          if (!activeTurn) {
+            counter(METRIC_NAMES.CHAT_RETRY_COUNT).inc();
+          }
+        }
+        return executeStreamRequest(
           url,
           apiKey,
           threadId,
@@ -356,8 +392,10 @@ export async function streamAgentResponse(
           timeoutMs,
           streamGeneration,
           retryOptions?.attachments,
-          retryOptions?.cloudPrivacyConsent
-        ),
+          retryOptions?.cloudPrivacyConsent,
+          activeTurn
+        );
+      },
       {
         signal,
         delays: retryOptions?.delays,
@@ -375,6 +413,9 @@ export async function streamAgentResponse(
     const message = error instanceof Error ? error.message : String(error);
     console.error('[streamAgentResponse] Error:', message);
     if (!signal?.aborted) {
+      const errClass = classifySseFailure(error);
+      (activeTurn as ExtendedTurnCapture | undefined)?.markError?.(errClass);
+      activeTurn?.setErrorClass(errClass);
       onError(error instanceof Error ? error : new Error(message));
     }
   } finally {

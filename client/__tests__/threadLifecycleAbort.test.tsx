@@ -289,7 +289,7 @@ describe('Thread Lifecycle Auto-Abort & Drawer Streaming Indicator', () => {
         component = renderer.create(<DrawerContent />);
       });
 
-      const threadRow = component!.root.findByType(ThreadRow);
+      const threadRow = component!.root.findByType(ThreadRow.type);
       expect(threadRow.props.streaming).toBe(true);
 
       const indicator = component!.root.findByProps({ testID: 'thread-streaming-indicator' });

@@ -2,6 +2,8 @@ import { db } from './client';
 import { operationLog, OperationLogEntity } from './schema';
 import { eq, inArray } from 'drizzle-orm';
 import { generateUlid } from '../utils/syncIds';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
 
 export interface DeviceStepSyncEvent {
   id: string;
@@ -40,11 +42,13 @@ export async function drainDeviceStepSyncQueue(
 
   let pendingOps: OperationLogEntity[] = [];
   try {
-    pendingOps = await db
-      .select()
-      .from(operationLog)
-      .where(eq(operationLog.type, 'device_step'))
-      .limit(batchSize);
+    pendingOps = await instrumentQuery('syncQueue.readDeviceSteps', () =>
+      db
+        .select()
+        .from(operationLog)
+        .where(eq(operationLog.type, 'device_step'))
+        .limit(batchSize)
+    );
   } catch (err) {
     console.warn('[syncQueue] Error reading device steps from operationLog:', err);
     return { syncedCount: 0, failedCount: 0 };
@@ -85,7 +89,9 @@ export async function drainDeviceStepSyncQueue(
         // event). Delete + count as failed, never abort the batch.
         console.warn('[syncQueue] Quarantining device-step op with corrupt payload:', op.id);
         try {
-          await db.delete(operationLog).where(eq(operationLog.id, op.id));
+          await instrumentWrite('syncQueue.quarantine', () =>
+            db.delete(operationLog).where(eq(operationLog.id, op.id))
+          );
         } catch (deleteErr) {
           console.warn('[syncQueue] Failed to quarantine corrupt op:', op.id, deleteErr);
         }
@@ -121,15 +127,19 @@ export async function drainDeviceStepSyncQueue(
     };
 
     try {
-      const response = await fetch(`${apiUrl}/api/sync/device-steps`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
+      const response = await fetchWithTimeout(
+        `${apiUrl}/api/sync/device-steps`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-      });
+        15000
+      );
 
       if (!response.ok) {
         throw new Error(`Sync request failed with status ${response.status}`);
@@ -139,7 +149,9 @@ export async function drainDeviceStepSyncQueue(
       const acceptedIds: string[] = resData.accepted || [];
 
       if (acceptedIds.length > 0) {
-        await db.delete(operationLog).where(inArray(operationLog.id, acceptedIds));
+        await instrumentWrite('syncQueue.deleteAccepted', () =>
+          db.delete(operationLog).where(inArray(operationLog.id, acceptedIds))
+        );
         totalSynced += acceptedIds.length;
       }
 

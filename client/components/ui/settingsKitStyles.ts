@@ -8,7 +8,20 @@
  */
 import { StyleSheet } from 'react-native';
 import { DEFAULT_ELEVATION, edgeLight } from '../../utils/elevation';
-import { ASTRYX_RADII, ASTRYX_SPACING } from '../../utils/theme';
+import { ASTRYX_RADII, ASTRYX_SPACING, getStatusTones, hexToRgba } from '../../utils/theme';
+
+export function getDangerButtonStyles(dark: boolean) {
+  const { danger } = getStatusTones(dark);
+  return {
+    container: {
+      backgroundColor: danger.bg,
+      borderColor: hexToRgba(danger.fg, 0.35),
+    },
+    text: {
+      color: danger.fg,
+    },
+  };
+}
 
 // VELA "Flair" design language: soft tonal surfaces, oversized rounded shapes,
 // full-radius pills and buttons, gentle elevation instead of glass-dark fills.
@@ -66,7 +79,7 @@ export const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
-    elevation: 1,
+    elevation: DEFAULT_ELEVATION.e1.elevation,
   },
   sectionTitle: {
     fontWeight: '800',
@@ -145,8 +158,8 @@ export const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   danger: {
-    backgroundColor: 'rgba(217, 72, 43, 0.1)',
-    borderColor: 'rgba(217, 72, 43, 0.3)',
+    backgroundColor: '#B91C1C',
+    borderColor: '#991B1B',
     borderWidth: 1,
     borderRadius: 999,
     paddingVertical: 14,
@@ -156,7 +169,7 @@ export const styles = StyleSheet.create({
     minHeight: 48,
   },
   dangerText: {
-    color: '#B8381F',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
     letterSpacing: 0.2,
@@ -169,5 +182,39 @@ export const styles = StyleSheet.create({
     borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+    minHeight: 44,
+  },
+  toggleTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  toggleTitle: {
+    fontWeight: '600',
+  },
+  toggleSub: {
+    lineHeight: 17,
+  },
+  statRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  statLabel: {
+    flexShrink: 1,
+  },
+  metricValue: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
   },
 });

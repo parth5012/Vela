@@ -4,6 +4,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useConfigStore } from '../../store/useConfigStore';
 import type { ConnectionMode } from '../../types/connection';
+import { useOfflineStore } from '../../store/useOfflineStore';
+import { formatDurationMs } from '../../utils/metricsFormat';
 import { useBrowserStore } from '../../store/useBrowserStore';
 import { syncHistoryWithBackend } from '../../utils/history';
 import { BACKEND_HEALTH_TIMEOUT_MS } from '../../utils/healthProbe';
@@ -41,6 +43,7 @@ export default function ConnectionScreen() {
   const apiUrl = useConfigStore((s) => s.apiUrl);
   const apiKey = useConfigStore((s) => s.apiKey);
   const setConfig = useConfigStore((s) => s.setConfig);
+  const lastHealthProbe = useOfflineStore((s) => s.lastHealthProbe);
   const { colors, sizes, aurora } = useAurora();
 
   const [syncStatus, setSyncStatus] = useState<StandaloneSyncStatus>({
@@ -301,6 +304,28 @@ export default function ConnectionScreen() {
           loading={isTesting}
           disabled={isTesting}
         />
+
+        {lastHealthProbe ? (
+          <Text
+            style={{
+              color: colors.textMuted,
+              fontSize: sizes.sub,
+              textAlign: 'center',
+              marginTop: 8,
+              fontVariant: ['tabular-nums'],
+            }}
+          >
+            {`Last health probe: ${lastHealthProbe.ok ? 'Reachable' : 'Unreachable'} (${formatDurationMs(lastHealthProbe.latencyMs)})`}
+          </Text>
+        ) : null}
+
+        <View style={{ marginTop: 10 }}>
+          <SecondaryButton
+            label="Performance & Diagnostics"
+            accessibilityLabel="Open Performance and Diagnostics"
+            onPress={() => router.push('/settings/performance' as never)}
+          />
+        </View>
 
         {apiUrl && apiKey ? (
           <View style={{ marginTop: 12 }}>

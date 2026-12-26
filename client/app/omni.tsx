@@ -12,6 +12,8 @@ import {
 import { useRouter } from 'expo-router';
 import { useConfigStore } from '../store/useConfigStore';
 import { THEME_COLORS, FONT_SIZES, ACCENT_COLORS, getAurora } from '../utils/theme';
+import { DURATIONS, EASING } from '../utils/motion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { OmniStreamController } from '../utils/omniStream';
 
 export default function OmniLiveSessionScreen() {
@@ -33,26 +35,32 @@ export default function OmniLiveSessionScreen() {
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const controllerRef = useRef<OmniStreamController | null>(null);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    // Pulse animation for active session
+    if (reducedMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1.25,
-          duration: 900,
+          duration: DURATIONS.transition,
+          easing: EASING.out,
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 900,
+          duration: DURATIONS.transition,
+          easing: EASING.out,
           useNativeDriver: true,
         }),
       ])
     );
     pulse.start();
     return () => pulse.stop();
-  }, [pulseAnim]);
+  }, [pulseAnim, reducedMotion]);
 
   useEffect(() => {
     const controller = new OmniStreamController();
@@ -84,7 +92,7 @@ export default function OmniLiveSessionScreen() {
         setStatus('error');
       }),
       controller.on('close', () => {
-        setStatus('disconnected');
+        setStatus((prev) => (prev === 'error' ? 'error' : 'disconnected'));
       }),
     ];
 

@@ -34,7 +34,7 @@ from fastapi import (
     responses,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google_auth_oauthlib.flow import Flow
 from httpx import HTTPStatusError
@@ -363,7 +363,7 @@ def list_threads():
         with get_db_session() as session:
             client = DBClient(session)
             threads = client.get_client_conversations()
-            return [
+            return JSONResponse([
                 {
                     "id": t.id,
                     "title": t.title or "New Chat",
@@ -373,7 +373,7 @@ def list_threads():
                     "updated_at": t.updated_at.isoformat()
                 }
                 for t in threads
-            ]
+            ])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -450,11 +450,13 @@ def list_plugins(refresh: bool = Query(False)):
         with get_db_session() as session:
             starters = list_installed_starters(session)
             persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
-    return {
-        "source": persona_catalog["source"],
-        "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
-        "starters": starters,
-    }
+    return JSONResponse(
+        content={
+            "source": persona_catalog["source"],
+            "plugins": [*starter_catalog.as_dicts(), *persona_catalog["plugins"]],
+            "starters": starters,
+        }
+    )
 
 
 @app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
@@ -573,7 +575,7 @@ def get_thread_history(
                     "content": exp.agent_response,
                     "created_at": exp.created_at.isoformat()
                 })
-            return messages
+            return JSONResponse(messages)
     except HTTPException:
         raise
     except Exception as e:
@@ -2448,104 +2450,185 @@ class SyncPushPayload(BaseModel):
     operations: list[SyncOperation] = Field(default_factory=list)
 
 
-@app.post("/api/sync/push", dependencies=[Depends(verify_api_key)])
-def sync_push(payload: SyncPushPayload):
-    accepted = []
-    rejected = []
-    latest_ulid = None
+def _load_sync_maps(
+    session, message_ops: list[SyncOperation]
+) -> tuple[dict[str, Conversation], dict[str, SyncMessage]]:
+    conv_ids = {op.conversation_id for op in message_ops}
+    op_ids = [op.id for op in message_ops]
+    conv_by_id: dict[str, Conversation] = {}
+    msg_by_id: dict[str, SyncMessage] = {}
+    if conv_ids:
+        conv_by_id = {
+            c.id: c
+            for c in session.query(Conversation).filter(Conversation.id.in_(conv_ids)).all()
+        }
+    for start in range(0, len(op_ids), 500):
+        batch = op_ids[start:start + 500]
+        msg_by_id.update({
+            m.id: m
+            for m in session.query(SyncMessage).filter(SyncMessage.id.in_(batch)).all()
+        })
+    return conv_by_id, msg_by_id
 
-    with get_db_session() as session:
-        client = DBClient(session)
-        message_ops = [op for op in payload.operations if op.type == "message"]
-        conv_ids = {op.conversation_id for op in message_ops}
-        op_ids = [op.id for op in message_ops]
-        conv_by_id = {}
-        msg_by_id = {}
-        if conv_ids:
-            conv_by_id = {
-                c.id: c
-                for c in session.query(Conversation).filter(Conversation.id.in_(conv_ids)).all()
-            }
-        for start in range(0, len(op_ids), 500):
-            batch = op_ids[start:start + 500]
-            msg_by_id.update({
-                m.id: m
-                for m in session.query(SyncMessage).filter(SyncMessage.id.in_(batch)).all()
-            })
-        for op in payload.operations:
+
+def _apply_sync_message_op(
+    session,
+    op: SyncOperation,
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[bool, Conversation | None, SyncMessage | None]:
+    if not op.conversation_id:
+        return False, None, None
+    conv = conv_by_id.get(op.conversation_id)
+    if conv is not None and conv.source != "android_client":
+        return False, None, None
+
+    existing = msg_by_id.get(op.id)
+    if existing and existing.conversation_id != op.conversation_id:
+        # Global PK collision: the caller's ID already belongs
+        # to another conversation — reject, never overwrite
+        # or misattribute it (coderabbit #260).
+        return False, None, None
+
+    created_conv = None
+    if conv is None:
+        # Auto-create the conversation for local-first offline sync:
+        # a thread created entirely on the device has no backend
+        # counterpart until its first flush.
+        created_conv = Conversation(
+            id=op.conversation_id or str(uuid.uuid4()),
+            title="Synced Conversation",
+            agent="personal assistant",
+            source="android_client",
+        )
+        session.add(created_conv)
+
+    created_msg = None
+    if not existing:
+        created_at = op.payload.get("created_at")
+        if created_at is None:
+            created_at = int(time.time() * 1000)
+        created_msg = SyncMessage(
+            id=op.id,
+            conversation_id=op.conversation_id,
+            role=op.payload.get("role", ""),
+            content=op.payload.get("content", ""),
+            provider=op.payload.get("provider", ""),
+            created_at=int(created_at),
+        )
+        session.add(created_msg)
+    else:
+        for field in ("content", "role", "provider"):
+            if field in op.payload and op.payload[field] is not None:
+                setattr(existing, field, op.payload[field])
+    return True, created_conv, created_msg
+
+
+def _sync_push_batch(
+    session,
+    operations: list[SyncOperation],
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[list[str], list[str], str | None]:
+    accepted: list[str] = []
+    rejected: list[str] = []
+    latest_ulid: str | None = None
+    batch_convs = dict(conv_by_id)
+    batch_msgs = dict(msg_by_id)
+
+    with session.begin_nested():
+        for op in operations:
             if op.type != "message":
                 rejected.append(op.id)
                 continue
-
-            try:
-                # Per-item SAVEPOINT (wayfinder T4, issue #252): a poison op
-                # rolls back to here without discarding the rest of the batch,
-                # and the client can retry just the rejected ids idempotently.
-                # This is a SAVEPOINT, not a commit — the outer get_db_session
-                # still owns the single final commit (T3 rule, issue #251).
-                with session.begin_nested():
-                    conv = conv_by_id.get(op.conversation_id)
-                    if not conv:
-                        # Auto-create the conversation for local-first offline sync:
-                        # a thread created entirely on the device has no backend
-                        # counterpart until its first flush.
-                        conv = client.create_client_conversation(
-                            title="Synced Conversation",
-                            agent="personal assistant",
-                            conversation_id=op.conversation_id,
-                            source="android_client"
-                        )
-                        conv_by_id[conv.id] = conv
-                    if conv.source != "android_client":
-                        op_ok = False
-                    else:
-                        existing = msg_by_id.get(op.id)
-                        if existing and existing.conversation_id != op.conversation_id:
-                            # Global PK collision: the caller's ID already belongs
-                            # to another conversation — reject, never overwrite
-                            # or misattribute it (coderabbit #260).
-                            op_ok = False
-                        else:
-                            if not existing:
-                                role = op.payload.get("role", "")
-                                content = op.payload.get("content", "")
-                                provider = op.payload.get("provider", "")
-                                created_at = op.payload.get("created_at")
-
-                                if created_at is None:
-                                    created_at = int(time.time() * 1000)
-
-                                new_msg = SyncMessage(
-                                    id=op.id,
-                                    conversation_id=op.conversation_id,
-                                    role=role,
-                                    content=content,
-                                    provider=provider,
-                                    created_at=int(created_at)
-                                )
-                                session.add(new_msg)
-                                msg_by_id[op.id] = new_msg
-                            else:
-                                if "content" in op.payload and op.payload["content"] is not None:
-                                    existing.content = op.payload["content"]
-                                if "role" in op.payload and op.payload["role"] is not None:
-                                    existing.role = op.payload["role"]
-                                if "provider" in op.payload and op.payload["provider"] is not None:
-                                    existing.provider = op.payload["provider"]
-                            session.flush()
-                            op_ok = True
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.error("sync_push rejected poisoned op", op_id=op.id, error=str(e))
+            op_ok, created_conv, created_msg = _apply_sync_message_op(
+                session, op, batch_convs, batch_msgs
+            )
+            if not op_ok:
                 rejected.append(op.id)
                 continue
+            if created_conv is not None:
+                batch_convs[created_conv.id] = created_conv
+            if created_msg is not None:
+                batch_msgs[op.id] = created_msg
+            accepted.append(op.id)
+            latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
+        session.flush()
 
-            if op_ok:
-                accepted.append(op.id)
-                latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
-            else:
-                rejected.append(op.id)
+    return accepted, rejected, latest_ulid
+
+
+def _sync_push_per_item(
+    session,
+    operations: list[SyncOperation],
+    conv_by_id: dict[str, Conversation],
+    msg_by_id: dict[str, SyncMessage],
+) -> tuple[list[str], list[str], str | None]:
+    accepted: list[str] = []
+    rejected: list[str] = []
+    latest_ulid: str | None = None
+
+    for op in operations:
+        if op.type != "message":
+            rejected.append(op.id)
+            continue
+        try:
+            # Per-item SAVEPOINT (wayfinder T4, issue #252): a poison op
+            # rolls back to here without discarding the rest of the batch,
+            # and the client can retry just the rejected ids idempotently.
+            # This is a SAVEPOINT, not a commit — the outer get_db_session
+            # still owns the single final commit (T3 rule, issue #251).
+            with session.begin_nested():
+                op_ok, created_conv, created_msg = _apply_sync_message_op(
+                    session, op, conv_by_id, msg_by_id
+                )
+                if op_ok:
+                    session.flush()
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001 - isolate any poison op without dropping siblings
+            logger.error("sync_push rejected poisoned op", op_id=op.id, error=str(e))
+            rejected.append(op.id)
+            continue
+
+        if op_ok:
+            if created_conv is not None:
+                conv_by_id[created_conv.id] = created_conv
+            if created_msg is not None:
+                msg_by_id[op.id] = created_msg
+            accepted.append(op.id)
+            latest_ulid = max(latest_ulid, op.id) if latest_ulid else op.id
+        else:
+            rejected.append(op.id)
+
+    return accepted, rejected, latest_ulid
+
+
+@app.post("/api/sync/push", dependencies=[Depends(verify_api_key)])
+def sync_push(payload: SyncPushPayload):
+    with get_db_session() as session:
+        message_ops = [op for op in payload.operations if op.type == "message"]
+        if not message_ops:
+            return {
+                "accepted": [],
+                "rejected": [op.id for op in payload.operations],
+                "server_cursor": None,
+            }
+        conv_by_id, msg_by_id = _load_sync_maps(session, message_ops)
+        try:
+            accepted, rejected, latest_ulid = _sync_push_batch(
+                session, payload.operations, conv_by_id, msg_by_id
+            )
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001 - fall back to per-item savepoints on any batch error
+            logger.warning("sync_push batch failed, falling back to per-item savepoints", error=str(e))
+            # Re-load maps after savepoint rollback so fallback never sees
+            # expired/rolled-back instances from the aborted batch attempt.
+            conv_by_id, msg_by_id = _load_sync_maps(session, message_ops)
+            accepted, rejected, latest_ulid = _sync_push_per_item(
+                session, payload.operations, conv_by_id, msg_by_id
+            )
 
     return {
         "accepted": accepted,
@@ -2564,11 +2647,11 @@ def sync_pull(
         android_conv_ids = [c.id for c in android_convs]
 
         if not android_conv_ids:
-            return {
+            return JSONResponse({
                 "operations": [],
                 "cursor": cursor,
                 "has_more": False
-            }
+            })
 
         query = session.query(SyncMessage).filter(
             SyncMessage.conversation_id.in_(android_conv_ids),
@@ -2600,11 +2683,11 @@ def sync_pull(
                 }
             })
 
-    return {
+    return JSONResponse({
         "operations": operations,
         "cursor": latest_ulid,
         "has_more": has_more
-    }
+    })
 
 class TaskRunPayload(BaseModel):
     task_id: str

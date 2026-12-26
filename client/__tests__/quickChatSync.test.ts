@@ -46,6 +46,8 @@ jest.mock('../utils/localLlm', () => ({
   get isLocalModelLoaded() {
     return localLlmMockState.isLocalModelLoaded;
   },
+  isUsingMockFallback: jest.fn(() => false),
+  getLoadedModelName: jest.fn(() => null),
   initializeLocalModel: (throwOnFallback?: boolean, modelNameOverride?: string) =>
     mockInitializeLocalModel(throwOnFallback, modelNameOverride),
   streamLocalLlmResponse: (prompt: string, onToken?: (token: string) => void, signal?: AbortSignal) =>

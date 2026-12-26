@@ -7,9 +7,12 @@ import {
   classifyEndpoint,
   instrumentFetch,
   flushDailySummary,
+  getNetworkSummary,
   countMetricName,
   durationMetricName,
   errorsMetricName,
+  statusMetricName,
+  NET_DAILY_SUMMARY_METRIC,
 } from '../utils/networkMetrics';
 
 interface PerfHarness {
@@ -125,12 +128,52 @@ describe('instrumentFetch', () => {
     expect(snap.counters[countMetricName('tasks')]).toBe(1);
     expect(snap.counters[countMetricName('messages')]).toBe(1);
   });
+
+  it('records status_2xx, status_3xx, status_4xx, status_5xx counters', async () => {
+    harness.set([0, 1, 0, 1, 0, 1, 0, 1]);
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200 })
+      .mockResolvedValueOnce({ ok: false, status: 302 })
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({ ok: false, status: 503 });
+    const f = instrumentFetch(fetchImpl as any);
+
+    await f('https://x/health');
+    await f('https://x/threads');
+    await f('https://x/messages');
+    await f('https://x/sync');
+
+    const snap = snapshot();
+    expect(snap.counters[statusMetricName('health', '2xx')]).toBe(1);
+    expect(snap.counters[statusMetricName('threads', '3xx')]).toBe(1);
+    expect(snap.counters[statusMetricName('messages', '4xx')]).toBe(1);
+    expect(snap.counters[statusMetricName('sync', '5xx')]).toBe(1);
+  });
 });
 
-describe('flushDailySummary', () => {
+describe('getNetworkSummary & flushDailySummary', () => {
+  it('getNetworkSummary aggregates without mutating net.daily_summary', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200 })
+      .mockResolvedValueOnce({ ok: false, status: 500 });
+    const f = instrumentFetch(fetchImpl as any);
+    await f('https://x/health');
+    await f('https://x/sync/push');
+
+    const summary = getNetworkSummary();
+    expect(summary.totalRequests).toBe(2);
+    expect(summary.totalErrors).toBe(1);
+    expect(summary.endpoints.health).toEqual({ count: 1, errors: 0 });
+    expect(summary.endpoints.sync).toEqual({ count: 1, errors: 1 });
+    expect(snapshot().counters[NET_DAILY_SUMMARY_METRIC]).toBeUndefined();
+  });
+
   it('aggregates and returns summary', () => {
     const summary = flushDailySummary();
     expect(summary.totalRequests).toBe(0);
     expect(summary.endpoints).toBeDefined();
+    expect(snapshot().counters[NET_DAILY_SUMMARY_METRIC]).toBe(0);
   });
 });

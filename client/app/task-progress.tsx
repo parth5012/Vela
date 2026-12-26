@@ -13,6 +13,7 @@
  */
 import React, { useEffect, useState, useCallback } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -29,6 +30,8 @@ import {
   resumeForegroundTask,
 } from '../utils/foregroundTaskRunner';
 import { AuroraScreen, Card, PrimaryButton, useAurora } from '../components/ui/settingsKit';
+import { nowMs } from '../utils/monotonicClock';
+import { formatDurationMs } from '../utils/metricsFormat';
 
 type LoadState = 'loading' | 'empty' | 'active' | 'error';
 
@@ -81,6 +84,7 @@ export default function TaskProgressScreen() {
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
 
   const loadExecution = useCallback(async () => {
     setLoadState('loading');
@@ -222,6 +226,59 @@ export default function TaskProgressScreen() {
     loadExecution();
   }, [loadExecution, retryKey]);
 
+  const startedAtEpoch = typeof execution?.started_at === 'number' ? execution.started_at : null;
+  const completedAtEpoch = typeof execution?.completed_at === 'number' ? execution.completed_at : null;
+  const isActiveRun =
+    loadState === 'active' &&
+    startedAtEpoch !== null &&
+    completedAtEpoch === null &&
+    !isCancelled &&
+    !isPaused;
+
+  useEffect(() => {
+    if (startedAtEpoch === null) {
+      setElapsedMs(null);
+      return;
+    }
+    if (completedAtEpoch !== null) {
+      setElapsedMs(Math.max(0, completedAtEpoch - startedAtEpoch));
+      return;
+    }
+    const baseEpoch = new Date().getTime();
+    const baseMonotonic = nowMs();
+    const initialElapsed = Math.max(0, baseEpoch - startedAtEpoch);
+    const computeElapsed = () => Math.max(0, initialElapsed + (nowMs() - baseMonotonic));
+    setElapsedMs(computeElapsed());
+    if (!isActiveRun) {
+      return;
+    }
+    let timerId: ReturnType<typeof setInterval> | null = null;
+    const stopTimer = () => {
+      if (timerId !== null) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+    };
+    const syncTimer = () => {
+      if (AppState.currentState !== 'active') {
+        stopTimer();
+        return;
+      }
+      setElapsedMs(computeElapsed());
+      if (timerId === null) {
+        timerId = setInterval(() => {
+          setElapsedMs(computeElapsed());
+        }, 1000);
+      }
+    };
+    syncTimer();
+    const sub = AppState.addEventListener('change', syncTimer);
+    return () => {
+      stopTimer();
+      sub?.remove?.();
+    };
+  }, [startedAtEpoch, completedAtEpoch, isActiveRun]);
+
   // Also react to store updates for live progress (poll via store subscription already via Zustand)
   // No extra polling needed; store changes trigger re-render
 
@@ -332,7 +389,17 @@ export default function TaskProgressScreen() {
         <View style={[styles.progressBg, { backgroundColor: 'rgba(0,0,0,0.25)', borderColor: colors.glassBorder }]}>
           <View style={[styles.progressFill, { width: `${progressPct}%`, backgroundColor: aurora.acc1 }]} />
         </View>
-        <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, textAlign: 'right' }}>{progressPct}%</Text>
+        <View style={styles.elapsedRow}>
+          <Text style={{ color: colors.textMuted, fontSize: Math.max(10, sizes.sub - 1) }}>
+            {`Elapsed: `}
+            <Text style={[styles.elapsedValue, { color: colors.text, fontSize: Math.max(10, sizes.sub - 1) }]}>
+              {formatDurationMs(elapsedMs)}
+            </Text>
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: Math.max(10, sizes.sub - 1), textAlign: 'right' }}>
+            {progressPct}%
+          </Text>
+        </View>
       </Card>
 
       {/* Steps list */}
@@ -490,5 +557,15 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 15,
     fontWeight: '700',
+  },
+  elapsedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  elapsedValue: {
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
 });

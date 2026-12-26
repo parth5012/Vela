@@ -1,6 +1,11 @@
 import { Alert, Platform } from 'react-native';
 
-export function confirmDestructive(title: string, message: string, onConfirm: () => void): void {
+export function confirmDestructive(
+  title: string,
+  message: string,
+  onConfirm: () => void,
+  confirmLabel = 'Remove'
+): void {
   if (Platform.OS === 'web') {
     const confirmed =
       typeof window !== 'undefined' && typeof window.confirm === 'function'
@@ -11,6 +16,6 @@ export function confirmDestructive(title: string, message: string, onConfirm: ()
   }
   Alert.alert(title, message, [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: onConfirm },
+    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
   ]);
 }

@@ -663,7 +663,7 @@ describe('useConfigStore', () => {
         const snapshotAfterFailure = await AsyncStorage.getItem('vela-config-storage');
         expect(snapshotAfterFailure).toBeTruthy();
         const parsedAfterFailure = JSON.parse(snapshotAfterFailure!);
-        expect(parsedAfterFailure.version).toBe(12);
+        expect(parsedAfterFailure.version).toBe(13);
         expect(parsedAfterFailure.state._v11ReconcileOnboarding).toBe(true);
 
         // Simulate a cold app restart: clear in-memory state while keeping the persisted v11 snapshot
@@ -798,6 +798,40 @@ describe('useConfigStore', () => {
       const migrate = (useConfigStore as any).persist.getOptions().migrate;
       const migratedD1 = migrate({ localModelName: 'Liquid LFM-D1 (GGUF)' }, 11);
       expect(migratedD1.localModelName).toBe('DeepSeek-R1 1.5B (GGUF)');
+    });
+
+    it('migrates v12 -> v13 with default performance UI preferences (chip off, HUD off, basic detail)', async () => {
+      await AsyncStorage.setItem(
+        'vela-config-storage',
+        JSON.stringify({
+          state: {
+            connectionMode: 'server',
+            apiUrl: 'https://api.vela.local',
+            apiKey: 'secret',
+            showMessagePerfChip: undefined,
+            perfHudMode: 'invalid-mode',
+            perfDetailLevel: 'invalid-level',
+          },
+          version: 12,
+        })
+      );
+      await useConfigStore.persist.rehydrate();
+      const state = useConfigStore.getState();
+      expect(state.showMessagePerfChip).toBe(false);
+      expect(state.perfHudMode).toBe('off');
+      expect(state.perfDetailLevel).toBe('basic');
+
+      state.setShowMessagePerfChip(true);
+      state.setPerfHudMode('compact');
+      state.setPerfDetailLevel('detailed');
+      expect(useConfigStore.getState().showMessagePerfChip).toBe(true);
+      expect(useConfigStore.getState().perfHudMode).toBe('compact');
+      expect(useConfigStore.getState().perfDetailLevel).toBe('detailed');
+
+      state.clearConfig();
+      expect(useConfigStore.getState().showMessagePerfChip).toBe(false);
+      expect(useConfigStore.getState().perfHudMode).toBe('off');
+      expect(useConfigStore.getState().perfDetailLevel).toBe('basic');
     });
   });
 });

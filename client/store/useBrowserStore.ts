@@ -3,6 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
 import { useConfigStore } from './useConfigStore';
+import { record } from '../utils/metrics';
+import { METRIC_NAMES } from '../utils/metricsCatalog';
+import { nowMs } from '../utils/monotonicClock';
 
 // --- Types ---
 
@@ -129,21 +132,29 @@ const buildDomExtractionScript = (): string => `
   })();
 `;
 
-const buildClickScript = (target: string): string => `
+const buildTargetLookupScript = (target: string): string => {
+  const escapedTarget = JSON.stringify(target);
+  return `
+      var target = ${escapedTarget};
+      var el;
+      if (target.startsWith("@e")) {
+        var velaId = target.substring(1);
+        el = document.querySelector('[data-vela-id=' + JSON.stringify(velaId) + ']');
+      } else {
+        el = document.querySelector(target);
+      }
+  `;
+};
+
+export const buildClickScript = (target: string): string => `
   (function(){
     try {
-      var el;
-      if ("${target}".startsWith("@e")) {
-        var velaId = "${target}".substring(1);
-        el = document.querySelector('[data-vela-id="' + velaId + '"]');
-      } else {
-        el = document.querySelector("${target}");
-      }
+      ${buildTargetLookupScript(target)}
       if (el) {
         el.click();
-        window.ReactNativeWebView.postMessage(JSON.stringify({type: 'click_success', data: 'Successfully clicked element: "${target}"'}));
+        window.ReactNativeWebView.postMessage(JSON.stringify({type: 'click_success', data: 'Successfully clicked element: "' + target + '"'}));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: 'Element not found: "${target}"'}));
+        window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: 'Element not found: "' + target + '"'}));
       }
     } catch(e) {
       window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: e.message}));
@@ -151,26 +162,20 @@ const buildClickScript = (target: string): string => `
   })();
 `;
 
-const buildFillScript = (target: string, value: string): string => {
+export const buildFillScript = (target: string, value: string): string => {
   const escaped = JSON.stringify(value);
   return `
     (function(){
       try {
-        var el;
-        if ("${target}".startsWith("@e")) {
-          var velaId = "${target}".substring(1);
-          el = document.querySelector('[data-vela-id="' + velaId + '"]');
-        } else {
-          el = document.querySelector("${target}");
-        }
+        ${buildTargetLookupScript(target)}
         if (el) {
           el.focus();
           el.value = ${escaped};
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
-          window.ReactNativeWebView.postMessage(JSON.stringify({type: 'fill_success', data: 'Successfully filled element: "${target}"'}));
+          window.ReactNativeWebView.postMessage(JSON.stringify({type: 'fill_success', data: 'Successfully filled element: "' + target + '"'}));
         } else {
-          window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: 'Element not found: "${target}"'}));
+          window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: 'Element not found: "' + target + '"'}));
         }
       } catch(e) {
         window.ReactNativeWebView.postMessage(JSON.stringify({type: 'error', data: e.message}));
@@ -181,13 +186,16 @@ const buildFillScript = (target: string, value: string): string => {
 
 // --- Backend communication ---
 
+export const normalizeNavigationUrl = (rawUrl: string): string => {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^about:blank$/i.test(trimmed)) return 'about:blank';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+};
+
 const normalizeUrl = (rawUrl: string): string => {
-  let formatted = (rawUrl || '').trim();
-  if (!formatted) return '';
-  if (!/^https?:\/\//i.test(formatted)) {
-    formatted = 'https://' + formatted;
-  }
-  return formatted.replace(/\/+$/, '');
+  const normalized = normalizeNavigationUrl(rawUrl);
+  return normalized ? normalized.replace(/\/+$/, '') : '';
 };
 
 const sendResponse = async (conversationId: string, status: string, result: string): Promise<void> => {
@@ -234,11 +242,12 @@ const sendResponse = async (conversationId: string, status: string, result: stri
 
 // --- Execute action (after approval or auto) ---
 
+let browserLoadStartedAt: number | null = null;
+
 const executeAction = (input: WebviewAction): void => {
   const store = useBrowserStore.getState();
 
   if (input.action === 'navigate' && input.value) {
-    store.setLoading(true);
     store.navigate(input.value);
     useBrowserStore.setState({
       pendingAction: { ...input },
@@ -282,11 +291,10 @@ export const useBrowserStore = create<BrowserState>()(
       cookieSyncDomains: [] as string[],
 
       navigate: (url) => {
-        let formatted = url.trim();
-        if (!/^https?:\/\//i.test(formatted)) {
-          formatted = 'https://' + formatted;
-        }
-        set({ currentUrl: formatted, isLoading: true });
+        const formatted = normalizeNavigationUrl(url);
+        if (!formatted) return;
+        browserLoadStartedAt = formatted !== 'about:blank' ? nowMs() : null;
+        set({ currentUrl: formatted, isLoading: formatted !== 'about:blank' });
       },
 
       setVisible: (visible) => set({ isVisible: visible }),
@@ -326,7 +334,13 @@ export const useBrowserStore = create<BrowserState>()(
         const { pendingApproval } = get();
         if (!pendingApproval) return;
         set({ pendingApproval: null, aiStatus: null });
-        sendResponse(pendingApproval.action.conversation_id, 'denied_by_user', 'User denied the action');
+        sendResponse(
+          pendingApproval.action.conversation_id,
+          'denied_by_user',
+          'User denied the action'
+        ).catch((err) => {
+          console.warn('Webview deny response failed:', err);
+        });
       },
 
       clearPendingAction: () => set({ pendingAction: null, aiStatus: null }),
@@ -352,7 +366,50 @@ export const useBrowserStore = create<BrowserState>()(
 
 // --- WebView event handlers (called from _layout.tsx) ---
 
+const extractLoadStartUrl = (
+  urlOrEvent?: string | { nativeEvent?: { url?: string } }
+): string => {
+  if (typeof urlOrEvent === 'string') {
+    return normalizeNavigationUrl(urlOrEvent);
+  }
+  const eventUrl = urlOrEvent?.nativeEvent?.url;
+  if (typeof eventUrl === 'string') {
+    return normalizeNavigationUrl(eventUrl);
+  }
+  return normalizeNavigationUrl(useBrowserStore.getState().currentUrl);
+};
+
+export const handleWebViewLoadStart = (
+  urlOrEvent?: string | { nativeEvent?: { url?: string } }
+): void => {
+  const targetUrl = extractLoadStartUrl(urlOrEvent);
+  if (targetUrl && targetUrl !== 'about:blank') {
+    browserLoadStartedAt = nowMs();
+  }
+};
+
+export const handleWebViewLoadError = (): void => {
+  browserLoadStartedAt = null;
+  const { pendingAction } = useBrowserStore.getState();
+  if (pendingAction?.action === 'navigate') {
+    sendResponse(
+      pendingAction.conversation_id,
+      'error',
+      `Failed to load URL: ${pendingAction.value}`
+    ).catch((err) => {
+      console.warn('Webview load error response failed:', err);
+    });
+    useBrowserStore.setState({ isLoading: false, pendingAction: null, aiStatus: null });
+    return;
+  }
+  useBrowserStore.setState({ isLoading: false });
+};
+
 export const handleWebViewLoadEnd = (): void => {
+  if (browserLoadStartedAt !== null) {
+    record(METRIC_NAMES.BROWSER_PAGE_LOAD_MS, Math.max(0, nowMs() - browserLoadStartedAt));
+    browserLoadStartedAt = null;
+  }
   const { pendingAction } = useBrowserStore.getState();
   useBrowserStore.setState({ isLoading: false });
 
@@ -361,31 +418,47 @@ export const handleWebViewLoadEnd = (): void => {
       pendingAction.conversation_id,
       'success',
       `Successfully loaded URL: ${pendingAction.value}`
-    );
+    ).catch((err) => {
+      console.warn('Webview load end response failed:', err);
+    });
     useBrowserStore.setState({ pendingAction: null, aiStatus: null });
   }
 };
 
-export const handleWebViewMessage = (event: any): void => {
+export const handleWebViewMessage = (event: { nativeEvent?: { data?: string } }): void => {
   const { pendingAction } = useBrowserStore.getState();
   try {
-    const response = JSON.parse(event.nativeEvent.data);
+    const rawData = event?.nativeEvent?.data;
+    if (typeof rawData !== 'string') {
+      throw new Error('Missing webview event payload');
+    }
+    const response = JSON.parse(rawData) as { type?: string; data?: unknown };
     if (!pendingAction) return;
 
-    if (response.type === 'dom_extracted') {
-      sendResponse(pendingAction.conversation_id, 'success', JSON.stringify(response.data));
-      useBrowserStore.setState({ pendingAction: null, aiStatus: null });
-    } else if (response.type === 'click_success' || response.type === 'fill_success') {
-      sendResponse(pendingAction.conversation_id, 'success', response.data);
+    const payload = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
+    if (
+      response.type === 'dom_extracted' ||
+      response.type === 'click_success' ||
+      response.type === 'fill_success'
+    ) {
+      sendResponse(pendingAction.conversation_id, 'success', payload).catch((err) => {
+        console.warn('Webview message response failed:', err);
+      });
       useBrowserStore.setState({ pendingAction: null, aiStatus: null });
     } else if (response.type === 'error') {
-      sendResponse(pendingAction.conversation_id, 'error', response.data);
+      sendResponse(pendingAction.conversation_id, 'error', payload).catch((err) => {
+        console.warn('Webview message error response failed:', err);
+      });
       useBrowserStore.setState({ pendingAction: null, aiStatus: null });
     }
   } catch (e) {
     console.error('Failed to parse webview message:', e);
     if (pendingAction) {
-      sendResponse(pendingAction.conversation_id, 'error', 'Invalid response from webview');
+      sendResponse(pendingAction.conversation_id, 'error', 'Invalid response from webview').catch(
+        (err) => {
+          console.warn('Webview invalid response error failed:', err);
+        }
+      );
       useBrowserStore.setState({ pendingAction: null, aiStatus: null });
     }
   }
