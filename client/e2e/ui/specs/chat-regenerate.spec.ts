@@ -6,6 +6,7 @@ import {
   COMPOSER,
   scriptBackend,
   backendState,
+  chatState,
   waitForControlHook,
   waitForIdle,
   transcriptOf,
@@ -32,6 +33,16 @@ test.describe('Chat regenerate', () => {
     await expect(page.getByText('Message Options').first()).toBeVisible();
     await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).click();
 
+    await expect
+      .poll(async () => (await backendState(request)).remaining_turns, { timeout: 30_000 })
+      .toBe(0);
+    await expect
+      .poll(async () => {
+        const s = await chatState(page);
+        if (s.streaming) return [];
+        return s.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+      }, { timeout: 30_000 })
+      .toContain('Second reply.');
     const idle2 = await waitForIdle(page);
     const assistantTexts = idle2.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
     expect(assistantTexts).toContain('Second reply.');
