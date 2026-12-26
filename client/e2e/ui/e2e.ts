@@ -12,10 +12,24 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import type { ChatTurnMetrics } from '../../utils/chatTurnMetrics';
 import type { E2EMetricsState } from '../types';
 
+export const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT || 8123);
 export const BACKEND_URL =
-  process.env.E2E_BACKEND_URL ||
-  `http://127.0.0.1:${process.env.E2E_BACKEND_PORT || '8123'}`;
+  process.env.E2E_BACKEND_URL || `http://127.0.0.1:${BACKEND_PORT}`;
 export const BACKEND_API_KEY = 'test-api-key';
+
+/**
+ * App URL that seeds the chat fixture and points the client at this thread's
+ * assigned backend. Without the explicit `e2e_api_url`, the loader falls back
+ * to port 8123 and parallel swarm threads talk to the wrong server.
+ */
+export function appUrl(seed: string = 'chat'): string {
+  const params = new URLSearchParams({
+    e2e_seed: seed,
+    e2e_api_url: BACKEND_URL,
+    e2e_api_key: BACKEND_API_KEY,
+  });
+  return `/?${params.toString()}`;
+}
 export const SEEDED_THREAD_ID = '00000000-0000-4000-8000-000000000001';
 export const SEEDED_BRIEFING_TEXT = 'E2E seeded briefing: inbox clear, 2 meetings, radar calm.';
 export const COMPOSER = /Ask Vela anything|Ask a question or request a task/;
@@ -42,6 +56,9 @@ export interface ConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  activeCloudProvider?: string;
+  cloudProviders?: Record<string, { model?: string; baseUrl?: string }>;
+  cloudApiKeys?: Record<string, string>;
   maxImagesPerMessage?: number;
   cloudPrivacyConsent?: boolean;
   floatingOverlay?: {
@@ -56,6 +73,12 @@ export interface ConfigState {
   perfDetailLevel?: 'basic' | 'detailed';
   perfUiEnabled?: boolean;
 }
+
+export interface RecordedAlert {
+  title: string;
+  message?: string;
+}
+
 
 export interface SyncQueueState {
   pendingOperations: Array<{
@@ -117,6 +140,8 @@ export interface VelaE2EApi {
   simulateDeviceTokenRegistration(token: string): Promise<boolean>;
   loadFixture(name: string): Promise<any>;
   resetWorld(): Promise<void>;
+  getRecordedAlerts(): RecordedAlert[];
+  clearRecordedAlerts(): void;
   version: 3;
 }
 
@@ -358,14 +383,6 @@ export async function seedOffline(page: Page, offline?: any): Promise<any> {
   }, offline);
 }
 
-export async function safetyState(page: Page): Promise<any> {
-  return page.evaluate(() => {
-    const api = window.__VELA_E2E__;
-    if (!api) throw new Error('__VELA_E2E__ missing');
-    return api.getSafetyState();
-  });
-}
-
 export async function syncQueueState(page: Page): Promise<SyncQueueState> {
   return page.evaluate(async () => {
     const api = window.__VELA_E2E__;
@@ -379,6 +396,14 @@ export async function flushSync(page: Page): Promise<any> {
     const api = window.__VELA_E2E__;
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.flushSync();
+  });
+}
+
+export async function safetyState(page: Page): Promise<any> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getSafetyState();
   });
 }
 
@@ -414,13 +439,6 @@ export async function deleteGalleryImage(page: Page, id: string): Promise<any> {
   }, id);
 }
 
-/** App URL that seeds the client and points it at this run's E2E backend port. */
-export function appUrl(seed?: string): string {
-  const params = new URLSearchParams({ e2e_api_url: BACKEND_URL });
-  if (seed) params.set('e2e_seed', seed);
-  return `/?${params.toString()}`;
-}
-
 export async function simulatePushNotification(page: Page, data: Record<string, string>): Promise<void> {
   return page.evaluate((d) => {
     const api = window.__VELA_E2E__;
@@ -435,6 +453,18 @@ export async function simulateDeviceTokenRegistration(page: Page, token: string)
     if (!api) throw new Error('__VELA_E2E__ missing');
     return api.simulateDeviceTokenRegistration(t);
   }, token);
+}
+
+/**
+ * Alerts the app raised since the last reset. react-native-web renders
+ * `Alert.alert` as a no-op, so the E2E loader records the calls instead.
+ */
+export async function recordedAlerts(page: Page): Promise<RecordedAlert[]> {
+  return page.evaluate(() => {
+    const api = window.__VELA_E2E__;
+    if (!api) throw new Error('__VELA_E2E__ missing');
+    return api.getRecordedAlerts();
+  });
 }
 
 export async function metricsState(page: Page): Promise<E2EMetricsState> {

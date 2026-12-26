@@ -175,3 +175,36 @@ notes = "db/session.py now sets isolation_level=None and issues an explicit BEGI
 
 
 
+
+[BUG-client-191]
+title = "Delete Thread does nothing on web: react-native-web Alert is a no-op, so the confirmation never appears"
+status = "fixed"
+failing_test = "client/e2e/ui/specs/thread-lifecycle.spec.ts::Thread lifecycle > deleting the active thread requires confirmation"
+repro_steps = [
+  "cd client && E2E_CLIENT_PORT=8221 E2E_BACKEND_PORT=8222 E2E_BACKEND_URL=http://127.0.0.1:8222 npx playwright test e2e/ui/specs/thread-lifecycle.spec.ts",
+  "Open the drawer, long-press the active thread, tap Delete Thread",
+  "Observe on web: no dialog, the thread is never deleted (Alert.alert is empty in react-native-web)"
+]
+notes = "ThreadOptionsModal now calls the shared confirmDestructive helper: native keeps the Alert with Cancel/Delete, web uses window.confirm. The spec asserts cancel keeps the thread locally and on the server, and confirm removes both and returns to the empty state."
+
+[BUG-client-192]
+title = "Response Info does nothing on web: the metadata Alert is a no-op in react-native-web"
+status = "fixed"
+failing_test = "client/e2e/ui/specs/personas.spec.ts::Personas and response info > Teacher persona answers the turn and Response Info reports metadata"
+repro_steps = [
+  "cd client && E2E_CLIENT_PORT=8221 E2E_BACKEND_PORT=8222 E2E_BACKEND_URL=http://127.0.0.1:8222 npx playwright test e2e/ui/specs/personas.spec.ts",
+  "Send a message, long-press the assistant reply, tap Response Info",
+  "Observe on web: no dialog and no metadata (Alert.alert is empty in react-native-web)"
+]
+notes = "useMessageActions falls back to window.alert on web with the same Model/Words/Characters text; native keeps Alert.alert. The app has no token or latency metadata, so the spec asserts the metadata that actually exists."
+
+[BUG-client-193]
+title = "Message options offer assistant-only actions (Regenerate, raw view, Share, Response Info) on user messages"
+status = "fixed"
+failing_test = "client/e2e/ui/specs/personas.spec.ts::Personas and response info > Response Info is offered for assistant replies only"
+repro_steps = [
+  "Send or seed a user message and long-press it",
+  "Open the Message Options sheet",
+  "Observe: Regenerate Response, Show Raw Markdown, Share and Response Info are listed for a user message"
+]
+notes = "MessageOptionsModal already accepted an isUser prop that hides those options, but app/index.tsx never passed it. The chat screen now passes isUser={activeMenuMessage?.role === 'user'}."

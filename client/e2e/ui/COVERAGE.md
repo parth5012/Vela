@@ -68,6 +68,8 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Tasks edge cases | `client/e2e/ui/specs/tasks-edge.spec.ts` | Toggling a task's active switch persists a paused status in SQLite. |
 | Chat race conditions | `client/e2e/ui/specs/chat-races.spec.ts` | Double-tap Send (sequential & same-tick), Stop mid-stream, Retry twice (plus same-tick double-tap), cross-thread abort race (Thread A keeps only partial reply while Thread B stays usable), and Stop mid-stream followed immediately by a new Send. |
 | Offline queue persistence | `client/e2e/ui/specs/offline-persistence.spec.ts` | Single and multi-message offline queues persist in SQL.js across page reload while backend is unreachable, flush in a single batch on reconnect with zero duplicate pushes, and leave live chat usable online. |
+| Offline queue conflict resolution | `client/e2e/ui/specs/offline-conflict.spec.ts` | An edit queued offline plus a newer server revision of the same message id opens the conflict modal on reconnect. Keep Server, Keep Both and Keep Local each persist the chosen version, leave no duplicate or lost message rows, and converge on the next flush. |
+| Starter plugin packs | `client/e2e/ui/specs/plugin-starters.spec.ts` | Installing the Suggestion Starters pack adds its three cards to the chat welcome starters and the Installed Starters card; uninstalling removes them from both and from backend truth. A plugin starter sends its card text through the real backend. |
 | Chat regenerate | `client/e2e/ui/specs/chat-regenerate.spec.ts` | Regenerating a reply replaces the old assistant text with a fresh turn. |
 | Thread options | `client/e2e/ui/specs/threads-edge.spec.ts` | Renaming and pinning a thread through the options modal persists in the chat store. |
 | Tasks CRUD | `client/e2e/ui/specs/tasks-crud.spec.ts` | Editing a seeded task title persists in SQLite. |
@@ -75,6 +77,8 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 | Connection test | `client/e2e/ui/specs/connection-test.spec.ts` | An unreachable server shows an inline connection error. |
 | Danger-zone reset | `client/e2e/ui/specs/danger-reset.spec.ts` | Cancelling both confirmation steps keeps the configuration intact. |
 | Settings sweep | `client/e2e/ui/specs/settings-sweep.spec.ts` | Permissions, multimodal, extract, cloud providers, check-in, and about screens each render. |
+| Replay onboarding | `client/e2e/ui/specs/replay-onboarding.spec.ts` | Replaying the wizard reopens it at step 1 of 5 while the saved configuration survives. |
+| Branch conversation | `client/e2e/ui/specs/message-branch.spec.ts` | Branching from a message creates a new active thread and keeps the original thread in the store. |
 | Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
 | Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
 | Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
@@ -91,8 +95,6 @@ Cross-feature failure and boundary scenarios, each runnable via `python vela_ci.
 
 ## Chat & history surface specs (added 2026-12-23)
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Multimodal image attach | `client/e2e/ui/specs/multimodal-attach.spec.ts` | An image stages from the real file picker, previews in the tray, is removable, re-attachable with alt text, sends with text through the real backend, renders on the user bubble, and survives thread switching; staging caps at the configured maximum and disables further picks. |
 | Thread export | `client/e2e/ui/specs/thread-export.spec.ts` | Exporting the active thread as Markdown and as JSON produces real downloaded files whose contents carry both roles and the full message text. |
 | Regenerate a turn | `client/e2e/ui/specs/regenerate-turn.spec.ts` | Regenerating a failed turn replaces the streamed error with a fresh reply (and clears it from the transcript); regenerating a successful turn swaps the old reply for the new one. |
@@ -134,19 +136,15 @@ The `reduced motion: message options opens settled` and `reduced motion: setup c
 
 ## Swarm coverage additions (2026-12-23)
 
-| Area | Spec Path | What is Asserted |
-|---|---|---|
 | Browser depth | `client/e2e/ui/specs/browser-depth.spec.ts` | URL-bar navigation syncs the browser store; Back/Forward affordances track history flags and stay clickable; an AI takeover turn opens `/browser` with the "Vela is browsing" banner; a sensitive takeover action shows the Action Approval modal and Deny dismisses it; the persistent WebView is concealed (opacity 0, 1x1, off-screen, pointer-events none) after leaving for chat. **Native-boundary caveat**: Expo web renders an unsupported-WebView notice, so real page loads and history traversal stay an ADB-harness item (B36). |
 | Onboarding tour | `client/e2e/ui/specs/onboarding-tour.spec.ts` | Replaying onboarding from Settings keeps the saved connection, opens and closes the local-model step, walks all four feature-tour cards to completion, and a single-card Skip shrinks the deck; saved config survives the replay. |
 | JSON extraction settings | `client/e2e/ui/specs/json-extraction.spec.ts` | `/settings/extract` labels the mock engine, disables Extract until schema and source exist, and renders the INVALID SCHEMA, INPUT TOO LARGE and MOCK status badges; a mock run never shows extraction JSON or a confidence badge. **Native-boundary caveat**: success/refusal/parse-failure/engine-error badges need the on-device Needle engine (B27). |
-| Accessibility labels | `client/e2e/ui/specs/accessibility.spec.ts` | On chat, drawer, tasks, settings hub and browser, every visible interactive control has an accessible name; headings are non-empty and unique per level; landmark structure is sane. |
-| Setup wizard error paths | `client/e2e/ui/specs/setup-error-paths.spec.ts` | Invalid server URL (404) and wrong API key (401) show inline errors; editing the key clears the stale error; valid values recover through the local-model skip back to chat; a missing API key is reported after the URL is filled. |
-| Danger-zone reset confirmation | `client/e2e/ui/specs/danger-reset-confirm.spec.ts` | Two-step reset modal cancels preserve config/threads/messages; final Reset wipes config and chat stores, aborts active stream, navigates to `/setup`, and persists across reload. |
-| Permissions hub (web) | `client/e2e/ui/specs/permissions-hub.spec.ts` | Renders all 8 app permission cards, status pills, rationales, and Manage controls; opens/closes Accessibility Guide modal; toggles Floating Overlay switches; resets Device Agent tiers via `window.confirm` (native OS grants remain ADB-lane-only). |
-| Multimodal settings | `client/e2e/ui/specs/multimodal-settings.spec.ts` | Verifies `cloudPrivacyConsent` switch and `maxImagesPerMessage` pills (`1`, `2`, `3`, `5`, `10`) + stepper, reload persistence, attachment limit disabling, and `cloud_privacy_consent` chat gating. |
 | Omni live session UI | `client/e2e/ui/specs/omni-session.spec.ts` | Connecting state with Send disabled, unreachable backend error state, live `/ws/omni` connected session with real scripted FakeProvider transcript streaming, server-confirmed interrupt, mute/unmute toggle, and clean exit back to chat. Native mic capture, PCM streaming, camera keyframes, and audio playback remain ADB-lane-only. |
 | Messaging settings validation & plugin starters | `client/e2e/ui/specs/messaging-settings-edge.spec.ts` | Blocks empty/whitespace starter submissions, adds a custom starter with explicit agent selection persisting across reload and rendering on the chat welcome screen, displays installed backend plugin starters, and exercises dismiss + accept on the web `window.confirm` removal dialog. Native `Alert.alert` dialogs for incomplete form validation and custom starter removal remain ADB-lane-only. |
 | Device Agent safety modals & persistence | `client/e2e/ui/specs/device-agent-modals.spec.ts` | Accessibility Service setup modal step transitions and dismiss reset; Screen Mirror simulated fallback, password masking, node inspection, and refresh; dual-trigger kill switch via floating STOP button, latch/reset flow, and ephemeral session history inspect/clear; Auto/Ask/Blocked tier changes persisting across reload; web sideload/overlay fallback guidance. Real Accessibility, Shizuku, hardware volume-key abort, and JNI execution remain ADB-lane-only. |
+| Daily briefing interactions | `client/e2e/ui/specs/briefing-daily.spec.ts` | A section toggle and a watch item round-trip through `/api/briefing/config` and survive a fresh app load; deleting a watch item persists; the history screen renders the seeded briefing with its section badges. |
+| Personas & response info | `client/e2e/ui/specs/personas.spec.ts` | Selecting Teacher sets the active thread's agent and attributes the reply to Teacher; Response Info reports the configured model plus word/character counts; the action is offered for assistant replies only. |
+| Thread lifecycle | `client/e2e/ui/specs/thread-lifecycle.spec.ts` | Deleting the active thread from the drawer asks for confirmation: cancelling keeps it locally and on the server; confirming removes it and the chat returns to the empty state. |
 
 ## Backlog coverage specs (added 2026-12-23)
 
@@ -157,3 +155,19 @@ Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright cov
 | B15 | Settings hub click-through | `client/e2e/ui/specs/settings-hub.spec.ts` | Every hub row (all 22 rows across the 9 groups, including duplicate destinations) opens its target screen, asserts the target title while visible, and returns to the hub. Covers gallery and onboarding replay too. |
 | B13 | Chat tool consent | `client/e2e/ui/specs/tool-consent.spec.ts` | A scripted `device_setting_put` tool call raises the high-risk Safety Authorization card; Deny Once feeds an error result into the agent loop; Allow Once runs the action and stores the labelled web mock result. The microphone `PermissionRequestCard` is denied on hold-to-speak. |
 | B08 | OAuth callback route | `client/e2e/ui/specs/oauth-callback.spec.ts` | Success verdict with account row and persisted `backendConnected` after tokens are stored through the real `/oauth/token` endpoint; error verdict with message; error status wins over a connected backend without polling; missing server config shows the config error. |
+| B02 | Cloud provider routing | `client/e2e/ui/specs/cloud-providers.spec.ts` | A custom OpenAI-compatible endpoint is saved into the config store, set active (cloud mode), and survives a cold reload; an empty key is refused with no state change. |
+| B14 | Remaining message actions | `client/e2e/ui/specs/message-actions-extra.spec.ts` | Copy Code Blocks Only writes exactly the fenced code to the clipboard; Response Info reports model/word/character counts; Download as MD closes the sheet and reports the web sharing failure. |
+| B19 | Briefing failure & history | `client/e2e/ui/specs/briefing-failure-history.spec.ts` | A real 401 on `PUT /api/briefing/config` raises the Save Failed alert and leaves the server config unchanged; the history screen with zero rows shows its empty state and settings action. |
+
+## Swarm coverage specs (added 2026-12-23)
+
+| Area | Spec Path | What is Asserted |
+|---|---|---|
+| Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Reminder hour/minute, weekday, and mute settings persist across a reload after Save. |
+| Message share | `client/e2e/ui/specs/share-message.spec.ts` | Share on an assistant reply hands the exact full reply text (markdown included) to the web share sheet; user messages do not offer Share. |
+| Raw markdown view | `client/e2e/ui/specs/raw-markdown.spec.ts` | Show Raw Markdown replaces the rendered reply with its verbatim source, Show Rendered Markdown restores it, and the toggle only affects the message it was opened on. |
+## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges
+
+| Floating overlay quick chat (B10) | `client/e2e/ui/specs/overlay.spec.ts` | Bubble expands to the Quick Chat panel; a delayed reply renders the `TypingIndicator`; minimise/reopen keeps the transcript; a backdrop tap minimises without disabling; close (X) disables the overlay; the Quick Chat thread is pinned in the main thread list and its transcript renders in the main feed. |
+| Chat feed primitives (B18) | `client/e2e/ui/specs/feed-primitives.spec.ts` | Multi-day history renders one `DateDividerPill` per day ("Yesterday"/"Today"); a URL in an assistant turn renders a `SourceCard` under "Reference Sources"; a delayed reply shows the composing line before the reply lands. `TypingIndicator` is covered in `overlay.spec.ts`: the Quick Chat streaming row is its production call site (the main feed deliberately keeps the static WF-447-06 composing line). |
+| Sync and health badges (B23) | `client/e2e/ui/specs/sync-indicators.spec.ts` | `SyncStatusIndicator`/`HealthIndicator` (one mounted instance) labels track online, offline, queued, syncing and error states; `QueueBadge` shows the pending count, is disabled while syncing, and unmounts when the queue is drained. |

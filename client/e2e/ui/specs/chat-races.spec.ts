@@ -102,7 +102,7 @@ test.describe('Chat race conditions', () => {
     // 3. Retry #1 via Message Options modal.
     await page.getByLabel(/assistant message/i).first().click({ delay: 600 });
     await expect(page.getByText('Message Options').first()).toBeVisible();
-    await page.getByLabel('Regenerate Response').first().click();
+    await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).click();
 
     await expect.poll(() => chatMessageRequests.length).toBe(2);
     const afterRetry1 = await waitForIdle(page);
@@ -117,7 +117,7 @@ test.describe('Chat race conditions', () => {
     // 4. Retry #2 via Message Options modal.
     await page.getByLabel(/assistant message/i).first().click({ delay: 600 });
     await expect(page.getByText('Message Options').first()).toBeVisible();
-    await page.getByLabel('Regenerate Response').first().click();
+    await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).click();
 
     await expect.poll(() => chatMessageRequests.length).toBe(3);
     const afterRetry2 = await waitForIdle(page);
@@ -182,7 +182,7 @@ test.describe('Chat race conditions', () => {
     // Trigger two DOM clicks on Regenerate Response while modal dismiss & truncate run.
     await page.getByLabel(/assistant message/i).first().click({ delay: 600 });
     await expect(page.getByText('Message Options').first()).toBeVisible();
-    await page.getByLabel('Regenerate Response').first().evaluate((el) => {
+    await page.getByRole('dialog').getByLabel('Regenerate Response', { exact: true }).evaluate((el) => {
       (el as HTMLElement).click();
       (el as HTMLElement).click();
     });

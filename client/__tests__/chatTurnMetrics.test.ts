@@ -163,4 +163,150 @@ describe('chatTurnMetrics', () => {
     turn.finish('completed');
     expect(snapshot().counters[METRIC_NAMES.LOCAL_FALLBACK_COUNT]).toBe(1);
   });
+
+  describe('ChatTurnMetricsSchema edge validation', () => {
+    function makeValidMetrics() {
+      return {
+        messageId: 'm-1',
+        threadId: 't-1',
+        engine: 'cloud' as const,
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        tapAt: 0,
+        requestAt: 10,
+        firstTokenAt: null,
+        settledAt: 50,
+        ttftMs: null,
+        engineTtftMs: null,
+        modelLoadMs: null,
+        totalMs: 50,
+        generationMs: null,
+        charsGenerated: 0,
+        tokensGenerated: null,
+        promptTokens: null,
+        tokensPerSec: null,
+        charsPerSec: null,
+        maxIdleGapMs: null,
+        toolCount: null,
+        toolDurationMs: null,
+        retries: 0,
+        outcome: 'completed' as const,
+        errorClass: null,
+        isSimulated: false,
+      };
+    }
+
+    it('accepts valid objects with omitted, undefined, or zero createdAt and strips unknown keys', () => {
+      const base = makeValidMetrics();
+      const withoutCreatedAt = ChatTurnMetricsSchema.safeParse(base);
+      expect(withoutCreatedAt.success).toBe(true);
+      if (withoutCreatedAt.success) {
+        expect(Object.prototype.hasOwnProperty.call(withoutCreatedAt.data, 'createdAt')).toBe(false);
+        expect(withoutCreatedAt.data).not.toBe(base);
+      }
+
+      const withUndefined = ChatTurnMetricsSchema.safeParse({ ...base, createdAt: undefined });
+      expect(withUndefined.success).toBe(true);
+      if (withUndefined.success) {
+        expect(Object.prototype.hasOwnProperty.call(withUndefined.data, 'createdAt')).toBe(true);
+        expect(withUndefined.data.createdAt).toBeUndefined();
+      }
+
+      const withExtra = ChatTurnMetricsSchema.safeParse({
+        ...base,
+        createdAt: 0,
+        provider: '',
+        model: '',
+        errorClass: '',
+        extraSecret: 'must-not-leak',
+      });
+      expect(withExtra.success).toBe(true);
+      if (withExtra.success) {
+        expect(withExtra.data.createdAt).toBe(0);
+        expect(Object.prototype.hasOwnProperty.call(withExtra.data, 'extraSecret')).toBe(false);
+        expect(Object.keys(withExtra.data)).toHaveLength(27);
+      }
+
+      const nullProto = Object.assign(Object.create(null), base);
+      expect(ChatTurnMetricsSchema.safeParse(nullProto).success).toBe(true);
+    });
+
+    it('accepts every valid engine and outcome literal and safe integer bounds', () => {
+      const engines = ['server', 'cloud', 'local-gguf', 'local-needle', 'local-gemma', 'local-mock'] as const;
+      const outcomes = ['completed', 'aborted', 'error', 'empty'] as const;
+      for (const engine of engines) {
+        expect(ChatTurnMetricsSchema.safeParse({ ...makeValidMetrics(), engine }).success).toBe(true);
+      }
+      for (const outcome of outcomes) {
+        expect(ChatTurnMetricsSchema.safeParse({ ...makeValidMetrics(), outcome }).success).toBe(true);
+      }
+      expect(
+        ChatTurnMetricsSchema.safeParse({
+          ...makeValidMetrics(),
+          tapAt: -0,
+          charsGenerated: Number.MAX_SAFE_INTEGER,
+          tokensGenerated: Number.MAX_SAFE_INTEGER,
+          promptTokens: 0,
+          toolCount: 0,
+          retries: Number.MAX_SAFE_INTEGER,
+        }).success
+      ).toBe(true);
+    });
+
+    it('rejects non-plain objects and invalid field types, ranges, and null createdAt', () => {
+      expect(ChatTurnMetricsSchema.safeParse(null).success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse(undefined).success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse([]).success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse('str').success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse(42).success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse(new Date()).success).toBe(false);
+      expect(ChatTurnMetricsSchema.safeParse(new Map()).success).toBe(false);
+
+      const invalidCases: Record<string, unknown>[] = [
+        { messageId: '' },
+        { messageId: 123 },
+        { threadId: '' },
+        { threadId: null },
+        { engine: 'unknown' },
+        { outcome: 'cancelled' },
+        { provider: undefined },
+        { model: 123 },
+        { errorClass: undefined },
+        { isSimulated: 'false' },
+        { createdAt: null },
+        { createdAt: -1 },
+        { createdAt: Number.NaN },
+        { createdAt: Number.POSITIVE_INFINITY },
+        { tapAt: -0.1 },
+        { requestAt: Number.NaN },
+        { firstTokenAt: Number.NEGATIVE_INFINITY },
+        { settledAt: Number.POSITIVE_INFINITY },
+        { ttftMs: -1 },
+        { engineTtftMs: '10' },
+        { modelLoadMs: undefined },
+        { totalMs: -5 },
+        { generationMs: Number.NaN },
+        { charsGenerated: 1.5 },
+        { charsGenerated: -1 },
+        { charsGenerated: Number.MAX_SAFE_INTEGER + 1 },
+        { tokensGenerated: 0.25 },
+        { promptTokens: 1e20 },
+        { tokensPerSec: -0.01 },
+        { charsPerSec: Number.POSITIVE_INFINITY },
+        { maxIdleGapMs: -2 },
+        { toolCount: 2.1 },
+        { toolDurationMs: -1 },
+        { retries: 1.1 },
+        { retries: Number.MAX_SAFE_INTEGER + 1 },
+      ];
+
+      for (const patch of invalidCases) {
+        const res = ChatTurnMetricsSchema.safeParse({ ...makeValidMetrics(), ...patch });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.length).toBeGreaterThan(0);
+        }
+      }
+    });
+  });
 });

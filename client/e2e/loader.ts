@@ -26,9 +26,11 @@
  * `require` branch below folds away in production bundles.
  */
 import { router } from 'expo-router';
+import { Alert } from 'react-native';
 import { useChatStore } from '../store/useChatStore';
 import type { Message, Thread } from '../types/chat';
 import { useConfigStore } from '../store/useConfigStore';
+import type { FloatingOverlayConfig } from '../store/useConfigStore';
 import { useGoogleAuthStore, type GoogleWorkspaceScope } from '../store/useGoogleAuthStore';
 import { useBrowserStore } from '../store/useBrowserStore';
 import { useOfflineStore } from '../store/useOfflineStore';
@@ -97,6 +99,9 @@ export interface E2EConfigState {
   modelName?: string;
   userName?: string;
   deviceAgentPermissions?: any;
+  activeCloudProvider?: string;
+  cloudProviders?: Record<string, { model?: string; baseUrl?: string }>;
+  cloudApiKeys?: Record<string, string>;
   maxImagesPerMessage?: number;
   cloudPrivacyConsent?: boolean;
   floatingOverlay?: {
@@ -110,6 +115,15 @@ export interface E2EConfigState {
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
   perfUiEnabled?: boolean;
+}
+
+/**
+ * An `Alert.alert` call made by the app. react-native-web renders alerts as a
+ * no-op, so the E2E loader records the calls instead of showing them.
+ */
+export interface E2ERecordedAlert {
+  title: string;
+  message?: string;
 }
 
 export interface E2EThreadInput {
@@ -181,6 +195,7 @@ export interface E2EOfflineInput {
   isOnline?: boolean;
   isBackendReachable?: boolean;
   pendingQueueCount?: number;
+  syncState?: 'online' | 'offline' | 'syncing' | 'error';
 }
 
 export interface E2EOfflineState {
@@ -198,7 +213,7 @@ export interface E2ESyncQueueState {
     content: string;
     created_at: number;
   }>;
-  /** Local SQLite `messages` rows, including pending offline writes. */
+  /** Local SQLite `messages` rows, including pending offline writes and conflict-resolution assertions. */
   messages: Array<{
     id: string;
     conversation_id: string;
@@ -256,6 +271,7 @@ export interface E2ESettingsInput {
   connectionMode?: ConnectionMode;
   apiUrl?: string;
   apiKey?: string;
+  floatingOverlay?: Partial<FloatingOverlayConfig>;
   showMessagePerfChip?: boolean;
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
@@ -422,6 +438,9 @@ export function getConfigState(): E2EConfigState {
     modelName: state.modelName,
     userName: state.userName,
     deviceAgentPermissions: state.deviceAgentPermissions,
+    activeCloudProvider: state.activeCloudProvider,
+    cloudProviders: state.cloudProviders,
+    cloudApiKeys: state.cloudApiKeys,
     maxImagesPerMessage: state.maxImagesPerMessage,
     cloudPrivacyConsent: state.cloudPrivacyConsent,
     floatingOverlay: state.floatingOverlay,
@@ -430,6 +449,31 @@ export function getConfigState(): E2EConfigState {
     perfDetailLevel: state.perfDetailLevel,
     perfUiEnabled: state.perfUiEnabled,
   };
+}
+
+// --- Alert recorder -------------------------------------------------------
+// react-native-web's Alert.alert is a no-op, so the only way a web spec can
+// observe the app's success/error surfaces is to record the calls. The
+// original implementation still runs (it shows a dialog on native).
+const recordedAlerts: E2ERecordedAlert[] = [];
+let alertRecorderInstalled = false;
+
+export function getRecordedAlerts(): E2ERecordedAlert[] {
+  return recordedAlerts.map((alert) => ({ ...alert }));
+}
+
+export function clearRecordedAlerts(): void {
+  recordedAlerts.length = 0;
+}
+
+function installAlertRecorder(): void {
+  if (alertRecorderInstalled) return;
+  alertRecorderInstalled = true;
+  const originalAlert = Alert.alert.bind(Alert);
+  Alert.alert = ((title: string, message?: string, buttons?: any[], options?: any) => {
+    recordedAlerts.push({ title, message });
+    return originalAlert(title, message, buttons, options);
+  }) as typeof Alert.alert;
 }
 
 export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
@@ -459,6 +503,7 @@ export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
     store.setConfig(settings.apiUrl, settings.apiKey);
     store.setHasCompletedOnboarding(true);
   }
+  if (settings.floatingOverlay) store.setFloatingOverlay(settings.floatingOverlay);
   return getConfigState();
 }
 
@@ -675,6 +720,9 @@ export function seedOffline(options: E2EOfflineInput = {}): E2EOfflineState {
   if (options.isOnline !== undefined) store.setOnline(options.isOnline);
   if (options.isBackendReachable !== undefined) store.setBackendReachable(options.isBackendReachable);
   if (options.pendingQueueCount !== undefined) store.setPendingQueueCount(options.pendingQueueCount);
+  // Applied last so a spec can pin an exact state (e.g. 'syncing') after the
+  // connectivity setters above derive one from the booleans.
+  if (options.syncState !== undefined) store.setSyncState(options.syncState);
   return getOfflineState();
 }
 
@@ -913,6 +961,7 @@ export function goTo(path: string): void {
  * 4. Call backend POST /_e2e/reset
  */
 export async function resetWorld(): Promise<void> {
+  clearRecordedAlerts();
   useChatStore.getState().clearStore();
   useGoogleAuthStore.getState().clearAuth();
   useBrowserStore.setState({
@@ -1095,6 +1144,8 @@ const api = {
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
+  getRecordedAlerts,
+  clearRecordedAlerts,
   version: 3 as const,
 };
 
@@ -1106,6 +1157,7 @@ export type VelaE2EApi = typeof api;
  * Called from `app/_layout.tsx` only when `EXPO_PUBLIC_E2E === '1'`.
  */
 export function installE2ELoader(): VelaE2EApi {
+  installAlertRecorder();
   (globalThis as { __VELA_E2E__?: VelaE2EApi }).__VELA_E2E__ = api;
 
   const params = queryParams();

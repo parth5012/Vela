@@ -1,26 +1,49 @@
 import os
 
-from langchain_community.tools import DuckDuckGoSearchResults
 from langchain_core.tools import tool
-from langchain_tavily import TavilySearch
 
 from utils import config, env_keys
 
-# Ensure your environment variable is set
-os.environ[env_keys.TAVILY_API_KEY] = config.get(env_keys.TAVILY_API_KEY, "") or "mock_key"
+DuckDuckGoSearchResults = None
+_tavily_tool = None
 
-# Instantiate the tool with your desired defaults
-tavily_tool = TavilySearch(
-    max_results=3,             # Keep to 3-5 to save your LLM context window
-    topic="general",           # Can be "general", "news", or "finance"
-    search_depth="advanced", # Uncomment for deeper, more thorough scraping
-    include_answer=True      # Uncomment if you want Tavily's short AI summary included
-)
+
+def _get_tavily_tool():
+    global _tavily_tool
+    if _tavily_tool is None:
+        os.environ[env_keys.TAVILY_API_KEY] = config.get(env_keys.TAVILY_API_KEY, "") or "mock_key"
+        from langchain_tavily import TavilySearch
+
+        _tavily_tool = TavilySearch(
+            max_results=3,
+            topic="general",
+            search_depth="advanced",
+            include_answer=True,
+        )
+    return _tavily_tool
+
+
+def _get_duckduckgo_cls():
+    global DuckDuckGoSearchResults
+    if DuckDuckGoSearchResults is None:
+        from langchain_community.tools import DuckDuckGoSearchResults as _ddg_cls
+
+        DuckDuckGoSearchResults = _ddg_cls
+    return DuckDuckGoSearchResults
+
+
+def __getattr__(name: str):
+    if name == "tavily_tool":
+        return _get_tavily_tool()
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
+
+
 @tool
 def web_search(query: str) -> str:
     """Search the web for up-to-date information on a query."""
     try:
-        results = tavily_tool.invoke({"query": query})
+        results = _get_tavily_tool().invoke({"query": query})
         return results
     except Exception:
-        return DuckDuckGoSearchResults().invoke({"query": query})
+        return _get_duckduckgo_cls()().invoke({"query": query})
