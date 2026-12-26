@@ -1314,10 +1314,6 @@ export default function ChatScreen() {
   }, [connectionMode, apiUrl, apiKey]);
 
   const lastMsg = activeMessages[activeMessages.length - 1];
-  const streamedLastMsgContent = useActiveStreamStore((s) =>
-    lastMsg && s.isStreaming && s.streamingMessageId === lastMsg.id ? s.streamingText : ''
-  );
-  const lastMsgContent = streamedLastMsgContent || lastMsg?.content || '';
 
   const isCurrentThreadStreaming = isActiveStreamPhase(useThreadStreamPhase(activeThreadId));
   const streamingMessageId =
@@ -1445,14 +1441,14 @@ export default function ChatScreen() {
     }
   }, [lastMsg?.content, activeThreadId, router]);
 
-  React.useEffect(() => {
-    if (!lastMsg || lastMsg.role !== 'assistant' || !activeThreadId) return;
+  const scanDeviceToolTags = useCallback((msgId: string, content: string) => {
+    if (!content.includes('<call:device_')) return;
 
     const deviceRegex = /<call:(device_[a-z_]+)\s+input="((?:[^"\\]|\\.)*)"\s*>/g;
     let match;
     const matches: { toolName: string; rawInput: string; index: number }[] = [];
 
-    while ((match = deviceRegex.exec(lastMsgContent)) !== null) {
+    while ((match = deviceRegex.exec(content)) !== null) {
       matches.push({
         toolName: match[1],
         rawInput: match[2],
@@ -1461,7 +1457,7 @@ export default function ChatScreen() {
     }
 
     for (const item of matches) {
-      const executionId = `${lastMsg.id}_${item.index}`;
+      const executionId = `${msgId}_${item.index}`;
       if (!executedDeviceToolsRef.current.has(executionId)) {
         executedDeviceToolsRef.current.add(executionId);
 
@@ -1542,7 +1538,35 @@ export default function ChatScreen() {
         })();
       }
     }
-  }, [lastMsgContent, lastMsg?.id, activeThreadId]);
+  }, []);
+
+  React.useEffect(() => {
+    if (!lastMsg || lastMsg.role !== 'assistant' || !activeThreadId) return;
+    const activeStream = useActiveStreamStore.getState();
+    const content =
+      activeStream.isStreaming && activeStream.streamingMessageId === lastMsg.id
+        ? activeStream.streamingText || lastMsg.content
+        : lastMsg.content;
+    scanDeviceToolTags(lastMsg.id, content);
+  }, [lastMsg?.content, lastMsg?.id, activeThreadId, scanDeviceToolTags]);
+
+  React.useEffect(() => {
+    return useActiveStreamStore.subscribe((state, prev) => {
+      if (
+        !state.isStreaming ||
+        state.streamingText === prev.streamingText ||
+        !state.streamingText.includes('<call:device_')
+      ) {
+        return;
+      }
+      const { activeThreadId: tid, messages } = useChatStore.getState();
+      if (!tid) return;
+      const threadMsgs = messages[tid];
+      const tail = threadMsgs?.[threadMsgs.length - 1];
+      if (!tail || tail.role !== 'assistant' || tail.id !== state.streamingMessageId) return;
+      scanDeviceToolTags(tail.id, state.streamingText);
+    });
+  }, [scanDeviceToolTags]);
 
   // Interactive per-call consent bridge for server-mode SSE `<call:liquid_decision>`
   React.useEffect(() => {

@@ -26,6 +26,7 @@
  * `require` branch below folds away in production bundles.
  */
 import { router } from 'expo-router';
+import { Alert } from 'react-native';
 import { useChatStore } from '../store/useChatStore';
 import type { ChatAttachment, Message, Thread } from '../types/chat';
 import {
@@ -113,6 +114,9 @@ export interface E2EConfigState {
   localConfigAutoApplied?: boolean;
   gpuBackendPreference?: string;
   modelOverrides?: Record<string, ModelOverrideConfig>;
+  activeCloudProvider?: string;
+  cloudProviders?: Record<string, { model?: string; baseUrl?: string }>;
+  cloudApiKeys?: Record<string, string>;
   maxImagesPerMessage?: number;
   cloudPrivacyConsent?: boolean;
   floatingOverlay?: {
@@ -126,6 +130,15 @@ export interface E2EConfigState {
   perfHudMode?: 'off' | 'compact' | 'expanded';
   perfDetailLevel?: 'basic' | 'detailed';
   perfUiEnabled?: boolean;
+}
+
+/**
+ * An `Alert.alert` call made by the app. react-native-web renders alerts as a
+ * no-op, so the E2E loader records the calls instead of showing them.
+ */
+export interface E2ERecordedAlert {
+  title: string;
+  message?: string;
 }
 
 export interface E2EThreadInput {
@@ -467,6 +480,9 @@ export function getConfigState(): E2EConfigState {
     localConfigAutoApplied: state.localConfigAutoApplied,
     gpuBackendPreference: state.gpuBackendPreference,
     modelOverrides: state.modelOverrides,
+    activeCloudProvider: state.activeCloudProvider,
+    cloudProviders: state.cloudProviders,
+    cloudApiKeys: state.cloudApiKeys,
     maxImagesPerMessage: state.maxImagesPerMessage,
     cloudPrivacyConsent: state.cloudPrivacyConsent,
     floatingOverlay: state.floatingOverlay,
@@ -475,6 +491,31 @@ export function getConfigState(): E2EConfigState {
     perfDetailLevel: state.perfDetailLevel,
     perfUiEnabled: state.perfUiEnabled,
   };
+}
+
+// --- Alert recorder -------------------------------------------------------
+// react-native-web's Alert.alert is a no-op, so the only way a web spec can
+// observe the app's success/error surfaces is to record the calls. The
+// original implementation still runs (it shows a dialog on native).
+const recordedAlerts: E2ERecordedAlert[] = [];
+let alertRecorderInstalled = false;
+
+export function getRecordedAlerts(): E2ERecordedAlert[] {
+  return recordedAlerts.map((alert) => ({ ...alert }));
+}
+
+export function clearRecordedAlerts(): void {
+  recordedAlerts.length = 0;
+}
+
+function installAlertRecorder(): void {
+  if (alertRecorderInstalled) return;
+  alertRecorderInstalled = true;
+  const originalAlert = Alert.alert.bind(Alert);
+  Alert.alert = ((title: string, message?: string, buttons?: any[], options?: any) => {
+    recordedAlerts.push({ title, message });
+    return originalAlert(title, message, buttons, options);
+  }) as typeof Alert.alert;
 }
 
 export function seedSettings(settings: E2ESettingsInput): E2EConfigState {
@@ -1055,6 +1096,7 @@ export function goTo(path: string): void {
  * 4. Call backend POST /_e2e/reset
  */
 export async function resetWorld(): Promise<void> {
+  clearRecordedAlerts();
   useChatStore.getState().clearStore();
   useGoogleAuthStore.getState().clearAuth();
   useBrowserStore.setState({
@@ -1242,6 +1284,8 @@ const api = {
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
+  getRecordedAlerts,
+  clearRecordedAlerts,
   version: 3 as const,
 };
 
@@ -1253,6 +1297,7 @@ export type VelaE2EApi = typeof api;
  * Called from `app/_layout.tsx` only when `EXPO_PUBLIC_E2E === '1'`.
  */
 export function installE2ELoader(): VelaE2EApi {
+  installAlertRecorder();
   (globalThis as { __VELA_E2E__?: VelaE2EApi }).__VELA_E2E__ = api;
 
   const params = queryParams();
