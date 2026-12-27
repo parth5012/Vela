@@ -206,7 +206,7 @@ def resolve_agent_tools(agent_id: str) -> list:
             mn = model_name.lower()
             if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
                 allowed_tool_names.append("device_screenshot")
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError):
             allowed_tool_names.append("device_screenshot")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES
@@ -236,52 +236,52 @@ def _default_fallback_tools() -> list:
     return [t for t in tools_list if t.name not in GWORKSPACE_TOOL_SCOPES]
 
 
-async def chatbot_node(state: AgentState) -> dict:
-    api_key = config.get(env_keys.GOOGLE_API_KEY, "")
-    response_msg = None
-    system_prompt = state.get("system_prompt")
-    
-    # Extract the user's human message from history
-    user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
-    user_message = _normalize_content(user_msg.content) if user_msg else ""
-    
-    has_provider_override = False
+async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
+    try:
+        agent_id = state.get("agent") or "personal assistant"
+        allowed_tools = resolve_agent_tools(agent_id)
+        llm = get_llm().bind_tools(allowed_tools or _default_fallback_tools())
+        if not system_prompt:
+            system_prompt = await build_system_prompt(state)
+        chunks = []
+        async for chunk in llm.astream(
+            [SystemMessage(content=system_prompt), *state["messages"]]
+        ):
+            chunks.append(chunk)
+        if not chunks:
+            return AIMessage(content=""), system_prompt
+        response_msg = chunks[0]
+        for chunk in chunks[1:]:
+            response_msg += chunk
+        return response_msg, system_prompt
+    except RuntimeError as e:
+        if (
+            "script exhausted" in str(e).lower()
+            or type(e).__name__ == "DeterministicE2EError"
+            or getattr(e, "is_deterministic_e2e_error", False)
+        ):
+            raise
+        return AIMessage(content=f"Error invoking LLM: {e}"), system_prompt
+    except Exception as e:  # noqa: BLE001
+        return AIMessage(content=f"Error invoking LLM: {e}"), system_prompt
+
+
+def _has_llm_provider_override() -> bool:
     try:
         from utils.llm import _LLM_PROVIDER_OVERRIDE
     except ImportError:
-        # No override hook in this build of the LLM module — treat as absent.
-        _LLM_PROVIDER_OVERRIDE = None
-    has_provider_override = _LLM_PROVIDER_OVERRIDE is not None
+        return False
+    return _LLM_PROVIDER_OVERRIDE is not None
 
-    if has_provider_override or (api_key and not api_key.startswith("your_")):
-        try:
-            # Resolve tools from the active agent's registry entry (and OAuth grant state).
-            agent_id = state.get("agent") or "personal assistant"
-            allowed_tools = resolve_agent_tools(agent_id)
-            llm = get_llm().bind_tools(allowed_tools or _default_fallback_tools())
-            if not system_prompt:
-                system_prompt = await build_system_prompt(state)
-            chunks = []
-            async for chunk in llm.astream(
-                [SystemMessage(content=system_prompt), *state["messages"]]
-            ):
-                chunks.append(chunk)
-            if chunks:
-                response_msg = chunks[0]
-                for chunk in chunks[1:]:
-                    response_msg += chunk
-            else:
-                response_msg = AIMessage(content="")
-        except RuntimeError as e:
-            if (
-                "script exhausted" in str(e).lower()
-                or type(e).__name__ == "DeterministicE2EError"
-                or getattr(e, "is_deterministic_e2e_error", False)
-            ):
-                raise
-            response_msg = AIMessage(content=f"Error invoking LLM: {str(e)}")
-        except Exception as e:
-            response_msg = AIMessage(content=f"Error invoking LLM: {str(e)}")
+
+async def chatbot_node(state: AgentState) -> dict:
+    api_key = config.get(env_keys.GOOGLE_API_KEY, "")
+    system_prompt = state.get("system_prompt")
+    user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+    user_message = _normalize_content(user_msg.content) if user_msg else ""
+
+    if _has_llm_provider_override() or (api_key and not api_key.startswith("your_")):
+        response_msg, system_prompt = await _invoke_chatbot_llm(state, system_prompt)
     else:
         response_msg = AIMessage(content=f"Hello! I received your message: '{user_message}'. (Google API Key is not set, running in mock mode)")
 

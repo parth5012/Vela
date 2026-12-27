@@ -19,9 +19,10 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (2)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
     await expect(page.getByText('Vela Personas Pack').first()).toBeVisible();
     await expect(page.getByText('Vela Skills Pack').first()).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-google-workspace')).toBeVisible();
     await expect(page.getByText('Installed (0)').first()).toBeVisible();
 
     await page.getByTestId('plugin-row-vela-personas').click();
@@ -57,7 +58,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (2)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
     await page.getByTestId('plugin-row-vela-skills').click();
     await expect(page.getByText(/Bundled Skills \(\d+\)/)).toBeVisible();
     await expect(page.getByTestId('skill-prompt-preview-BrainstormingSkill')).toContainText(
@@ -103,5 +104,61 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
       enabled: boolean;
     }>;
     expect(afterUninstallSkills.every((s) => s.enabled === false)).toBe(true);
+  });
+
+  test('google workspace plugin shows OAuth badge, scope chips, connect link, and gates invoke', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    await goTo(page, '/settings');
+    await page.getByText('Plugins', { exact: true }).first().click();
+
+    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
+    await expect(page.getByTestId('plugin-oauth-badge-vela-google-workspace')).toContainText(
+      'OAuth required'
+    );
+
+    await page.getByTestId('plugin-row-vela-google-workspace').click();
+    await expect(page.getByText('Bundled Tools (4)')).toBeVisible();
+    await expect(page.getByTestId('oauth-scope-chip-gmail.modify')).toBeVisible();
+    await expect(page.getByTestId('oauth-scope-chip-calendar.events')).toBeVisible();
+    await expect(page.getByTestId('plugin-oauth-connect-vela-google-workspace')).toBeVisible();
+
+    await page.getByText('Install Plugin', { exact: true }).click();
+    await expect(page.getByText('Installed (1)').first()).toBeVisible();
+
+    // Without an OAuth grant, backend hides workspace tools from manifest and blocks invoke.
+    const manifestRes = await request.get(
+      `${BACKEND_URL}/api/tools/manifest?agent_id=google_workspace`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } }
+    );
+    expect(manifestRes.ok()).toBe(true);
+    const manifestBody = (await manifestRes.json()) as { tools: Array<{ name: string }> };
+    expect(manifestBody.tools.some((t) => t.name === 'gmail_read_emails')).toBe(false);
+
+    const invokeRes = await request.post(`${BACKEND_URL}/api/tools/invoke`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+      data: {
+        conversation_id: 'e2e-gw-missing-grant',
+        agent_id: 'google_workspace',
+        tool_name: 'gmail_read_emails',
+        arguments: { max_results: 5 },
+        request_id: `req-e2e-gw-${Date.now()}`,
+      },
+    });
+    expect(invokeRes.ok()).toBe(true);
+    const invokeBody = (await invokeRes.json()) as {
+      status: string;
+      error?: { code?: string };
+    };
+    expect(invokeBody.status).toBe('error');
+    expect(invokeBody.error?.code).toBe('AUTH_REQUIRED');
+
+    await page.getByTestId('plugin-oauth-connect-vela-google-workspace').click();
+    await expect(page).toHaveURL(/\/settings\/connection/);
+    await expect(page.getByText('Google Workspace').locator('visible=true').first()).toBeVisible();
   });
 });

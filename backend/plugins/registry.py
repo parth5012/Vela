@@ -32,7 +32,6 @@ GWORKSPACE_OAUTH_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
 )
-# Mirrors client/utils/toolRegistry.ts descriptions for offline catalog parity.
 GWORKSPACE_TOOL_DESCRIPTIONS: dict[str, str] = {
     "gmail_send_email": "Sends Gmail via server-side OAuth.",
     "gmail_read_emails": "Reads Gmail via server-side OAuth.",
