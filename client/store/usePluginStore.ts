@@ -343,13 +343,24 @@ async function fetchJson(
   return response.json();
 }
 
+function collectManifestAgents(entry: {
+  agents: PluginAgentEntry[];
+  agent?: PluginAgentEntry | null;
+}): PluginAgentEntry[] {
+  const combined = [...entry.agents];
+  if (entry.agent && !combined.some((item) => item.id === entry.agent!.id)) {
+    combined.push(entry.agent);
+  }
+  return combined;
+}
+
 function collectProtectedAgentIds(
   remainingInstalled: InstalledPluginSummary[],
   remainingLocal: InstalledPluginRecord[]
 ): string[] {
   const protectedSet = new Set<string>();
   for (const item of remainingInstalled) {
-    for (const agent of item.agents) protectedSet.add(agent.id);
+    for (const agent of collectManifestAgents(item)) protectedSet.add(agent.id);
     for (const ownedId of item.owned_agent_ids ?? []) protectedSet.add(ownedId);
   }
   for (const row of remainingLocal) {
@@ -524,12 +535,7 @@ async function runInstallPersonaPlugin(
       body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
     });
     const installedEntry = parseInstalledResponse(raw);
-    const installAgentsList =
-      installedEntry.agents.length > 0
-        ? installedEntry.agents
-        : installedEntry.agent
-          ? [installedEntry.agent]
-          : [];
+    const installAgentsList = collectManifestAgents(installedEntry);
     const ownedAgentIds =
       installAgentsList.length > 0 || priorOwnedIds.length > 0
         ? await installPluginAgents(installAgentsList, priorOwnedIds, knownPluginOwnedIds)
@@ -539,7 +545,7 @@ async function runInstallPersonaPlugin(
       plugin_id: installedEntry.plugin_id,
       version: installedEntry.version,
       manifest_json: JSON.stringify({
-        agents: installedEntry.agents,
+        agents: installAgentsList,
         skills: installedEntry.skills ?? [],
         owned_agent_ids: ownedAgentIds,
       }),
@@ -615,15 +621,17 @@ async function runUninstallPersonaPlugin(
       },
       true
     );
+    const currentAgents = currentInstalled ? collectManifestAgents(currentInstalled) : [];
     const hasAgents =
-      (currentInstalled?.agents.length ?? 0) > 0 ||
+      currentAgents.length > 0 ||
       (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
     if (hasAgents || ownedAgentIds.length > 0) {
       await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
       for (const survivor of remainingInstalled) {
-        if (survivor.agents.length > 0) {
-          await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+        const survivorAgents = collectManifestAgents(survivor);
+        if (survivorAgents.length > 0) {
+          await installPluginAgents(survivorAgents, survivor.owned_agent_ids ?? []);
         }
       }
       await refreshPersonasAfterUninstall(creds);

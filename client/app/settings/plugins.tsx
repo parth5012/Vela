@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   AuroraScreen,
   Card,
@@ -25,8 +25,11 @@ function formatScopeLabel(scope: string): string {
 }
 
 function getBundleAgents(plugin: CatalogPlugin) {
-  if (plugin.agents.length > 0) return plugin.agents;
-  return plugin.agent ? [plugin.agent] : [];
+  const combined = [...plugin.agents];
+  if (plugin.agent && !combined.some((item) => item.id === plugin.agent!.id)) {
+    combined.push(plugin.agent);
+  }
+  return combined;
 }
 
 function formatPluginMeta(plugin: CatalogPlugin): string {
@@ -586,9 +589,11 @@ export default function PluginsScreen() {
   const toggleSkill = usePluginStore((s) => s.toggleSkill);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadCatalog().catch(() => undefined);
-  }, [loadCatalog]);
+  useFocusEffect(
+    useCallback(() => {
+      loadCatalog().catch(() => undefined);
+    }, [loadCatalog])
+  );
 
   const connection: PluginConnection = { apiUrl, apiKey };
   const isBusy = busyPluginId !== null || busySkillName !== null;

@@ -313,3 +313,88 @@ def test_graph_tool_resolution_disables_workspace_tools_without_grant(isolated_d
     FakeGoogleOAuthStore.grant([GMAIL_SCOPE, CALENDAR_SCOPE])
     tools_with = {t.name for t in resolve_agent_tools("google_workspace")}
     assert set(GWORKSPACE_TOOL_NAMES).issubset(tools_with)
+
+
+@pytest.mark.asyncio
+async def test_configured_agent_filtered_to_empty_does_not_get_fallback_tools(isolated_db, monkeypatch):
+    from agent.graph import _invoke_chatbot_llm
+    from agent.registry import AgentConfig
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "fake-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fake-client-secret")
+    FakeGoogleOAuthStore.clear()
+
+    snapshot = AGENT_REGISTRY.capture_snapshot()
+    try:
+        AGENT_REGISTRY.register(
+            AgentConfig(
+                identifier="google_workspace",
+                display_name="Narrow Workspace",
+                description="Gmail only",
+                prompt_instructions="Narrow",
+                compact_prompt_instructions="<persona><role>Narrow</role></persona>",
+                tool_names=["gmail_read_emails"],
+            )
+        )
+        fake_llm = MagicMock()
+        bind_mock = MagicMock(return_value=fake_llm)
+        fake_llm.bind_tools = bind_mock
+
+        async def _empty_stream(_messages):
+            if False:
+                yield None
+
+        fake_llm.astream = _empty_stream
+        monkeypatch.setattr("agent.graph.get_llm", lambda: fake_llm)
+
+        await _invoke_chatbot_llm(
+            {"messages": [], "agent": "google_workspace", "db_conv_id": "conv-123"},
+            "sys",
+        )
+        bind_mock.assert_not_called()
+    finally:
+        AGENT_REGISTRY.restore_snapshot(snapshot)
+
+
+def test_tools_invoke_rejects_request_id_tool_mismatch(api_client, monkeypatch):
+    with get_db_session() as session:
+        gw_conv = DBClient(session).create_client_conversation(
+            title="GW replay", agent="google_workspace", source="android_client"
+        )
+        gw_conv_id = gw_conv.id
+
+    FakeGoogleOAuthStore.grant([GMAIL_SCOPE, CALENDAR_SCOPE])
+    fake_service = MagicMock()
+    fake_service.users.return_value.messages.return_value.list.return_value.execute.return_value = {
+        "messages": []
+    }
+    monkeypatch.setattr(
+        "tools.gmail.get_authenticated_service",
+        lambda api_name, conversation_id, api_version="v1": (fake_service, None),
+    )
+    first = api_client.post(
+        "/api/tools/invoke",
+        headers=AUTH_HEADERS,
+        json={
+            "conversation_id": gw_conv_id,
+            "tool_name": "gmail_read_emails",
+            "arguments": {"max_results": 5, "conversation_id": gw_conv_id},
+            "request_id": "req-replay-conflict-1",
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "success"
+
+    spoofed = api_client.post(
+        "/api/tools/invoke",
+        headers=AUTH_HEADERS,
+        json={
+            "conversation_id": gw_conv_id,
+            "tool_name": "web_search",
+            "arguments": {"query": "leak"},
+            "request_id": "req-replay-conflict-1",
+        },
+    )
+    assert spoofed.status_code == 200
+    assert spoofed.json()["status"] == "error"
+    assert spoofed.json()["error"]["code"] == "REQUEST_ID_CONFLICT"

@@ -1871,11 +1871,17 @@ def oauth_callback(code: str, state: str):
         logger.error("Failed to fetch user info", error=str(e))
 
     # ── Store tokens in database ──
+    raw_granted_scope = google_tokens.get("scope")
+    granted_scopes = (
+        raw_granted_scope.split()
+        if isinstance(raw_granted_scope, str) and raw_granted_scope.strip()
+        else SCOPES
+    )
     token_record = {
         "access_token": access_token,
         "refresh_token": refresh_token,
         "expiry": expiry,
-        "scopes": SCOPES,
+        "scopes": granted_scopes,
         "id_token": id_token_jwt,
         "user_info": user_info,
     }
@@ -2439,6 +2445,19 @@ async def invoke_tool(
     with get_db_session() as session:
         existing = session.query(ToolInvocation).filter_by(request_id=payload.request_id).first()
         if existing:
+            if existing.tool_name != payload.tool_name:
+                return {
+                    "request_id": payload.request_id,
+                    "tool_name": payload.tool_name,
+                    "status": "error",
+                    "error": {
+                        "code": "REQUEST_ID_CONFLICT",
+                        "message": (
+                            f"request_id '{payload.request_id}' is already bound to tool "
+                            f"'{existing.tool_name}'."
+                        ),
+                    },
+                }
             if existing.status == "success":
                 return {
                     "request_id": existing.request_id,

@@ -240,7 +240,12 @@ async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
     try:
         agent_id = state.get("agent") or "personal assistant"
         allowed_tools = resolve_agent_tools(agent_id)
-        llm = get_llm().bind_tools(allowed_tools or _default_fallback_tools())
+        if allowed_tools:
+            llm = get_llm().bind_tools(allowed_tools)
+        elif AGENT_REGISTRY.get(agent_id) is None:
+            llm = get_llm().bind_tools(_default_fallback_tools())
+        else:
+            llm = get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
         chunks = []
