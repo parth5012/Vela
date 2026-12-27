@@ -53,8 +53,39 @@ class SkillManifestEntry(BaseModel):
         return stripped
 
 
+class ToolManifestEntry(BaseModel):
+    """Single tool definition inside a declarative plugin manifest."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str = Field(..., max_length=120)
+    description: str = Field(..., max_length=2000)
+    oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("name", "description")
+    @classmethod
+    def _require_non_empty_tool_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Tool manifest entry name and description must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+    @field_validator("oauth_scopes")
+    @classmethod
+    def _require_non_empty_tool_scopes(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for value in values:
+            stripped = value.strip()
+            if not stripped:
+                msg = "Tool manifest entry oauth_scopes values must be non-empty"
+                raise ValueError(msg)
+            cleaned.append(stripped)
+        return cleaned
+
+
 class PluginManifest(BaseModel):
-    """Validated declarative plugin manifest for personas and skills."""
+    """Validated declarative plugin manifest for personas, skills, and tools."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -68,6 +99,9 @@ class PluginManifest(BaseModel):
     min_app_version: str = Field(default="1.0.0", alias="minAppVersion", max_length=64)
     agents: list[AgentManifestEntry] = Field(default_factory=list, max_length=50)
     skills: list[SkillManifestEntry] = Field(default_factory=list, max_length=50)
+    tools: list[ToolManifestEntry] = Field(default_factory=list, max_length=64)
+    oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
+    agent: AgentManifestEntry | None = None
 
     @field_validator("id", "version", "name")
     @classmethod
@@ -77,6 +111,18 @@ class PluginManifest(BaseModel):
             msg = "Plugin manifest id, version, and name must be non-empty"
             raise ValueError(msg)
         return stripped
+
+    @field_validator("oauth_scopes")
+    @classmethod
+    def _require_non_empty_oauth_scopes(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for value in values:
+            stripped = value.strip()
+            if not stripped:
+                msg = "Plugin manifest oauth_scopes entries must be non-empty"
+                raise ValueError(msg)
+            cleaned.append(stripped)
+        return cleaned
 
 
 class CatalogEntry(BaseModel):

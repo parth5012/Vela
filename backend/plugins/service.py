@@ -47,8 +47,9 @@ class PluginNotFoundError(LookupError):
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
-    if not payload.get("skills"):
-        payload.pop("skills", None)
+    for optional_key in ("skills", "tools", "oauth_scopes", "agent"):
+        if not payload.get(optional_key):
+            payload.pop(optional_key, None)
     encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 

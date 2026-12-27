@@ -164,5 +164,8 @@
       ]
     }
   ],
-  "skills": []
+  "skills": [],
+  "tools": [],
+  "oauth_scopes": [],
+  "agent": null
 }

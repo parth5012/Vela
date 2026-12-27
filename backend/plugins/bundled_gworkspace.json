@@ -1,0 +1,71 @@
+{
+  "id": "vela-google-workspace",
+  "version": "1.0.0",
+  "name": "Google Workspace",
+  "description": "Gmail and Calendar automation tools gated by Google OAuth.",
+  "author": "Vela",
+  "capabilities": [
+    "tools",
+    "oauth",
+    "personas"
+  ],
+  "permissions": [
+    "oauth:google"
+  ],
+  "minAppVersion": "1.0.0",
+  "agents": [],
+  "skills": [],
+  "tools": [
+    {
+      "name": "gmail_send_email",
+      "description": "Sends Gmail via server-side OAuth.",
+      "oauth_scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ]
+    },
+    {
+      "name": "gmail_read_emails",
+      "description": "Reads Gmail via server-side OAuth.",
+      "oauth_scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ]
+    },
+    {
+      "name": "calendar_list_events",
+      "description": "Lists Calendar events via server-side OAuth.",
+      "oauth_scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    },
+    {
+      "name": "calendar_create_event",
+      "description": "Creates Calendar events via server-side OAuth.",
+      "oauth_scopes": [
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    }
+  ],
+  "oauth_scopes": [
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events"
+  ],
+  "agent": {
+    "id": "google_workspace",
+    "name": "Google Workspace",
+    "description": "Gmail, Calendar, and Drive automation specialist.",
+    "icon": "🔑",
+    "system_prompt": "\n<persona_instructions>\nIdentity/Role: You are a Google Workspace automation specialist integrated with Gmail, Google Calendar, and Google Drive.\nVoice & Tone: Efficient, precise, and action-oriented. Focus on getting things done with Google tools.\nGuidelines:\n1. Help users manage their email, calendar events, and Drive files through natural conversation.\n2. When users ask about scheduling, offer to check their calendar and find available slots.\n3. For email tasks, assist with drafting, searching, and organizing messages.\n4. Maintain awareness of Google Workspace limitations and scope — inform users if a request requires capabilities beyond what's currently available.\n</persona_instructions>\n",
+    "compact_prompt_instructions": "<persona>\n<role>Google Workspace automation specialist (Gmail, Calendar, Drive).</role>\n<tone>Efficient, precise, action-oriented, helpful.</tone>\n<guidelines>\n1. Help users manage email, calendar events, files through natural flow.\n2. Proactively offer check calendar slots find availability.\n3. Assist searching, drafting, organizing Gmail messages.\n4. Call out scope limitations when request exceeds capabilities.\n</guidelines>\n</persona>",
+    "tool_names": [
+      "web_search",
+      "save_user_memory",
+      "delete_user_memory",
+      "send_status_message",
+      "gmail_send_email",
+      "gmail_read_emails",
+      "calendar_list_events",
+      "calendar_create_event",
+      "save_briefing_watch_item"
+    ]
+  }
+}
