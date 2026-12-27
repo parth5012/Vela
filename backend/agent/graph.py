@@ -1,27 +1,36 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import re
+import threading
+from typing import TYPE_CHECKING
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langgraph.graph import END, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
-from langsmith import traceable
 
-from agent.prompt import build_system_prompt
 from agent.registry import AGENT_REGISTRY
-from agent.state import AgentState
 from db.models import Conversation, Experience
 from db.session import get_db_session
-from skills import skills
-from tools import tools_list
 from utils import config, env_keys
 from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
+if TYPE_CHECKING:
+    from agent.state import AgentState
+
 logger = StructuredLogger("GraphSupervisor")
 
-@traceable(name='Supervisor')
-def supervisor_node(state: AgentState) -> dict:
+async def build_system_prompt(state: AgentState) -> str:
+    """Lazy wrapper for ``agent.prompt.build_system_prompt`` (preserves AsyncMock patching)."""
+    from agent.prompt import build_system_prompt as _build_system_prompt
+
+    return await _build_system_prompt(state)
+
+_traced_supervisor_node = None
+_supervisor_trace_lock = threading.Lock()
+
+
+def _supervisor_node_impl(state: AgentState) -> dict:  # noqa: C901
     # 1. Load active_skill from database if valid db_conv_id is set
     active_skill = state.get("active_skill")
     db_conv_id = state.get("db_conv_id")
@@ -35,6 +44,8 @@ def supervisor_node(state: AgentState) -> dict:
             pass
 
     # 2. Format a system classification prompt containing the descriptions of registered skills
+    from skills import skills
+
     skills_with_descriptions = "\n".join([f"- {s.name}: {s.description}" for s in skills])
     skills_list = [s.name for s in skills]
 
@@ -143,6 +154,21 @@ Example response format:
     return {"active_skill": new_active_skill, "next_node": "chatbot"}
 
 
+def supervisor_node(state: AgentState) -> dict:
+    """Classify user intent for skill activation, lazily attaching LangSmith tracing."""
+    global _traced_supervisor_node
+    fn = _traced_supervisor_node
+    if fn is None:
+        with _supervisor_trace_lock:
+            fn = _traced_supervisor_node
+            if fn is None:
+                from langsmith import traceable
+
+                fn = traceable(name="Supervisor")(_supervisor_node_impl)
+                _traced_supervisor_node = fn
+    return fn(state)
+
+
 def _normalize_content(content) -> str:
     """Normalize LangChain AIMessage content (string, dict, or list of content blocks) to a plain string."""
     if isinstance(content, str):
@@ -211,6 +237,8 @@ async def chatbot_node(state: AgentState) -> dict:
                     # In case of any introspection issues, default to binding it just in case
                     allowed_tool_names = list(allowed_tool_names) + ["device_screenshot"]
 
+            from tools import tools_list
+
             allowed_tools = [t for t in tools_list if t.name in allowed_tool_names]
 
             llm = get_llm().bind_tools(allowed_tools or tools_list)
@@ -270,6 +298,8 @@ async def chatbot_node(state: AgentState) -> dict:
         except Exception as e:
             logger.error("Failed to persist experience turn", error=str(e))
 
+    from langgraph.graph import END
+
     result = {"messages": [response_msg], "next_node": END}
     if experience_id:
         result["experience_id"] = experience_id
@@ -325,24 +355,81 @@ def get_tool_node():
                 )
             return {"messages": tool_outputs}
         return dry_run_tool_executor
+    from langgraph.prebuilt import ToolNode
+
+    from tools import tools_list
+
     return ToolNode(tools_list)
 
-workflow = StateGraph(AgentState)
-workflow.add_node("supervisor", supervisor_node)
-workflow.add_node("chatbot", chatbot_node)
-workflow.add_node("tools", get_tool_node())
 
-workflow.set_entry_point("supervisor")
-workflow.add_conditional_edges(
-    "supervisor",
-    lambda state: state["next_node"],
-    {
-        # "web_search": "web_search",
-        "chatbot": "chatbot",
-        END: END
-    }
-)
-workflow.add_conditional_edges("chatbot", tools_condition, {"tools": "tools", END: END})
-workflow.add_edge("tools", "chatbot")
-graph = workflow.compile()
+def _compile_workflow():
+    from langgraph.graph import END, StateGraph
+    from langgraph.prebuilt import tools_condition
+
+    from agent.state import AgentState
+
+    workflow = StateGraph(AgentState)
+    workflow.add_node("supervisor", supervisor_node)
+    workflow.add_node("chatbot", chatbot_node)
+    workflow.add_node("tools", get_tool_node())
+
+    workflow.set_entry_point("supervisor")
+    workflow.add_conditional_edges(
+        "supervisor",
+        lambda state: state["next_node"],
+        {
+            # "web_search": "web_search",
+            "chatbot": "chatbot",
+            END: END,
+        },
+    )
+    workflow.add_conditional_edges("chatbot", tools_condition, {"tools": "tools", END: END})
+    workflow.add_edge("tools", "chatbot")
+    return workflow.compile()
+
+
+class _LazyGraph:
+    """Thread-safe lazy proxy for the compiled LangGraph workflow.
+
+    Defers importing ``langgraph``, ``langsmith``, ``tools``, ``skills``, and
+    ``agent.prompt`` until the graph is actually invoked, while defining
+    ``astream_events`` and ``ainvoke`` directly on the proxy so test patches on
+    those attributes save/restore cleanly without triggering compilation.
+    """
+
+    def __init__(self) -> None:
+        self._compiled = None
+        self._lock = threading.Lock()
+
+    def _ensure_compiled(self):
+        compiled = self._compiled
+        if compiled is not None:
+            return compiled
+        with self._lock:
+            compiled = self._compiled
+            if compiled is None:
+                compiled = _compile_workflow()
+                self._compiled = compiled
+        return compiled
+
+    def astream_events(self, *args, **kwargs):
+        return self._ensure_compiled().astream_events(*args, **kwargs)
+
+    async def ainvoke(self, *args, **kwargs):
+        return await self._ensure_compiled().ainvoke(*args, **kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self._ensure_compiled(), name)
+
+
+graph = _LazyGraph()
+
+
+def __getattr__(name: str):
+    if name == "tools_list":
+        from tools import tools_list as _tools_list
+
+        return _tools_list
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
 

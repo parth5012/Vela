@@ -1,9 +1,82 @@
+import sys
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import JSON, DateTime, Integer, String, Float, Boolean, Column, ForeignKey, BigInteger, Text, UniqueConstraint, Index, text
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import declarative_base, validates
+from sqlalchemy.types import UserDefinedType
+
+from utils import config, env_keys
 from utils.ulid import generate_ulid
-from pgvector.sqlalchemy import Vector
+
+
+class _LazyPgVector(UserDefinedType):
+    """Lazy SQLAlchemy type for pgvector's ``Vector`` column type.
+
+    Avoids importing ``pgvector`` (which eagerly pulls ``numpy`` and
+    ``sqlalchemy.dialects.postgresql``) on SQLite or during cold module import,
+    while preserving ``MemoryVector.vector.cosine_distance(...)`` expression
+    building and Postgres ``VECTOR(dim)`` DDL / bind / result processing.
+    """
+
+    cache_ok = True
+
+    def __init__(self, dim: int | None = None):
+        super().__init__()
+        self.dim = dim
+
+    def _resolve_pgvector(self):
+        from pgvector.sqlalchemy import Vector
+
+        return Vector(self.dim)
+
+    def get_col_spec(self, **kw):
+        return self._resolve_pgvector().get_col_spec(**kw)
+
+    def bind_processor(self, dialect):
+        if dialect.name != "postgresql":
+            return lambda value: None if value is None else str(value)
+        return self._resolve_pgvector().bind_processor(dialect)
+
+    def literal_processor(self, dialect):
+        if dialect.name != "postgresql":
+            string_literal_processor = String()._cached_literal_processor(dialect)
+            return lambda value: string_literal_processor(
+                None if value is None else str(value)
+            )
+        return self._resolve_pgvector().literal_processor(dialect)
+
+    def result_processor(self, dialect, coltype):
+        if dialect.name != "postgresql":
+            return None
+        return self._resolve_pgvector().result_processor(dialect, coltype)
+
+    class comparator_factory(UserDefinedType.Comparator):
+        def l2_distance(self, other):
+            return self.op("<->", return_type=Float)(other)
+
+        def max_inner_product(self, other):
+            return self.op("<#>", return_type=Float)(other)
+
+        def cosine_distance(self, other):
+            return self.op("<=>", return_type=Float)(other)
+
+        def l1_distance(self, other):
+            return self.op("<+>", return_type=Float)(other)
 
 Base = declarative_base()
 
@@ -73,7 +146,7 @@ class MemoryVector(Base):
     __tablename__ = "memory_vectors"
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
-    vector = Column("embedding", Vector(EMBEDDING_DIMENSIONS), nullable=False)
+    vector = Column("embedding", _LazyPgVector(EMBEDDING_DIMENSIONS), nullable=False)
     content = Column(String, nullable=False)
     created_at = Column(DateTime, default=utcnow_naive)
 
@@ -88,11 +161,33 @@ class MemoryVector(Base):
             )
         return value
 
+def _experience_unconsolidated_index() -> Index:
+    """Build the partial index without triggering Postgres dialect import on SQLite."""
+    db_url = config.get(env_keys.DATABASE_URL, "")
+    is_testing = (
+        "pytest" in sys.modules
+        or "unittest" in sys.modules
+        or config.get(env_keys.PYTEST_CURRENT_TEST) is not None
+    )
+    if is_testing or db_url.startswith("sqlite"):
+        return Index(
+            "ix_experiences_unconsolidated",
+            "created_at",
+            sqlite_where=text("consolidated = false"),
+        )
+    return Index(
+        "ix_experiences_unconsolidated",
+        "created_at",
+        postgresql_where=text("consolidated = false"),
+        sqlite_where=text("consolidated = false"),
+    )
+
+
 class Experience(Base):
     __tablename__ = "experiences"
     __table_args__ = (
         Index("ix_experiences_conversation_created", "conversation_id", "created_at"),
-        Index("ix_experiences_unconsolidated", "created_at", postgresql_where=text("consolidated = false"), sqlite_where=text("consolidated = false")),
+        _experience_unconsolidated_index(),
     )
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
