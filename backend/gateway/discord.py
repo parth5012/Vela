@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 
-from langchain_core.messages import HumanMessage
-
 from agent.graph import graph
 from db.database import PostgresDB
 from utils import config, env_keys
@@ -65,6 +63,8 @@ class DiscordGateway:
                     )
                     
                     # Hardcode "personal assistant" agent — ignore any database-defined agent
+                    from langchain_core.messages import HumanMessage
+
                     inputs = {
                         "messages": [HumanMessage(content=message.content)],
                         "telegram_chat_id": 0,

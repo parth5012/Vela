@@ -1,8 +1,6 @@
 import asyncio
 from collections import deque
 
-from langchain_core.messages import AIMessage, HumanMessage
-
 from agent.graph import graph
 from db.database import PostgresDB
 from utils import config, env_keys
@@ -93,6 +91,8 @@ class TelegramGateway:
             
             # Run the LangGraph supervisor graph
             # Hardcode "personal assistant" agent — ignore any database-defined agent
+            from langchain_core.messages import HumanMessage
+
             inputs = {
                 "messages": [HumanMessage(content=message_text)],
                 "telegram_chat_id": chat_id,
@@ -132,6 +132,8 @@ class TelegramGateway:
         try:
             res = await graph.ainvoke(inputs)
             if "messages" in res:
+                from langchain_core.messages import AIMessage
+
                 # Send new messages generated during the graph execution
                 new_messages = res["messages"][len(inputs["messages"]):]
                 for msg in new_messages:

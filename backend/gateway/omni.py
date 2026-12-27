@@ -4,10 +4,8 @@ import secrets
 import uuid
 
 from fastapi import WebSocket, WebSocketDisconnect, status
-from langchain_core.messages import HumanMessage, SystemMessage
 
 from utils import config, env_keys
-from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
 logger = StructuredLogger("OmniGateway")
@@ -44,6 +42,8 @@ async def handle_omni_session(websocket: WebSocket, token: str | None = None):
 
     async def run_text_turn(prompt_text: str, keyframe_b64: str | None):
         try:
+            from utils.llm import get_llm
+
             llm = get_llm()
             system_prompt = (
                 "You are Vela Omni, a real-time conversational personal assistant with eyes and ears. "
@@ -56,6 +56,8 @@ async def handle_omni_session(websocket: WebSocket, token: str | None = None):
                 ]
             else:
                 human_content = prompt_text
+
+            from langchain_core.messages import HumanMessage, SystemMessage
 
             messages = [SystemMessage(content=system_prompt), HumanMessage(content=human_content)]
             full_transcript = []
