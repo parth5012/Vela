@@ -1,0 +1,50 @@
+{
+  "id": "vela-google-workspace-fixture",
+  "version": "1.0.0",
+  "name": "Google Workspace Plugin Fixture",
+  "description": "Test-only Google Workspace manifest fixture for PLG-03 blackbox verification.",
+  "author": "Vela",
+  "capabilities": ["tools", "oauth", "personas"],
+  "permissions": ["oauth:google"],
+  "oauth_scopes": [
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events"
+  ],
+  "minAppVersion": "1.0.0",
+  "tools": [
+    {
+      "name": "gmail_send_email",
+      "description": "Sends Gmail via server-side OAuth.",
+      "oauth_scopes": ["https://www.googleapis.com/auth/gmail.modify"]
+    },
+    {
+      "name": "gmail_read_emails",
+      "description": "Reads Gmail via server-side OAuth.",
+      "oauth_scopes": ["https://www.googleapis.com/auth/gmail.modify"]
+    },
+    {
+      "name": "calendar_list_events",
+      "description": "Lists Calendar events via server-side OAuth.",
+      "oauth_scopes": ["https://www.googleapis.com/auth/calendar.events"]
+    },
+    {
+      "name": "calendar_create_event",
+      "description": "Creates Calendar events via server-side OAuth.",
+      "oauth_scopes": ["https://www.googleapis.com/auth/calendar.events"]
+    }
+  ],
+  "agent": {
+    "id": "google_workspace",
+    "name": "Google Workspace",
+    "description": "Gmail, Calendar, and Drive automation specialist.",
+    "icon": "🔑",
+    "system_prompt": "<persona_instructions>Google Workspace fixture prompt</persona_instructions>",
+    "compact_prompt_instructions": "<persona><role>Google Workspace fixture</role></persona>",
+    "tool_names": [
+      "gmail_send_email",
+      "gmail_read_emails",
+      "calendar_list_events",
+      "calendar_create_event"
+    ]
+  }
+}
