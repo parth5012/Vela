@@ -12,6 +12,7 @@ from agent.registry import AGENT_REGISTRY
 from db.models import Conversation, Experience
 from db.session import get_db_session
 from utils import config, env_keys
+from utils.auth_gate import resolve_oauth_grant_status
 from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
@@ -190,6 +191,51 @@ def _normalize_content(content) -> str:
     return str(content)
 
 
+def resolve_agent_tools(agent_id: str) -> list:
+    """Resolve an agent's active tools at runtime, filtering OAuth-gated tools without grants."""
+    agent_config = AGENT_REGISTRY.get(agent_id)
+    allowed_tool_names = list(agent_config.tool_names) if agent_config else []
+
+    if agent_id == "device_agent":
+        try:
+            llm_obj = get_llm()
+            primary_model = llm_obj.first if hasattr(llm_obj, "first") else llm_obj
+            model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
+            if not model_name:
+                model_name = str(primary_model)
+            mn = model_name.lower()
+            if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
+                allowed_tool_names.append("device_screenshot")
+        except Exception:
+            allowed_tool_names.append("device_screenshot")
+
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from tools import tools_list
+
+    if any(name in GWORKSPACE_TOOL_SCOPES for name in allowed_tool_names):
+        grant_cache: dict[tuple[str, ...], bool] = {}
+        filtered: list[str] = []
+        for name in allowed_tool_names:
+            required = GWORKSPACE_TOOL_SCOPES.get(name)
+            if required is None:
+                filtered.append(name)
+                continue
+            if required not in grant_cache:
+                grant_cache[required] = bool(resolve_oauth_grant_status(required)["granted"])
+            if grant_cache[required]:
+                filtered.append(name)
+        allowed_tool_names = filtered
+
+    return [t for t in tools_list if t.name in allowed_tool_names]
+
+
+def _default_fallback_tools() -> list:
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from tools import tools_list
+
+    return [t for t in tools_list if t.name not in GWORKSPACE_TOOL_SCOPES]
+
+
 async def chatbot_node(state: AgentState) -> dict:
     api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     response_msg = None
@@ -209,39 +255,10 @@ async def chatbot_node(state: AgentState) -> dict:
 
     if has_provider_override or (api_key and not api_key.startswith("your_")):
         try:
-            # Resolve tools from the active agent's registry entry
+            # Resolve tools from the active agent's registry entry (and OAuth grant state).
             agent_id = state.get("agent") or "personal assistant"
-            agent_config = AGENT_REGISTRY.get(agent_id)
-            allowed_tool_names = agent_config.tool_names if agent_config else []
-            
-            # If agent_id is device_agent, check if get_llm() is vision capable
-            # If so, append device_screenshot to allowed_tool_names
-            if agent_id == "device_agent":
-                try:
-                    llm_obj = get_llm()
-                    # Resolve to primary model if it's a RunnableWithFallbacks
-                    primary_model = llm_obj
-                    if hasattr(llm_obj, "first"):
-                        primary_model = llm_obj.first
-                    
-                    # Extract model name and check vision capability
-                    model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
-                    if not model_name:
-                        model_name = str(primary_model)
-                    
-                    mn = model_name.lower()
-                    # If it's a known vision-capable model (like gemini, claude, gpt) or by default
-                    if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
-                        allowed_tool_names = list(allowed_tool_names) + ["device_screenshot"]
-                except Exception:
-                    # In case of any introspection issues, default to binding it just in case
-                    allowed_tool_names = list(allowed_tool_names) + ["device_screenshot"]
-
-            from tools import tools_list
-
-            allowed_tools = [t for t in tools_list if t.name in allowed_tool_names]
-
-            llm = get_llm().bind_tools(allowed_tools or tools_list)
+            allowed_tools = resolve_agent_tools(agent_id)
+            llm = get_llm().bind_tools(allowed_tools or _default_fallback_tools())
             if not system_prompt:
                 system_prompt = await build_system_prompt(state)
             chunks = []

@@ -47,6 +47,45 @@ def resolve_google_token_data(db) -> dict | None:
     return db.get_owner_oauth_tokens("google")
 
 
+def resolve_oauth_grant_status(
+    required_scopes: list[str] | tuple[str, ...],
+    db=None,
+) -> dict:
+    """Check whether the Owner's stored Google OAuth token satisfies required scopes.
+
+    Always evaluated at resolution time (never cached at import time).
+    """
+    scopes = list(required_scopes)
+    if db is None:
+        from db.database import PostgresDB
+
+        db = PostgresDB()
+    token_data = resolve_google_token_data(db)
+    client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
+    client_secret = config.get(env_keys.GOOGLE_CLIENT_SECRET)
+    has_token = bool(
+        token_data
+        and (token_data.get("access_token") or token_data.get("refresh_token"))
+        and client_id
+        and client_secret
+    )
+    if not has_token:
+        return {
+            "granted": False,
+            "connected": False,
+            "required_scopes": scopes,
+            "missing_scopes": scopes,
+        }
+    granted_scopes = set(token_data.get("scopes") or [])
+    missing = [scope for scope in scopes if scope not in granted_scopes]
+    return {
+        "granted": len(missing) == 0,
+        "connected": True,
+        "required_scopes": scopes,
+        "missing_scopes": missing,
+    }
+
+
 # Sentinel value returned when no valid credentials exist.
 # Tools check for this and surface the auth-required message to the user.
 AUTH_REQUIRED = {"status": "auth_required", "provider": "google"}

@@ -556,6 +556,16 @@ def toggle_plugin_skill(skill_name: str, payload: SkillToggleRequest):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.get("/api/plugins/{plugin_id}/grant-status", dependencies=[Depends(verify_api_key)])
+def get_plugin_grant_status(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            status_payload = plugin_service.get_grant_status(session, plugin_id)
+    if status_payload is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return status_payload
+
+
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
 def get_plugin_detail(plugin_id: str):
     with _plugin_lifecycle_lock:
@@ -2260,11 +2270,27 @@ def get_tools_manifest(
     agent_id: str = Query(..., description="The ID of the Agent"),
     conversation_id: Optional[str] = Query(None, description="Optional conversation UUID")
 ):
+    from plugins.registry import GWORKSPACE_AGENT_ID, GWORKSPACE_TOOL_SCOPES
+    from utils.auth_gate import resolve_oauth_grant_status
+
     agent_config = AGENT_REGISTRY.get(agent_id)
     if not agent_config:
         raise HTTPException(status_code=400, detail="Unknown agent_id")
 
-    tool_names = agent_config.tool_names[:3]
+    eligible_names: list[str] = []
+    grant_cache: dict[tuple[str, ...], bool] = {}
+    for name in agent_config.tool_names:
+        required_scopes = GWORKSPACE_TOOL_SCOPES.get(name)
+        if required_scopes is not None:
+            if required_scopes not in grant_cache:
+                grant_cache[required_scopes] = bool(
+                    resolve_oauth_grant_status(required_scopes)["granted"]
+                )
+            if not grant_cache[required_scopes]:
+                continue
+        eligible_names.append(name)
+
+    tool_names = eligible_names if agent_id == GWORKSPACE_AGENT_ID else eligible_names[:3]
 
     manifest_tools = []
     from tools import tools_list
@@ -2334,6 +2360,7 @@ class ToolInvokePayload(BaseModel):
     arguments: dict = Field(default_factory=dict)
     request_id: str
     decision_consent: bool = False
+    agent_id: Optional[str] = None
 
 
 @app.post("/api/tools/invoke")
@@ -2344,7 +2371,10 @@ async def invoke_tool(
     if not await asyncio.to_thread(check_rate_limit, api_key):
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Max 10 calls/min.")
 
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
     from tools import tools_list
+    from utils.auth_gate import resolve_oauth_grant_status
+
     t = next((tool for tool in tools_list if tool.name == payload.tool_name), None)
     if not t:
         return {
@@ -2356,6 +2386,55 @@ async def invoke_tool(
                 "message": f"Tool '{payload.tool_name}' not found."
             }
         }
+
+    required_scopes = GWORKSPACE_TOOL_SCOPES.get(payload.tool_name)
+    if required_scopes is not None:
+        with get_db_session() as session:
+            conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
+            conv_agent = conv.agent if conv else None
+        if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
+            return {
+                "request_id": payload.request_id,
+                "tool_name": payload.tool_name,
+                "status": "error",
+                "error": {
+                    "code": "AGENT_NOT_AUTHORIZED",
+                    "message": (
+                        f"Agent '{payload.agent_id}' does not match conversation agent "
+                        f"'{conv_agent}'."
+                    ),
+                },
+            }
+        calling_agent = conv_agent if conv_agent is not None else payload.agent_id
+        if not calling_agent or payload.tool_name not in AGENT_REGISTRY.get_tool_names(calling_agent):
+            return {
+                "request_id": payload.request_id,
+                "tool_name": payload.tool_name,
+                "status": "error",
+                "error": {
+                    "code": "AGENT_NOT_AUTHORIZED",
+                    "message": (
+                        f"Agent '{calling_agent or 'unknown'}' is not authorized "
+                        f"to invoke '{payload.tool_name}'."
+                    ),
+                },
+            }
+        grant_status = resolve_oauth_grant_status(required_scopes)
+        if not grant_status["granted"]:
+            missing = ", ".join(grant_status["missing_scopes"])
+            return {
+                "request_id": payload.request_id,
+                "tool_name": payload.tool_name,
+                "status": "error",
+                "error": {
+                    "code": "AUTH_REQUIRED",
+                    "message": (
+                        "Google Workspace OAuth grant is required before invoking "
+                        f"'{payload.tool_name}' (missing scopes: {missing}). "
+                        "Connect Google Workspace in Settings -> Connection."
+                    ),
+                },
+            }
 
     with get_db_session() as session:
         existing = session.query(ToolInvocation).filter_by(request_id=payload.request_id).first()
