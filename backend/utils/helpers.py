@@ -76,6 +76,7 @@ def get_title(conversation:str):
             content = "Mock Title"
         return MockResponse()
     try:
+        from utils.llm import get_llm
         return get_llm().invoke("Return the Title for this conversation below , do not generate any other word except for the title no preamble : \n Conversation \n" + conversation)
     except Exception:
         class MockResponse:
