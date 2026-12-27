@@ -87,7 +87,6 @@ export function normalizeRemoteAgent(raw: unknown): AgentPatch | null {
     patch.compactPromptInstructions = candidate.compactPromptInstructions;
   }
   if (typeof candidate.model === 'string') patch.model = candidate.model;
-  if (typeof candidate.is_preset === 'boolean') patch.is_preset = candidate.is_preset;
   return patch;
 }
 

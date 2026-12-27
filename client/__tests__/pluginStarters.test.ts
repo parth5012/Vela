@@ -194,7 +194,12 @@ describe('suggestion starters plugin', () => {
     // Local DB rows mirror the agent ids the installed starters point at,
     // plus one custom agent no server payload knows about.
     const localAgents: Agent[] = [
-      ...starterAgentIds.map((id) => ({ id, name: `Local ${id}`, icon: '🤖' })),
+      ...starterAgentIds.map((id) => ({
+        id,
+        name: `Local ${id}`,
+        icon: '🤖',
+        ...(id === 'teacher' ? { is_preset: true } : {}),
+      })),
       { id: 'my-custom', name: 'My Custom', icon: '✨' },
     ];
 
