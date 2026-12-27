@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date as dt_date
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import httpx
@@ -37,7 +37,6 @@ from fastapi import (
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from httpx import HTTPStatusError
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import AliasChoices, BaseModel, Field
 
 from admin.bootstrap import bootstrap_render_key
@@ -81,12 +80,15 @@ from utils.model_manifest import (
 )
 from utils.ulid import generate_ulid
 
+if TYPE_CHECKING:
+    from langchain_core.messages import BaseMessage
+
 # Lazy-loaded on first OAuth request; kept at module scope for test patching.
 Flow = None
 
 # Eval-only in-memory conversation history keyed by normalized thread_id.
 # Retains multi-turn dialogue state during evaluations without writing to Experience database.
-_EVAL_THREAD_HISTORY: dict[str, list[BaseMessage]] = {}
+_EVAL_THREAD_HISTORY: "dict[str, list[BaseMessage]]" = {}
 
 
 def clear_eval_thread_history(thread_id: Optional[str] = None) -> None:
@@ -363,18 +365,32 @@ def health_check():
 def list_threads():
     try:
         with get_db_session() as session:
-            client = DBClient(session)
-            threads = client.get_client_conversations()
+            rows = (
+                session.query(
+                    Conversation.id,
+                    Conversation.title,
+                    Conversation.agent,
+                    Conversation.is_pinned,
+                    Conversation.created_at,
+                    Conversation.updated_at,
+                )
+                .filter(
+                    Conversation.telegram_chat_id.is_(None),
+                    Conversation.discord_channel_id.is_(None),
+                )
+                .order_by(Conversation.updated_at.desc())
+                .all()
+            )
             return JSONResponse([
                 {
-                    "id": t.id,
-                    "title": t.title or "New Chat",
-                    "agent": t.agent,
-                    "is_pinned": t.is_pinned,
-                    "created_at": t.created_at.isoformat(),
-                    "updated_at": t.updated_at.isoformat()
+                    "id": conv_id,
+                    "title": title or "New Chat",
+                    "agent": agent,
+                    "is_pinned": is_pinned,
+                    "created_at": created_at.isoformat(),
+                    "updated_at": updated_at.isoformat(),
                 }
-                for t in threads
+                for conv_id, title, agent, is_pinned, created_at, updated_at in rows
             ])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -434,15 +450,17 @@ def _publish_committed_plugins() -> None:
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return [
-        {
-            "id": cfg.identifier,
-            "name": cfg.display_name,
-            "description": cfg.description,
-            "compact_prompt_instructions": cfg.compact_prompt_instructions,
-        }
-        for cfg in AGENT_REGISTRY.list_agents()
-    ]
+    return JSONResponse(
+        content=[
+            {
+                "id": cfg.identifier,
+                "name": cfg.display_name,
+                "description": cfg.description,
+                "compact_prompt_instructions": cfg.compact_prompt_instructions,
+            }
+            for cfg in AGENT_REGISTRY.list_agents()
+        ]
+    )
 
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
@@ -464,7 +482,7 @@ def list_plugins(refresh: bool = Query(False)):
 @app.get("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
 def list_installed_plugins():
     with get_db_session() as session:
-        return plugin_service.list_installed(session)
+        return JSONResponse(content=plugin_service.list_installed(session))
 
 
 @app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
@@ -525,7 +543,7 @@ app.include_router(plugins_router, dependencies=[Depends(verify_api_key)])
 def list_plugin_skills():
     with _plugin_lifecycle_lock:
         with get_db_session() as session:
-            return plugin_service.list_skills(session)
+            return JSONResponse(content=plugin_service.list_skills(session))
 
 
 @app.put("/api/plugins/skills/{skill_name}", dependencies=[Depends(verify_api_key)])
@@ -557,25 +575,39 @@ def get_thread_history(
     normalized_id = normalize_thread_id(thread_id)
     try:
         with get_db_session() as session:
-            conv = session.query(Conversation).filter_by(id=normalized_id).first()
-            if not conv:
+            if session.query(Conversation.id).filter_by(id=normalized_id).first() is None:
                 raise HTTPException(status_code=404, detail="Thread not found")
 
-            client = DBClient(session)
-            experiences = client.get_conversation_history(normalized_id, limit=limit, before_id=before_id)
+            query = session.query(
+                Experience.id,
+                Experience.user_query,
+                Experience.agent_response,
+                Experience.created_at,
+            ).filter(Experience.conversation_id == normalized_id)
+            if before_id:
+                anchor = session.query(Experience.created_at).filter_by(id=before_id).first()
+                if anchor and anchor[0] is not None:
+                    query = query.filter(Experience.created_at < anchor[0])
+            if limit:
+                rows = query.order_by(Experience.created_at.desc()).limit(limit).all()
+                rows.reverse()
+            else:
+                rows = query.order_by(Experience.created_at.asc()).all()
+
             messages = []
-            for exp in experiences:
+            for exp_id, user_query, agent_response, created_at in rows:
+                created_iso = created_at.isoformat()
                 messages.append({
-                    "id": f"usr-{exp.id}",
+                    "id": f"usr-{exp_id}",
                     "role": "user",
-                    "content": exp.user_query,
-                    "created_at": exp.created_at.isoformat()
+                    "content": user_query,
+                    "created_at": created_iso,
                 })
                 messages.append({
-                    "id": f"ast-{exp.id}",
+                    "id": f"ast-{exp_id}",
                     "role": "assistant",
-                    "content": exp.agent_response,
-                    "created_at": exp.created_at.isoformat()
+                    "content": agent_response,
+                    "created_at": created_iso,
                 })
             return JSONResponse(messages)
     except HTTPException:
@@ -1039,6 +1071,8 @@ async def chat_message(payload: MessagePayload):
                         "type": "image_url",
                         "image_url": {"url": att_url}
                     })
+
+            from langchain_core.messages import AIMessage, HumanMessage
 
             if content_blocks:
                 human_msg = HumanMessage(content=content_blocks)
@@ -2651,45 +2685,47 @@ def sync_pull(
     limit: int = Query(50, description="The maximum number of items to return")
 ):
     with get_db_session() as session:
-        android_convs = session.query(Conversation).filter_by(source="android_client").all()
-        android_conv_ids = [c.id for c in android_convs]
-
-        if not android_conv_ids:
-            return JSONResponse({
-                "operations": [],
-                "cursor": cursor,
-                "has_more": False
-            })
-
-        query = session.query(SyncMessage).filter(
-            SyncMessage.conversation_id.in_(android_conv_ids),
-            SyncMessage.provider != "android_client"
+        query = (
+            session.query(
+                SyncMessage.id,
+                SyncMessage.conversation_id,
+                SyncMessage.role,
+                SyncMessage.content,
+                SyncMessage.provider,
+                SyncMessage.created_at,
+            )
+            .join(Conversation, SyncMessage.conversation_id == Conversation.id)
+            .filter(
+                Conversation.source == "android_client",
+                SyncMessage.provider != "android_client",
+            )
         )
 
         if cursor:
             query = query.filter(SyncMessage.id > cursor)
 
-        messages = query.order_by(SyncMessage.id.asc()).limit(limit + 1).all()
+        rows = query.order_by(SyncMessage.id.asc()).limit(limit + 1).all()
 
-        has_more = len(messages) > limit
+        has_more = len(rows) > limit
         if has_more:
-            messages = messages[:limit]
+            rows = rows[:limit]
 
-        latest_ulid = messages[-1].id if messages else cursor
+        latest_ulid = rows[-1][0] if rows else cursor
 
-        operations = []
-        for msg in messages:
-            operations.append({
-                "id": msg.id,
+        operations = [
+            {
+                "id": msg_id,
                 "type": "message",
-                "conversation_id": msg.conversation_id,
+                "conversation_id": conv_id,
                 "payload": {
-                    "role": msg.role,
-                    "content": msg.content,
-                    "provider": msg.provider,
-                    "created_at": msg.created_at
-                }
-            })
+                    "role": role,
+                    "content": content,
+                    "provider": provider,
+                    "created_at": created_at,
+                },
+            }
+            for msg_id, conv_id, role, content, provider, created_at in rows
+        ]
 
     return JSONResponse({
         "operations": operations,
@@ -2834,6 +2870,8 @@ async def execute_task_run(payload: TaskRunPayload):
             detail=f"Unsupported agent: '{payload.agent}'. Supported agents are: {allowed_agents}"
         )
     
+    from langchain_core.messages import HumanMessage
+
     initial_state = {
         "messages": [HumanMessage(content=payload.prompt)],
         "next_node": "supervisor",
