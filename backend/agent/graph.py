@@ -236,16 +236,20 @@ def _default_fallback_tools() -> list:
     return [t for t in tools_list if t.name not in GWORKSPACE_TOOL_SCOPES]
 
 
+def _effective_agent_tools(agent_id: str) -> list:
+    allowed_tools = resolve_agent_tools(agent_id)
+    if allowed_tools:
+        return allowed_tools
+    if AGENT_REGISTRY.get(agent_id) is None:
+        return _default_fallback_tools()
+    return []
+
+
 async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
     try:
         agent_id = state.get("agent") or "personal assistant"
-        allowed_tools = resolve_agent_tools(agent_id)
-        if allowed_tools:
-            llm = get_llm().bind_tools(allowed_tools)
-        elif AGENT_REGISTRY.get(agent_id) is None:
-            llm = get_llm().bind_tools(_default_fallback_tools())
-        else:
-            llm = get_llm()
+        allowed_tools = _effective_agent_tools(agent_id)
+        llm = get_llm().bind_tools(allowed_tools) if allowed_tools else get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
         chunks = []
@@ -393,7 +397,7 @@ def get_tool_node():
         agent_id = state.get("agent") or "personal assistant"
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
-        allowed_tools = resolve_agent_tools(agent_id)
+        allowed_tools = _effective_agent_tools(agent_id)
         allowed_names = {tool.name for tool in allowed_tools}
 
         allowed_calls = []

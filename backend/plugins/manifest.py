@@ -53,6 +53,16 @@ class SkillManifestEntry(BaseModel):
         return stripped
 
 
+def _clean_non_empty_strings(values: list[str], message: str) -> list[str]:
+    cleaned: list[str] = []
+    for value in values:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError(message)
+        cleaned.append(stripped)
+    return cleaned
+
+
 class ToolManifestEntry(BaseModel):
     """Single tool definition inside a declarative plugin manifest."""
 
@@ -74,14 +84,7 @@ class ToolManifestEntry(BaseModel):
     @field_validator("oauth_scopes")
     @classmethod
     def _require_non_empty_tool_scopes(cls, values: list[str]) -> list[str]:
-        cleaned: list[str] = []
-        for value in values:
-            stripped = value.strip()
-            if not stripped:
-                msg = "Tool manifest entry oauth_scopes values must be non-empty"
-                raise ValueError(msg)
-            cleaned.append(stripped)
-        return cleaned
+        return _clean_non_empty_strings(values, "Tool manifest entry oauth_scopes values must be non-empty")
 
 
 class PluginManifest(BaseModel):
@@ -115,14 +118,7 @@ class PluginManifest(BaseModel):
     @field_validator("oauth_scopes")
     @classmethod
     def _require_non_empty_oauth_scopes(cls, values: list[str]) -> list[str]:
-        cleaned: list[str] = []
-        for value in values:
-            stripped = value.strip()
-            if not stripped:
-                msg = "Plugin manifest oauth_scopes entries must be non-empty"
-                raise ValueError(msg)
-            cleaned.append(stripped)
-        return cleaned
+        return _clean_non_empty_strings(values, "Plugin manifest oauth_scopes entries must be non-empty")
 
 
 class CatalogEntry(BaseModel):
