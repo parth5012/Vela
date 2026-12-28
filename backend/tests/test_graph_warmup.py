@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -156,7 +157,7 @@ def test_graph_warmup_failure_logged_and_non_fatal(monkeypatch):
 
 
 def test_lazy_graph_warm_is_thread_safe_and_preserves_get_llm():
-    """Concurrent warm() calls compile once and leave agent.graph.get_llm as None."""
+    """Concurrent warm() calls load once without compiling and leave get_llm as None."""
     lazy = graph_mod._LazyGraph()
     compile_calls = 0
     compile_lock = threading.Lock()
@@ -188,6 +189,72 @@ def test_lazy_graph_warm_is_thread_safe_and_preserves_get_llm():
             t.join(timeout=5.0)
 
     assert not errors
-    assert compile_calls == 1
+    assert compile_calls == 0
+    assert lazy._compiled is None
     assert lazy._warmed is True
     assert graph_mod.get_llm is None
+
+
+def test_warm_leaves_tool_mode_live_for_eval_flags(monkeypatch):
+    """warm() must not compile, so eval/dry-run flags set later still take effect."""
+    lazy = graph_mod._LazyGraph()
+    lazy.warm()
+    assert lazy._compiled is None
+
+    monkeypatch.setenv(env_keys.VELA_EVAL_MODE, "1")
+    dry_node = graph_mod.get_tool_node()
+    assert getattr(dry_node, "__name__", "") == "dry_run_tool_executor"
+
+    monkeypatch.delenv(env_keys.VELA_EVAL_MODE)
+    live_node = graph_mod.get_tool_node()
+    assert type(live_node).__name__ == "ToolNode"
+
+
+def test_graph_warmup_failure_allows_background_retry(monkeypatch):
+    """A failed background warmup resets the started flag so a later probe retries."""
+    monkeypatch.delenv("VELA_DISABLE_GRAPH_WARMUP", raising=False)
+    monkeypatch.setattr(main_mod, "_graph_warm_started", False)
+
+    attempts = 0
+    done = threading.Event()
+
+    def flaky_warm():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("warm-boom")
+        done.set()
+
+    monkeypatch.setattr(main_mod.graph, "warm", flaky_warm)
+
+    first = main_mod._start_graph_warmup_once()
+    assert first is not None
+    first.join(timeout=2.0)
+    assert attempts == 1
+    assert main_mod._graph_warm_started is False
+
+    second = main_mod._start_graph_warmup_once()
+    assert second is not None
+    assert done.wait(timeout=2.0), "Retried warmup did not run"
+    second.join(timeout=2.0)
+    assert attempts == 2
+
+
+def test_lifespan_exit_before_timer_fires_cancels_warmup(monkeypatch):
+    """Exiting lifespan before the 50 ms fallback fires cancels the background warmup."""
+    monkeypatch.delenv("VELA_DISABLE_GRAPH_WARMUP", raising=False)
+    monkeypatch.setattr(main_mod, "_graph_warm_started", False)
+
+    calls = 0
+
+    def fake_warm():
+        nonlocal calls
+        calls += 1
+
+    monkeypatch.setattr(main_mod.graph, "warm", fake_warm)
+
+    with TestClient(main_mod.app):
+        pass
+    time.sleep(0.15)
+
+    assert calls == 0

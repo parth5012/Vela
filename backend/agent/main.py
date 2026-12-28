@@ -288,15 +288,18 @@ _graph_warm_started = False
 
 
 def _is_graph_warmup_disabled() -> bool:
-    raw = config.get("VELA_DISABLE_GRAPH_WARMUP", "")
+    raw = config.get(env_keys.VELA_DISABLE_GRAPH_WARMUP, "")
     return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _run_graph_warmup() -> None:
+    global _graph_warm_started
     try:
         graph.warm()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Background graph warmup failed", error=str(exc))
+        with _graph_warm_lock:
+            _graph_warm_started = False
 
 
 def _start_graph_warmup_once() -> threading.Thread | None:
@@ -312,7 +315,13 @@ def _start_graph_warmup_once() -> threading.Thread | None:
         name="vela-graph-warm",
         daemon=True,
     )
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError as exc:
+        logger.warning("Background graph warmup thread start failed", error=str(exc))
+        with _graph_warm_lock:
+            _graph_warm_started = False
+        return None
     return thread
 
 
@@ -369,7 +378,8 @@ SCOPES = [
 @app.get("/")
 def health(background_tasks: BackgroundTasks):
     logger.info("Health check pinged")
-    background_tasks.add_task(_start_graph_warmup_once)
+    if not _graph_warm_started:
+        background_tasks.add_task(_start_graph_warmup_once)
     return {"status": "ok"}
 
     
@@ -407,7 +417,8 @@ app.include_router(admin_api_router, dependencies=[Depends(verify_api_key)])
 @app.get("/health", dependencies=[Depends(verify_api_key)])
 def health_check(background_tasks: BackgroundTasks):
     logger.info("Health check pinged")
-    background_tasks.add_task(_start_graph_warmup_once)
+    if not _graph_warm_started:
+        background_tasks.add_task(_start_graph_warmup_once)
     return {"status": "ok", "tool_proxy": "available"}
 
 

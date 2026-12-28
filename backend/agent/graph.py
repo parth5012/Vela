@@ -439,13 +439,27 @@ class _LazyGraph:
         return compiled
 
     def warm(self) -> None:
-        """Pre-compile the graph and load lazy turn dependencies once, thread-safely."""
+        """Pre-load lazy turn dependencies once, thread-safely, without compiling.
+
+        Compilation intentionally stays at first-turn time: ``_compile_workflow``
+        evaluates ``VELA_EVAL_MODE`` / ``VELA_TOOL_MODE`` inside ``get_tool_node``
+        and bakes the result into the compiled graph. Compiling here, right after
+        startup or a health probe, would freeze live-tool mode before an
+        in-process harness can set fail-closed dry-run flags. Loading the imports
+        still removes the bulk of first-turn latency; the remaining compile of
+        the already-imported modules is small.
+        """
         if self._warmed:
             return
         with self._warm_lock:
             if self._warmed:
                 return
-            self._ensure_compiled()
+            import langgraph.graph  # noqa: F401
+            import langgraph.prebuilt  # noqa: F401
+
+            from agent.state import AgentState  # noqa: F401
+            from tools import tools_list  # noqa: F401
+
             _ensure_supervisor_traced()
             for mod_name in ("agent.prompt", "skills", "tools.pending_tasks"):
                 importlib.import_module(mod_name)
