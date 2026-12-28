@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import re
 import threading
@@ -168,8 +169,8 @@ Example response format:
     return {"active_skill": new_active_skill, "next_node": "chatbot"}
 
 
-def supervisor_node(state: AgentState) -> dict:
-    """Classify user intent for skill activation, lazily attaching LangSmith tracing."""
+def _ensure_supervisor_traced():
+    """Lazily attach LangSmith tracing to the supervisor node once, thread-safely."""
     global _traced_supervisor_node
     fn = _traced_supervisor_node
     if fn is None:
@@ -180,7 +181,12 @@ def supervisor_node(state: AgentState) -> dict:
 
                 fn = traceable(name="Supervisor")(_supervisor_node_impl)
                 _traced_supervisor_node = fn
-    return fn(state)
+    return fn
+
+
+def supervisor_node(state: AgentState) -> dict:
+    """Classify user intent for skill activation, lazily attaching LangSmith tracing."""
+    return _ensure_supervisor_traced()(state)
 
 
 def _normalize_content(content) -> str:
@@ -418,6 +424,8 @@ class _LazyGraph:
     def __init__(self) -> None:
         self._compiled = None
         self._lock = threading.Lock()
+        self._warmed = False
+        self._warm_lock = threading.Lock()
 
     def _ensure_compiled(self):
         compiled = self._compiled
@@ -429,6 +437,19 @@ class _LazyGraph:
                 compiled = _compile_workflow()
                 self._compiled = compiled
         return compiled
+
+    def warm(self) -> None:
+        """Pre-compile the graph and load lazy turn dependencies once, thread-safely."""
+        if self._warmed:
+            return
+        with self._warm_lock:
+            if self._warmed:
+                return
+            self._ensure_compiled()
+            _ensure_supervisor_traced()
+            for mod_name in ("agent.prompt", "skills", "tools.pending_tasks"):
+                importlib.import_module(mod_name)
+            self._warmed = True
 
     def astream_events(self, *args, **kwargs):
         return self._ensure_compiled().astream_events(*args, **kwargs)

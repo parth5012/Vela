@@ -283,6 +283,49 @@ model_manifest_service = ModelManifestService(
 telegram_gateway = TelegramGateway(db=db)
 discord_gateway = DiscordGateway(db=db)
 
+_graph_warm_lock = threading.Lock()
+_graph_warm_started = False
+
+
+def _is_graph_warmup_disabled() -> bool:
+    raw = config.get("VELA_DISABLE_GRAPH_WARMUP", "")
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _run_graph_warmup() -> None:
+    try:
+        graph.warm()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background graph warmup failed", error=str(exc))
+
+
+def _start_graph_warmup_once() -> threading.Thread | None:
+    global _graph_warm_started
+    if _is_graph_warmup_disabled():
+        return None
+    with _graph_warm_lock:
+        if _graph_warm_started:
+            return None
+        _graph_warm_started = True
+    thread = threading.Thread(
+        target=_run_graph_warmup,
+        name="vela-graph-warm",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
+def _schedule_graph_warmup(delay_s: float = 0.05) -> asyncio.TimerHandle | None:
+    if _is_graph_warmup_disabled():
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return loop.call_later(delay_s, _start_graph_warmup_once)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from db.migrations import run_migrations
@@ -308,7 +351,12 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Installed plugin sync failed during startup", error=str(exc))
 
-    yield
+    warm_timer = _schedule_graph_warmup()
+    try:
+        yield
+    finally:
+        if warm_timer is not None:
+            warm_timer.cancel()
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
 
@@ -319,8 +367,9 @@ SCOPES = [
 ]
 
 @app.get("/")
-def health():
+def health(background_tasks: BackgroundTasks):
     logger.info("Health check pinged")
+    background_tasks.add_task(_start_graph_warmup_once)
     return {"status": "ok"}
 
     
@@ -356,8 +405,9 @@ app.include_router(admin_api_router, dependencies=[Depends(verify_api_key)])
 
 
 @app.get("/health", dependencies=[Depends(verify_api_key)])
-def health_check():
+def health_check(background_tasks: BackgroundTasks):
     logger.info("Health check pinged")
+    background_tasks.add_task(_start_graph_warmup_once)
     return {"status": "ok", "tool_proxy": "available"}
 
 
