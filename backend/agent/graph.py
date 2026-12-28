@@ -401,65 +401,56 @@ def get_tool_node():
         return dry_run_tool_executor
     from langgraph.prebuilt import ToolNode
 
-    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from tools import tools_list
 
-    def authorized_tool_executor(state: AgentState):
-        from langchain_core.messages import AIMessage, ToolMessage
+    def _check_workspace_tool_call(request):
+        from langchain_core.messages import ToolMessage
 
-        messages = state["messages"]
-        last_message = messages[-1]
-        tool_calls = list(getattr(last_message, "tool_calls", []) or [])
-        if not tool_calls:
-            return {"messages": []}
+        from plugins.registry import GWORKSPACE_TOOL_SCOPES
 
+        call = request.tool_call
+        name = call.get("name", "")
+        if name not in GWORKSPACE_TOOL_SCOPES:
+            return None
+        state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
-        allowed_tools = _effective_agent_tools(agent_id)
-        allowed_names = {tool.name for tool in allowed_tools}
-
-        allowed_calls = []
-        blocked_outputs: dict[int, ToolMessage] = {}
-        for idx, call in enumerate(tool_calls):
-            name = call.get("name", "")
-            if name in allowed_names:
-                allowed_calls.append((idx, call))
-                continue
-            if name in GWORKSPACE_TOOL_SCOPES and name in bound_names:
-                code = "AUTH_REQUIRED"
-                message = (
-                    f"Google Workspace OAuth grant is required before invoking '{name}'. "
-                    "Connect Google Workspace in Settings -> Connection."
-                )
-            else:
-                code = "AGENT_NOT_AUTHORIZED"
-                message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
-            blocked_outputs[idx] = ToolMessage(
-                content=json.dumps({"status": "error", "code": code, "tool": name, "message": message}),
-                tool_call_id=call.get("id", ""),
-                name=name,
+        allowed_names = {tool.name for tool in _effective_agent_tools(agent_id)}
+        if name in allowed_names:
+            return None
+        if name in bound_names:
+            code = "AUTH_REQUIRED"
+            message = (
+                f"Google Workspace OAuth grant is required before invoking '{name}'. "
+                "Connect Google Workspace in Settings -> Connection."
             )
+        else:
+            code = "AGENT_NOT_AUTHORIZED"
+            message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        return ToolMessage(
+            content=json.dumps({"status": "error", "code": code, "tool": name, "message": message}),
+            tool_call_id=call.get("id", ""),
+            name=name,
+        )
 
-        executed_by_idx: dict[int, ToolMessage] = {}
-        if allowed_calls:
-            filtered_msg = AIMessage(
-                content=getattr(last_message, "content", ""),
-                tool_calls=[call for _, call in allowed_calls],
-                id=getattr(last_message, "id", None),
-            )
-            node = ToolNode(allowed_tools)
-            result = node.invoke({**state, "messages": [*messages[:-1], filtered_msg]})
-            for (idx, _), out_msg in zip(allowed_calls, result.get("messages", []), strict=False):
-                executed_by_idx[idx] = out_msg
+    def _wrap_tool_call(request, handler):
+        blocked = _check_workspace_tool_call(request)
+        if blocked is not None:
+            return blocked
+        return handler(request)
 
-        ordered = [
-            executed_by_idx[idx] if idx in executed_by_idx else blocked_outputs[idx]
-            for idx in range(len(tool_calls))
-            if idx in executed_by_idx or idx in blocked_outputs
-        ]
-        return {"messages": ordered}
+    async def _awrap_tool_call(request, handler):
+        blocked = _check_workspace_tool_call(request)
+        if blocked is not None:
+            return blocked
+        return await handler(request)
 
-    return authorized_tool_executor
+    return ToolNode(
+        tools_list,
+        wrap_tool_call=_wrap_tool_call,
+        awrap_tool_call=_awrap_tool_call,
+    )
 
 
 def _compile_workflow():

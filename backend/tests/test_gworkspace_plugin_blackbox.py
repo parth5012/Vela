@@ -403,8 +403,10 @@ def test_tools_invoke_rejects_request_id_tool_mismatch(api_client, monkeypatch):
 
 def test_graph_tool_node_blocks_unbound_and_grantless_workspace_calls(isolated_db, monkeypatch):
     from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
 
     from agent.graph import get_tool_node
+    from agent.state import AgentState
     from utils.auth_gate import AUTH_REQUIRED, ensure_google_auth
 
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "fake-client-id")
@@ -412,10 +414,15 @@ def test_graph_tool_node_blocks_unbound_and_grantless_workspace_calls(isolated_d
     monkeypatch.delenv("VELA_EVAL_MODE", raising=False)
     monkeypatch.delenv("VELA_TOOL_MODE", raising=False)
 
-    FakeGoogleOAuthStore.grant([GMAIL_SCOPE, CALENDAR_SCOPE])
-    tool_node = get_tool_node()
+    graph_builder = StateGraph(AgentState)
+    graph_builder.add_node("tools", get_tool_node())
+    graph_builder.set_entry_point("tools")
+    graph_builder.set_finish_point("tools")
+    tool_graph = graph_builder.compile()
 
-    unbound_res = tool_node(
+    FakeGoogleOAuthStore.grant([GMAIL_SCOPE, CALENDAR_SCOPE])
+
+    unbound_res = tool_graph.invoke(
         {
             "agent": "personal assistant",
             "messages": [
@@ -428,12 +435,12 @@ def test_graph_tool_node_blocks_unbound_and_grantless_workspace_calls(isolated_d
             ],
         }
     )
-    pa_payload = json.loads(unbound_res["messages"][0].content)
+    pa_payload = json.loads(unbound_res["messages"][-1].content)
     assert pa_payload["status"] == "error"
     assert pa_payload["code"] == "AGENT_NOT_AUTHORIZED"
 
     FakeGoogleOAuthStore.clear()
-    grantless_res = tool_node(
+    grantless_res = tool_graph.invoke(
         {
             "agent": "google_workspace",
             "messages": [
@@ -446,7 +453,7 @@ def test_graph_tool_node_blocks_unbound_and_grantless_workspace_calls(isolated_d
             ],
         }
     )
-    gw_payload = json.loads(grantless_res["messages"][0].content)
+    gw_payload = json.loads(grantless_res["messages"][-1].content)
     assert gw_payload["status"] == "error"
     assert gw_payload["code"] == "AUTH_REQUIRED"
 
