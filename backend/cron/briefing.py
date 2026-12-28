@@ -5,18 +5,28 @@ composes a daily digest via LLM (or raw bullet fallback), sends FCM push notific
 records the briefing in the database, and sets a daily dedup marker.
 """
 
-from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List
+import importlib
 from contextlib import nullcontext
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.exc import SQLAlchemyError
-from db.session import get_db_session
+
 from db.client import DBClient
 from db.models import MemoryVector
-from utils.auth_gate import get_authenticated_service
-from utils.llm import get_llm, get_embeddings
+from db.session import get_db_session
 from utils.logger import StructuredLogger
-from tools.notify import send_push
+
+# Lazy-loaded on first use to keep utils.llm, utils.auth_gate, and tools.notify
+# off module import time; kept at module scope so tests can patch cron.briefing.*.
+get_authenticated_service = None
+get_llm = None
+get_embeddings = None
+send_push = None
+
+
+def _lazy_import(override, module_path: str, attr_name: str):
+    return override if override is not None else getattr(importlib.import_module(module_path), attr_name)
 
 logger = StructuredLogger("BriefingCron")
 
@@ -51,7 +61,7 @@ def _search_radar_memories(session, item_text: str, conversation_id=None,
     unavailable (SQLite test env has no pgvector).
     """
     try:
-        embeddings = get_embeddings()
+        embeddings = _lazy_import(get_embeddings, "utils.llm", "get_embeddings")()
         item_vec = embeddings.embed_query(item_text)
     except Exception:
         return _radar_ilike_fallback(session, item_text, conversation_id, limit)
@@ -111,7 +121,9 @@ def run_daily_briefing(today_date: Optional[str] = None) -> Dict[str, Any]:
 
         # 3. Aggregation - Calendar Section
         try:
-            service, err = get_authenticated_service("calendar", conversation_id="", api_version="v3")
+            service, err = _lazy_import(
+                get_authenticated_service, "utils.auth_gate", "get_authenticated_service"
+            )("calendar", conversation_id="", api_version="v3")
             if err or not service:
                 logger.warning("Google Calendar OAuth token missing or invalid, skipping calendar section")
             else:
@@ -141,7 +153,9 @@ def run_daily_briefing(today_date: Optional[str] = None) -> Dict[str, Any]:
 
         # 4. Aggregation - Inbox Section
         try:
-            service, err = get_authenticated_service("gmail", conversation_id="")
+            service, err = _lazy_import(
+                get_authenticated_service, "utils.auth_gate", "get_authenticated_service"
+            )("gmail", conversation_id="")
             if err or not service:
                 logger.warning("Gmail OAuth token missing or invalid, skipping inbox section")
             else:
@@ -235,7 +249,7 @@ Instructions:
 
         summary_text = ""
         try:
-            llm = get_llm()
+            llm = _lazy_import(get_llm, "utils.llm", "get_llm")()
             res = llm.invoke(prompt)
             if res and hasattr(res, "content") and str(res.content).strip():
                 summary_text = str(res.content).strip()
@@ -266,7 +280,7 @@ Instructions:
         # 7. Push Notification & Record Keeping
         push_sent = False
         try:
-            push_sent = send_push(
+            push_sent = _lazy_import(send_push, "tools.notify", "send_push")(
                 title="Daily Morning Briefing",
                 body=summary_text,
                 data={"type": "briefing"},

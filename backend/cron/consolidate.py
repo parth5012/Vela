@@ -5,8 +5,18 @@ from cron.briefing import run_daily_briefing
 from db.models import Experience, SystemPromptFragment, utcnow_naive
 from db.session import get_db_session
 from utils import config, env_keys
-from utils.llm import get_llm
 from utils.logger import StructuredLogger
+
+# Lazy-loaded on first use to keep utils.llm off module import time;
+# kept at module scope so tests can patch cron.consolidate.get_llm.
+get_llm = None
+
+
+def _get_llm():
+    if get_llm is not None:
+        return get_llm()
+    from utils.llm import get_llm as _fn
+    return _fn()
 
 __all__ = [
     "run_self_improvement",
@@ -160,7 +170,7 @@ def run_self_improvement(max_batches: int = MAX_CONSOLIDATION_BATCHES) -> str:
 """
 
             logger.info("Triggering LLM for prompt consolidation", num_experiences=num_exps, batch=batches_run + 1)
-            llm = get_llm()
+            llm = _get_llm()
             try:
                 response = llm.invoke(prompt)
                 updated_rules = _extract_rules_text(response)
