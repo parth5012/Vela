@@ -206,7 +206,7 @@ def resolve_agent_tools(agent_id: str) -> list:
             mn = model_name.lower()
             if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
                 allowed_tool_names.append("device_screenshot")
-        except (AttributeError, TypeError, ValueError, RuntimeError):
+        except Exception:  # noqa: BLE001
             allowed_tool_names.append("device_screenshot")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES
@@ -379,9 +379,65 @@ def get_tool_node():
         return dry_run_tool_executor
     from langgraph.prebuilt import ToolNode
 
-    from tools import tools_list
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
 
-    return ToolNode(tools_list)
+    def authorized_tool_executor(state: AgentState):
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        messages = state["messages"]
+        last_message = messages[-1]
+        tool_calls = list(getattr(last_message, "tool_calls", []) or [])
+        if not tool_calls:
+            return {"messages": []}
+
+        agent_id = state.get("agent") or "personal assistant"
+        agent_config = AGENT_REGISTRY.get(agent_id)
+        bound_names = set(agent_config.tool_names) if agent_config else set()
+        allowed_tools = resolve_agent_tools(agent_id)
+        allowed_names = {tool.name for tool in allowed_tools}
+
+        allowed_calls = []
+        blocked_outputs: dict[int, ToolMessage] = {}
+        for idx, call in enumerate(tool_calls):
+            name = call.get("name", "")
+            if name in allowed_names:
+                allowed_calls.append((idx, call))
+                continue
+            if name in GWORKSPACE_TOOL_SCOPES and name in bound_names:
+                code = "AUTH_REQUIRED"
+                message = (
+                    f"Google Workspace OAuth grant is required before invoking '{name}'. "
+                    "Connect Google Workspace in Settings -> Connection."
+                )
+            else:
+                code = "AGENT_NOT_AUTHORIZED"
+                message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+            blocked_outputs[idx] = ToolMessage(
+                content=json.dumps({"status": "error", "code": code, "tool": name, "message": message}),
+                tool_call_id=call.get("id", ""),
+                name=name,
+            )
+
+        executed_by_idx: dict[int, ToolMessage] = {}
+        if allowed_calls:
+            filtered_msg = AIMessage(
+                content=getattr(last_message, "content", ""),
+                tool_calls=[call for _, call in allowed_calls],
+                id=getattr(last_message, "id", None),
+            )
+            node = ToolNode(allowed_tools)
+            result = node.invoke({**state, "messages": [*messages[:-1], filtered_msg]})
+            for (idx, _), out_msg in zip(allowed_calls, result.get("messages", []), strict=False):
+                executed_by_idx[idx] = out_msg
+
+        ordered = [
+            executed_by_idx[idx] if idx in executed_by_idx else blocked_outputs[idx]
+            for idx in range(len(tool_calls))
+            if idx in executed_by_idx or idx in blocked_outputs
+        ]
+        return {"messages": ordered}
+
+    return authorized_tool_executor
 
 
 def _compile_workflow():

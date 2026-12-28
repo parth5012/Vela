@@ -69,6 +69,13 @@ def resolve_oauth_grant_status(
         and client_id
         and client_secret
     )
+    if not scopes:
+        return {
+            "granted": True,
+            "connected": has_token,
+            "required_scopes": [],
+            "missing_scopes": [],
+        }
     if not has_token:
         return {
             "granted": False,
@@ -125,6 +132,17 @@ def ensure_google_auth(
     if not token_data:
         logger.info("No OAuth tokens found, auth required", conversation_id=conversation_id)
         return AUTH_REQUIRED
+
+    if scopes is not None:
+        granted_scopes = set(token_data.get("scopes") or [])
+        missing = [scope for scope in scopes if scope not in granted_scopes]
+        if missing:
+            logger.info(
+                "OAuth token missing required scopes",
+                conversation_id=conversation_id,
+                missing_scopes=missing,
+            )
+            return AUTH_REQUIRED
 
     # 2. Build Credentials object
     client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
@@ -188,6 +206,7 @@ def get_authenticated_service(
     api_name: str,
     conversation_id: str,
     api_version: str = "v1",
+    scopes: list[str] | None = None,
 ) -> tuple:
     """Run the auth gate and build an authenticated Google API service.
 
@@ -198,6 +217,7 @@ def get_authenticated_service(
         api_name: Google API service name (e.g. ``"gmail"``, ``"calendar"``).
         conversation_id: The conversation UUID.
         api_version: API version string (default ``"v1"``).
+        scopes: Optional required OAuth scopes enforced against the stored token.
 
     Returns:
         ``(service, None)`` on success, or ``(None, error_string)`` when
@@ -206,7 +226,7 @@ def get_authenticated_service(
     from db.database import PostgresDB
 
     db = PostgresDB()
-    creds = ensure_google_auth(conversation_id, db)
+    creds = ensure_google_auth(conversation_id, db, scopes=scopes)
     if creds is AUTH_REQUIRED:
         return None, _AUTH_MSG
     service = _lazy_import(build, "googleapiclient.discovery", "build")(api_name, api_version, credentials=creds)

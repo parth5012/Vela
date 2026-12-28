@@ -1875,7 +1875,7 @@ def oauth_callback(code: str, state: str):
     granted_scopes = (
         raw_granted_scope.split()
         if isinstance(raw_granted_scope, str) and raw_granted_scope.strip()
-        else SCOPES
+        else []
     )
     token_record = {
         "access_token": access_token,
@@ -2309,7 +2309,7 @@ def get_tools_manifest(
                 "parameters": t.args
             })
 
-    response.headers["Cache-Control"] = "max-age=300"
+    response.headers["Cache-Control"] = "no-store"
     return {
         "tools": manifest_tools,
         "max_tools_hint": 3

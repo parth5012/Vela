@@ -193,6 +193,7 @@ def test_tools_manifest_hides_workspace_tools_without_oauth_grant(api_client):
     # No OAuth token -> all four workspace tools hidden at resolution time.
     no_grant = api_client.get("/api/tools/manifest?agent_id=google_workspace", headers=AUTH_HEADERS)
     assert no_grant.status_code == 200
+    assert no_grant.headers.get("cache-control") == "no-store"
     names_none = {t["name"] for t in no_grant.json()["tools"]}
     assert not (names_none & set(GWORKSPACE_TOOL_NAMES))
 
@@ -398,3 +399,58 @@ def test_tools_invoke_rejects_request_id_tool_mismatch(api_client, monkeypatch):
     assert spoofed.status_code == 200
     assert spoofed.json()["status"] == "error"
     assert spoofed.json()["error"]["code"] == "REQUEST_ID_CONFLICT"
+
+
+def test_graph_tool_node_blocks_unbound_and_grantless_workspace_calls(isolated_db, monkeypatch):
+    from langchain_core.messages import AIMessage
+
+    from agent.graph import get_tool_node
+    from utils.auth_gate import AUTH_REQUIRED, ensure_google_auth
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "fake-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fake-client-secret")
+    monkeypatch.delenv("VELA_EVAL_MODE", raising=False)
+    monkeypatch.delenv("VELA_TOOL_MODE", raising=False)
+
+    FakeGoogleOAuthStore.grant([GMAIL_SCOPE, CALENDAR_SCOPE])
+    tool_node = get_tool_node()
+
+    unbound_res = tool_node(
+        {
+            "agent": "personal assistant",
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "call-pa-1", "name": "gmail_read_emails", "args": {"max_results": 1}}
+                    ],
+                )
+            ],
+        }
+    )
+    pa_payload = json.loads(unbound_res["messages"][0].content)
+    assert pa_payload["status"] == "error"
+    assert pa_payload["code"] == "AGENT_NOT_AUTHORIZED"
+
+    FakeGoogleOAuthStore.clear()
+    grantless_res = tool_node(
+        {
+            "agent": "google_workspace",
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "call-gw-1", "name": "gmail_read_emails", "args": {"max_results": 1}}
+                    ],
+                )
+            ],
+        }
+    )
+    gw_payload = json.loads(grantless_res["messages"][0].content)
+    assert gw_payload["status"] == "error"
+    assert gw_payload["code"] == "AUTH_REQUIRED"
+
+    FakeGoogleOAuthStore.grant([GMAIL_SCOPE])
+    with get_db_session() as session:
+        creds = ensure_google_auth("conv-scope-check", DBClient(session), scopes=[CALENDAR_SCOPE])
+    assert creds is AUTH_REQUIRED

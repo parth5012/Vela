@@ -261,4 +261,57 @@ describe('PLG-03 Google Workspace plugin client contract', () => {
       tree!.unmount();
     });
   });
+
+  it('never claims or deletes shared built-in google_workspace agent on install/uninstall', async () => {
+    const {
+      installPluginAgents,
+      restoreAgentsAfterPluginUninstall,
+    } = require('../db/agentRepository');
+
+    const owned = await installPluginAgents(
+      [
+        {
+          id: 'google_workspace',
+          name: 'Google Workspace',
+          description: 'Workspace specialist',
+          icon: '🔑',
+        },
+      ],
+      [],
+      []
+    );
+    expect(owned).not.toContain('google_workspace');
+
+    const restoreSpy = jest
+      .spyOn(require('../db/agentRepository'), 'restoreAgentsAfterPluginUninstall')
+      .mockResolvedValue(undefined);
+    usePluginStore.setState({
+      installed: [
+        {
+          plugin_id: 'vela-google-workspace',
+          version: '1.0.0',
+          enabled: true,
+          agents: [],
+          agent: { id: 'google_workspace', name: 'Google Workspace' },
+        },
+      ],
+      catalog: [],
+    });
+    mockFetchWithTimeout.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/api/plugins/installed/vela-google-workspace') && method === 'DELETE') {
+        return makeJsonResponse({ status: 'uninstalled' });
+      }
+      if (url.endsWith('/chat/personas') && method === 'GET') {
+        return makeJsonResponse([]);
+      }
+      return makeJsonResponse([]);
+    });
+
+    await usePluginStore.getState().uninstallPlugin('vela-google-workspace');
+    expect(restoreSpy).toHaveBeenCalledWith(['google_workspace'], []);
+    restoreSpy.mockRestore();
+
+    await restoreAgentsAfterPluginUninstall(['google_workspace'], []);
+  });
 });

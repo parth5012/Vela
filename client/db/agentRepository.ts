@@ -304,6 +304,8 @@ export async function refreshAgents(): Promise<Agent[]> {
   return cachedAgents;
 }
 
+const SHARED_BUILTIN_AGENT_IDS = new Set(['google_workspace', 'device_agent', 'check-in', 'coder']);
+
 export async function installPluginAgents(
   remote: unknown[],
   priorOwnedAgentIds: string[] = [],
@@ -312,28 +314,36 @@ export async function installPluginAgents(
   const patches = (Array.isArray(remote) ? remote : [])
     .map(normalizeRemoteAgent)
     .filter((patch): patch is AgentPatch => patch !== null);
+  const protectedBuiltinIds = new Set([
+    ...PRESET_AGENTS.map((preset) => preset.id),
+    ...SHARED_BUILTIN_AGENT_IDS,
+  ]);
   if (patches.length === 0) {
-    return priorOwnedAgentIds.filter((id) => !PRESET_AGENTS.some((preset) => preset.id === id));
+    return priorOwnedAgentIds.filter((id) => !protectedBuiltinIds.has(id));
   }
 
   const local = db ? await listAgents() : getCachedAgents();
   const localById = new Map(local.map((agent) => [agent.id, agent]));
-  const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
-  const priorOwnedSet = new Set(priorOwnedAgentIds.filter((id) => !presetIds.has(id)));
+  const priorOwnedSet = new Set(priorOwnedAgentIds.filter((id) => !protectedBuiltinIds.has(id)));
   const pluginManagedSet = new Set([
     ...priorOwnedSet,
-    ...knownPluginAgentIds.filter((id) => !presetIds.has(id)),
+    ...knownPluginAgentIds.filter((id) => !protectedBuiltinIds.has(id)),
   ]);
 
   const safePatches: AgentPatch[] = [];
   const ownedSet = new Set<string>(priorOwnedSet);
   for (const patch of patches) {
     const existing = localById.get(patch.id);
-    if (existing && !existing.is_preset && !pluginManagedSet.has(patch.id)) {
+    if (
+      existing &&
+      !existing.is_preset &&
+      !pluginManagedSet.has(patch.id) &&
+      !SHARED_BUILTIN_AGENT_IDS.has(patch.id)
+    ) {
       continue;
     }
     safePatches.push(patch);
-    if (!presetIds.has(patch.id) && (!existing || pluginManagedSet.has(patch.id))) {
+    if (!protectedBuiltinIds.has(patch.id) && (!existing || pluginManagedSet.has(patch.id))) {
       ownedSet.add(patch.id);
     }
   }
@@ -373,7 +383,7 @@ export async function restoreAgentsAfterPluginUninstall(
   protectedAgentIds: string[] = []
 ): Promise<void> {
   const presetIds = new Set(PRESET_AGENTS.map((preset) => preset.id));
-  const protectedSet = new Set(protectedAgentIds);
+  const protectedSet = new Set([...protectedAgentIds, ...SHARED_BUILTIN_AGENT_IDS]);
   const removableIds = ownedAgentIds.filter((id) => !presetIds.has(id) && !protectedSet.has(id));
   const removableSet = new Set(removableIds);
 

@@ -312,19 +312,21 @@ function parseInstalledResponse(raw: unknown): InstalledPluginSummary {
   ) {
     throw new Error('Invalid plugin install response from server');
   }
+  const agentsList = Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [];
+  const singularAgent = isObjectRecord(raw.agent) ? (raw.agent as unknown as PluginAgentEntry) : null;
   return {
     plugin_id: raw.plugin_id,
     version: raw.version,
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     installed_at: typeof raw.installed_at === 'string' ? raw.installed_at : null,
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
-    agents: Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [],
+    agents: collectManifestAgents({ agents: agentsList, agent: singularAgent }),
     skills: Array.isArray(raw.skills) ? (raw.skills as PluginSkillEntry[]) : [],
     tools: Array.isArray(raw.tools) ? (raw.tools as PluginToolEntry[]) : [],
     oauth_scopes: Array.isArray(raw.oauth_scopes)
       ? raw.oauth_scopes.filter((scope): scope is string => typeof scope === 'string')
       : [],
-    agent: isObjectRecord(raw.agent) ? (raw.agent as unknown as PluginAgentEntry) : null,
+    agent: singularAgent,
   };
 }
 
@@ -605,7 +607,9 @@ async function runUninstallPersonaPlugin(
     const localOwnedIds = localRecord
       ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
       : [];
-    const fallbackRemoteIds = (currentInstalled?.agents ?? []).map((agent) => agent.id);
+    const fallbackRemoteIds = (
+      currentInstalled ? collectManifestAgents(currentInstalled) : []
+    ).map((agent) => agent.id);
     const ownedAgentIds =
       currentInstalled?.owned_agent_ids ?? (localRecord ? localOwnedIds : fallbackRemoteIds);
 
