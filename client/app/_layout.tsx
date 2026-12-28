@@ -317,6 +317,10 @@ export default function RootLayout() {
     hasShownOfflineBannerRef.current = true;
   }
   const hasPendingSafetyTask = useSafetyStore((s) => s.pendingTask !== null);
+  const hasShownSafetyDialogRef = useRef(false);
+  if (hasPendingSafetyTask) {
+    hasShownSafetyDialogRef.current = true;
+  }
   const hasPendingDecisionConsent = useDecisionConsentStore((s) => s.pendingConsent !== null);
   const hasSyncConflicts = useSyncConflictStore((s) => s.conflicts.length > 0);
   const isFloatingOverlayEnabled = useConfigStore((s) => s.floatingOverlay.enabled);
@@ -668,7 +672,7 @@ export default function RootLayout() {
   const OfflineBannerComponent = hasShownOfflineBannerRef.current
     ? getOfflineBannerComponent()
     : null;
-  const SafetyDialogComponent = hasPendingSafetyTask ? getSafetyDialogComponent() : null;
+  const SafetyDialogComponent = hasShownSafetyDialogRef.current ? getSafetyDialogComponent() : null;
   const DecisionConsentDialogComponent = hasPendingDecisionConsent
     ? getDecisionConsentDialogComponent()
     : null;
