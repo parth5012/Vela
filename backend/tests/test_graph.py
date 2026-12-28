@@ -375,6 +375,63 @@ async def test_grill_me_skill_execute_variants():
     assert "Interview me relentlessly" in res3
 
 
+def test_graph_defers_langchain_core_and_get_llm_top_level():
+    """agent.graph must not import langchain_core or utils.llm at module top level."""
+    import ast
+    from pathlib import Path
+
+    import agent.graph as graph_mod
+
+    source = (Path(__file__).resolve().parent.parent / "agent" / "graph.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    top_level_modules = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            top_level_modules.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            top_level_modules.append(node.module)
+
+    assert not any(m == "langchain_core" or m.startswith("langchain_core.") for m in top_level_modules)
+    assert not any(m == "utils.llm" or m.startswith("utils.llm.") for m in top_level_modules)
+    assert graph_mod.get_llm is None
+
+    sentinel = object()
+    with patch("utils.llm.get_llm", return_value=sentinel) as mock_real:
+        assert graph_mod._get_llm() is sentinel
+        mock_real.assert_called_once_with()
+    assert graph_mod.get_llm is None
+
+    patched_sentinel = object()
+    with patch("agent.graph.get_llm", return_value=patched_sentinel):
+        assert graph_mod._get_llm() is patched_sentinel
+    assert graph_mod.get_llm is None
+
+
+@pytest.mark.asyncio
+async def test_chatbot_node_mock_and_error_branches_return_ai_message(monkeypatch):
+    """Mock and exception branches in chatbot_node must construct AIMessage cleanly."""
+    from agent.graph import chatbot_node
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "")
+    with patch("utils.llm._LLM_PROVIDER_OVERRIDE", None):
+        mock_res = await chatbot_node({
+            "messages": [HumanMessage(content="hi")],
+            "db_conv_id": "conv-123",
+        })
+    assert isinstance(mock_res["messages"][0], AIMessage)
+    assert "mock mode" in mock_res["messages"][0].content
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "AIzaFakeKeyForErrorBranch")
+    with patch("agent.graph.get_llm", side_effect=ValueError("boom")):
+        err_res = await chatbot_node({
+            "messages": [HumanMessage(content="hi")],
+            "db_conv_id": "conv-123",
+        })
+    assert isinstance(err_res["messages"][0], AIMessage)
+    assert "Error invoking LLM: boom" in err_res["messages"][0].content
+
+
+
 
 
 

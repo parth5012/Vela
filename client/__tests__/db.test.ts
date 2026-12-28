@@ -287,3 +287,70 @@ describe('migrations apply to a real SQLite database (#299)', () => {
     expect(sqlite.prepare('SELECT * FROM message_metrics').all()).toHaveLength(0);
   });
 });
+
+describe('lazy native DB initialization and migration cache (W13-2)', () => {
+  it('caches getSanitizedMigrations per input bundle reference', () => {
+    const first = getSanitizedMigrations(migrations);
+    const second = getSanitizedMigrations(migrations);
+    expect(second).toBe(first);
+
+    const custom = {
+      ...migrations,
+      migrations: {
+        m0000: 'CREATE TABLE `x` (id text);\n--> statement-breakpoint\n',
+      } as typeof migrations.migrations,
+    };
+    const customFirst = getSanitizedMigrations(custom);
+    const customSecond = getSanitizedMigrations(custom);
+    expect(customSecond).toBe(customFirst);
+    expect(customFirst).not.toBe(first);
+    expect(customFirst.migrations.m0000).toBe('CREATE TABLE `x` (id text);');
+  });
+
+  it('defers openDatabaseSync until initializeDatabase or proxy access', async () => {
+    const { openDatabaseSync } = require('expo-sqlite');
+    let isolatedClient!: typeof import('../db/client');
+    (openDatabaseSync as jest.Mock).mockClear();
+
+    jest.isolateModules(() => {
+      isolatedClient = require('../db/client');
+    });
+
+    expect(openDatabaseSync).not.toHaveBeenCalled();
+    expect(Boolean(isolatedClient.db)).toBe(true);
+    expect(Boolean(isolatedClient.expoDb)).toBe(true);
+    expect(openDatabaseSync).not.toHaveBeenCalled();
+
+    await isolatedClient.initializeDatabase();
+    expect(openDatabaseSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('no-ops on web without calling openDatabaseSync or warning about expo-sqlite', async () => {
+    const { Platform } = require('react-native');
+    const { openDatabaseSync } = require('expo-sqlite');
+    const originalOS = Platform.OS;
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    Platform.OS = 'web';
+    (openDatabaseSync as jest.Mock).mockClear();
+
+    try {
+      let isolatedClient!: typeof import('../db/client');
+      jest.isolateModules(() => {
+        isolatedClient = require('../db/client');
+      });
+
+      expect(Boolean(isolatedClient.db)).toBe(true);
+      expect(Boolean(isolatedClient.expoDb)).toBe(true);
+      expect(isolatedClient.expoDb.execSync).toBeUndefined();
+      await isolatedClient.initializeDatabase();
+
+      expect(openDatabaseSync).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('Failed to open expo-sqlite database')
+      );
+    } finally {
+      Platform.OS = originalOS;
+      warnSpy.mockRestore();
+    }
+  });
+});

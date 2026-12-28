@@ -6,18 +6,28 @@ import re
 import threading
 from typing import TYPE_CHECKING
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from agent.registry import AGENT_REGISTRY
 from db.models import Conversation, Experience
 from db.session import get_db_session
 from utils import config, env_keys
 from utils.auth_gate import resolve_oauth_grant_status
-from utils.llm import get_llm
 from utils.logger import StructuredLogger
 
 if TYPE_CHECKING:
     from agent.state import AgentState
+
+# Deferred so importing agent.graph does not load utils.llm; kept at module
+# scope so tests can patch("agent.graph.get_llm").
+get_llm = None
+
+
+def _get_llm(*args, **kwargs):
+    if get_llm is not None:
+        return get_llm(*args, **kwargs)
+    from utils.llm import get_llm as _fn
+
+    return _fn(*args, **kwargs)
 
 logger = StructuredLogger("GraphSupervisor")
 
@@ -76,7 +86,9 @@ Example response format:
     parsed = False
 
     try:
-        llm = get_llm()
+        from langchain_core.messages import SystemMessage
+
+        llm = _get_llm()
         response = llm.invoke([SystemMessage(content=supervisor_prompt)] + list(state["messages"]))
         response_content = response.content.strip()
 
@@ -101,6 +113,8 @@ Example response format:
 
     # Fallback to heuristic checks if parsing fails or outputs are invalid
     if not parsed or intent not in ["activate", "deactivate", "continue", "none"]:
+        from langchain_core.messages import HumanMessage
+
         user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
         user_text = _normalize_content(user_msg.content).lower() if (user_msg and user_msg.content) else ""
         
@@ -198,7 +212,7 @@ def resolve_agent_tools(agent_id: str) -> list:
 
     if agent_id == "device_agent":
         try:
-            llm_obj = get_llm()
+            llm_obj = _get_llm()
             primary_model = llm_obj.first if hasattr(llm_obj, "first") else llm_obj
             model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
             if not model_name:
@@ -246,10 +260,12 @@ def _effective_agent_tools(agent_id: str) -> list:
 
 
 async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
+    from langchain_core.messages import AIMessage, SystemMessage
+
     try:
         agent_id = state.get("agent") or "personal assistant"
         allowed_tools = _effective_agent_tools(agent_id)
-        llm = get_llm().bind_tools(allowed_tools) if allowed_tools else get_llm()
+        llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
         chunks = []
@@ -284,6 +300,8 @@ def _has_llm_provider_override() -> bool:
 
 
 async def chatbot_node(state: AgentState) -> dict:
+    from langchain_core.messages import AIMessage, HumanMessage
+
     api_key = config.get(env_keys.GOOGLE_API_KEY, "")
     system_prompt = state.get("system_prompt")
     user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)

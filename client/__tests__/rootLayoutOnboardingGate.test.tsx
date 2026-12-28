@@ -2,6 +2,8 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
+import { useBrowserStore } from '../store/useBrowserStore';
+import { useDeviceSessionStore } from '../store/useDeviceSessionStore';
 
 const mockReplace = jest.fn();
 let mockSegments: string[] = [];
@@ -93,10 +95,19 @@ jest.mock('../components/ui/QueueBadge', () => () => null);
 jest.mock('../components/ui/SafetyDialog', () => ({ SafetyDialog: () => null }));
 jest.mock('../components/ui/SyncConflictModal', () => ({ SyncConflictModal: () => null }));
 jest.mock('../components/overlay/FloatingOverlayRoot', () => () => null);
-jest.mock('../components/device/FloatingKillSwitch', () => ({ FloatingKillSwitch: () => null }));
-jest.mock('../components/device/AccessibilityPermissionModal', () => ({
-  AccessibilityPermissionModal: () => null,
-}));
+jest.mock('../components/device/FloatingKillSwitch', () => {
+  const ReactLib = require('react');
+  return {
+    FloatingKillSwitch: () => ReactLib.createElement('View', { testID: 'floating-kill-switch-stub' }),
+  };
+});
+jest.mock('../components/device/AccessibilityPermissionModal', () => {
+  const ReactLib = require('react');
+  return {
+    AccessibilityPermissionModal: () =>
+      ReactLib.createElement('View', { testID: 'accessibility-modal-stub' }),
+  };
+});
 
 describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
   const mounted: renderer.ReactTestRenderer[] = [];
@@ -119,6 +130,12 @@ describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
       useConfigStore.getState().clearConfig();
       useConfigStore.getState().setHasHydrated(true);
       useChatStore.setState({ hasHydrated: true });
+      useBrowserStore.setState({
+        isVisible: false,
+        pendingAction: null,
+        pendingApproval: null,
+      });
+      useDeviceSessionStore.getState().resetSession();
     });
   });
 
@@ -222,5 +239,78 @@ describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
     mountRoot();
     await act(async () => {});
     expect(registerAndPostToken).not.toHaveBeenCalled();
+  });
+
+  it('defers WebView, kill switch, and accessibility modal on idle native cold start and latches WebView on headless action', async () => {
+    const Notifications = require('expo-notifications');
+    const RootLayout = require('../app/_layout').default;
+    act(() => {
+      useConfigStore.getState().setConnectionMode('server');
+      useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+      useConfigStore.getState().setHasCompletedOnboarding(true);
+    });
+    mockSegments = ['index'];
+
+    const tree = mountRoot();
+    await act(async () => {});
+
+    expect(Notifications.setNotificationHandler).toHaveBeenCalledTimes(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(0);
+    expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(0);
+    expect(tree.root.findAll((n) => n.props.testID === 'accessibility-modal-stub')).toHaveLength(0);
+
+    act(() => {
+      useBrowserStore.setState({
+        pendingAction: { conversation_id: 'c1', action: 'extract_dom' },
+      });
+      useDeviceSessionStore.getState().startAgentRun();
+      useDeviceSessionStore.getState().setAccessibilityModalVisible(true);
+    });
+    await act(async () => {});
+
+    expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'accessibility-modal-stub')).toHaveLength(1);
+
+    act(() => {
+      useBrowserStore.setState({ pendingAction: null, isVisible: false });
+      useDeviceSessionStore.getState().triggerKillSwitch('floating_button');
+      useDeviceSessionStore.getState().setAccessibilityModalVisible(false);
+    });
+    act(() => {
+      tree.update(<RootLayout />);
+    });
+    await act(async () => {});
+
+    expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(1);
+    expect(tree.root.findAll((n) => n.props.testID === 'accessibility-modal-stub')).toHaveLength(0);
+  });
+
+  it('skips notification handler on web while still mounting WebView on /browser and FloatingKillSwitch during active run', async () => {
+    const { Platform } = require('react-native');
+    const Notifications = require('expo-notifications');
+    const originalOS = Platform.OS;
+    Platform.OS = 'web';
+
+    try {
+      act(() => {
+        useConfigStore.getState().setConnectionMode('server');
+        useConfigStore.getState().setConfig('https://saved.vela.local', 'saved-key');
+        useConfigStore.getState().setHasCompletedOnboarding(true);
+        useBrowserStore.setState({ isVisible: true });
+        useDeviceSessionStore.getState().startAgentRun();
+      });
+      mockSegments = ['browser'];
+
+      const tree = mountRoot();
+      await act(async () => {});
+
+      expect(Notifications.setNotificationHandler).not.toHaveBeenCalled();
+      expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(1);
+      expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(1);
+    } finally {
+      Platform.OS = originalOS;
+    }
   });
 });

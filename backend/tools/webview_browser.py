@@ -2,7 +2,7 @@ import asyncio
 import json
 from datetime import datetime
 from langchain_core.tools import tool
-from langsmith import traceable
+from utils.helpers import lazy_traceable
 from utils.logger import StructuredLogger
 from db.session import get_db_session
 from db.models import WebViewAutomationSession, WebViewAutomationStep, Experience
@@ -15,7 +15,7 @@ logger = StructuredLogger("WebViewBrowserTool")
 # Value: dict with "event": asyncio.Event, "response": dict
 from tools.pending_tasks import PENDING_TASKS, LAST_TOOL_START_TOKENS, wait_for_client_event
 
-@traceable(name="DB: Initialize Automation Step", tags=["webview", "database"])
+@lazy_traceable(name="DB: Initialize Automation Step", tags=["webview", "database"])
 def db_log_step_start(conversation_id: str, action: str, target: str, value: str, thoughts: str, current_url: str, minified_dom: str):
     """Checks for an active session and inserts a pending step trace into the database."""
     session_id = None
@@ -85,7 +85,7 @@ def db_log_step_start(conversation_id: str, action: str, target: str, value: str
         
     return session_id, step_number
 
-@traceable(name="DB: Save Step Results", tags=["webview", "database"])
+@lazy_traceable(name="DB: Save Step Results", tags=["webview", "database"])
 def db_log_step_end(session_id: str, step_number: int, action: str, value: str, status: str, result: str):
     """Updates the database step log with execution status and returned observation."""
     with get_db_session() as db_session:
@@ -182,7 +182,7 @@ async def webview_browser(
     else:
         return f"Error executing browser action: {result}"
 
-@traceable(name="WebView Trajectory Evaluation", tags=["webview", "evaluation"])
+@lazy_traceable(name="WebView Trajectory Evaluation", tags=["webview", "evaluation"])
 async def evaluate_webview_session(session_id: str):
     """Invokes the LLM to review the step trajectory and rate success/quality."""
     logger.info("Evaluating webview automation session", session_id=session_id)

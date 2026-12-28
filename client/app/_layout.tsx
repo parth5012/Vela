@@ -11,7 +11,7 @@ import OfflineBanner from '../components/ui/OfflineBanner';
 import SyncStatusIndicator from '../components/ui/SyncStatusIndicator';
 import QueueBadge from '../components/ui/QueueBadge';
 import { startHealthProbeService } from '../utils/healthProbe';
-import WebView from 'react-native-webview';
+import type WebViewType from 'react-native-webview';
 import {
   useBrowserStore,
   webViewRef,
@@ -20,7 +20,6 @@ import {
   handleWebViewLoadError,
   handleWebViewMessage,
 } from '../store/useBrowserStore';
-import { registerVelaBackgroundTask } from '../utils/backgroundTasks';
 import { isE2E } from '../utils/e2eConfig';
 
 // Dev-only Playwright control channel (#495). The flag is read once through
@@ -29,22 +28,17 @@ import { isE2E } from '../utils/e2eConfig';
 if (isE2E) {
   require('../e2e/loader').installE2ELoader();
 }
-import * as Notifications from 'expo-notifications';
+import type * as NotificationsTypes from 'expo-notifications';
 import { SafetyDialog } from '../components/ui/SafetyDialog';
 import { DecisionConsentDialog } from '../components/chat/DecisionConsentDialog';
 import { SyncConflictModal } from '../components/ui/SyncConflictModal';
 import { useSyncConflictStore } from '../store/useSyncConflictStore';
+import { useDeviceSessionStore } from '../store/useDeviceSessionStore';
 import FloatingOverlayRoot from '../components/overlay/FloatingOverlayRoot';
 import { FloatingKillSwitch } from '../components/device/FloatingKillSwitch';
 import { AccessibilityPermissionModal } from '../components/device/AccessibilityPermissionModal';
 import { persistentWebviewContainerStyle, persistentWebviewPointerEvents } from '../utils/persistentWebviewStyle';
-import { registerAndPostToken } from '../utils/pushRegistration';
 import { routeByType } from '../utils/notificationRouting';
-import { handleForegroundNotification } from '../utils/notificationGate';
-
-Notifications.setNotificationHandler({
-  handleNotification: handleForegroundNotification,
-});
 
 
 import { initializeDatabase } from '../db/client';
@@ -71,6 +65,18 @@ import { recordDatabaseSizeMib } from '../utils/storageMetrics';
 const APP_BOOT_AT_MS = nowMs();
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+let cachedWebView: typeof WebViewType | null = null;
+function getWebViewComponent(): typeof WebViewType {
+  if (!cachedWebView) {
+    const mod: unknown = require('react-native-webview');
+    cachedWebView =
+      typeof mod === 'object' && mod !== null && 'default' in mod && mod.default
+        ? (mod.default as typeof WebViewType)
+        : (mod as typeof WebViewType);
+  }
+  return cachedWebView;
+}
 
 function HeaderRightActions() {
   const router = useRouter();
@@ -178,6 +184,16 @@ export default function RootLayout() {
   // Rules of Hooks and crashes ContextNavigator on remount.
   const currentUrl = useBrowserStore((s) => s.currentUrl);
   const isBrowserVisible = useBrowserStore((s) => s.isVisible);
+  const hasPendingBrowserAction = useBrowserStore((s) => Boolean(s.pendingAction || s.pendingApproval));
+  const isBrowserRoute = segments[0] === 'browser';
+  const hasVisitedBrowserRef = useRef(false);
+  if (isBrowserRoute || isBrowserVisible || hasPendingBrowserAction) {
+    hasVisitedBrowserRef.current = true;
+  }
+  const isAgentRunActive = useDeviceSessionStore((s) => s.isAgentRunActive);
+  const isAutomationRunning = useDeviceSessionStore((s) => s.isAutomationRunning);
+  const killSwitchTriggered = useDeviceSessionStore((s) => s.killSwitchTriggered);
+  const isAccessibilityModalVisible = useDeviceSessionStore((s) => s.isAccessibilityModalVisible);
   const currentTheme = useConfigStore((state) => state.theme);
   const currentAccent = useConfigStore((state) => state.accentColor);
   const perfHudMode = useConfigStore((state) => state.perfHudMode);
@@ -328,10 +344,11 @@ export default function RootLayout() {
   }, [hasHydrated, chatHasHydrated]);
 
   useEffect(() => {
-    if (hasHydrated) {
+    if (hasHydrated && Platform.OS !== 'web') {
       // Cold startup optimization (WF-427-04): defer background task registration
       const task = InteractionManager.runAfterInteractions(() => {
-        registerVelaBackgroundTask();
+        const { registerVelaBackgroundTask } = require('../utils/backgroundTasks') as typeof import('../utils/backgroundTasks');
+        void registerVelaBackgroundTask();
       });
       return () => {
         task.cancel();
@@ -353,6 +370,7 @@ export default function RootLayout() {
     // Cold startup optimization (WF-427-04): defer FCM push registration after interactions
     const task = InteractionManager.runAfterInteractions(() => {
       // Fire registration; failures are silent+logged inside util.
+      const { registerAndPostToken } = require('../utils/pushRegistration') as typeof import('../utils/pushRegistration');
       void registerAndPostToken({ requestIfUndetermined: false });
     });
     return () => {
@@ -365,9 +383,14 @@ export default function RootLayout() {
   // background addNotificationResponseReceivedListener, killed getLastNotificationResponseAsync.
   // Hook-safe: placed before early return with hasHydrated && isRouterReady guard.
   useEffect(() => {
-    if (!hasHydrated || !isRouterReady) return;
-    let foregroundSub: Notifications.Subscription | null = null;
-    let responseSub: Notifications.Subscription | null = null;
+    if (!hasHydrated || !isRouterReady || Platform.OS === 'web') return;
+    const Notifications = require('expo-notifications') as typeof import('expo-notifications');
+    const { handleForegroundNotification } = require('../utils/notificationGate') as typeof import('../utils/notificationGate');
+    Notifications.setNotificationHandler({
+      handleNotification: handleForegroundNotification,
+    });
+    let foregroundSub: NotificationsTypes.Subscription | null = null;
+    let responseSub: NotificationsTypes.Subscription | null = null;
     let cancelled = false;
 
     const selectThread = (id: string | null) => useChatStore.getState().selectThread(id);
@@ -506,8 +529,9 @@ export default function RootLayout() {
     return <Slot />;
   }
 
-  const isBrowserRoute = segments[0] === 'browser';
   const shouldShowWebview = isBrowserVisible && isBrowserRoute;
+  const shouldMountWebview = hasVisitedBrowserRef.current;
+  const WebViewComponent = shouldMountWebview ? getWebViewComponent() : null;
 
   const currentColors = THEME_COLORS[currentTheme] || THEME_COLORS.berry;
   const currentAurora = getAurora(currentAccent, currentTheme);
@@ -630,37 +654,41 @@ export default function RootLayout() {
       </Drawer>
 
       {/* Persistent WebView — always mounted, visibility toggled by offscreen positioning */}
-      <View
-        style={persistentWebviewContainerStyle(shouldShowWebview)}
-        pointerEvents={persistentWebviewPointerEvents(shouldShowWebview)}
-      >
-        <WebView
-          ref={webViewRef}
-          source={{ uri: currentUrl }}
-          style={{ flex: 1 }}
-          onLoadStart={handleWebViewLoadStart}
-          onLoadEnd={handleWebViewLoadEnd}
-          onError={handleWebViewLoadError}
-          onMessage={handleWebViewMessage}
-          onNavigationStateChange={(navState) => {
-            useBrowserStore.getState().setNavState(
-              navState.canGoBack,
-              navState.canGoForward,
-              navState.url,
-              navState.title || ''
-            );
-          }}
-          javaScriptEnabled
-          domStorageEnabled
-          startInLoadingState
-        />
-      </View>
+      {WebViewComponent ? (
+        <View
+          style={persistentWebviewContainerStyle(shouldShowWebview)}
+          pointerEvents={persistentWebviewPointerEvents(shouldShowWebview)}
+        >
+          <WebViewComponent
+            ref={webViewRef}
+            source={{ uri: currentUrl }}
+            style={{ flex: 1 }}
+            onLoadStart={handleWebViewLoadStart}
+            onLoadEnd={handleWebViewLoadEnd}
+            onError={handleWebViewLoadError}
+            onMessage={handleWebViewMessage}
+            onNavigationStateChange={(navState) => {
+              useBrowserStore.getState().setNavState(
+                navState.canGoBack,
+                navState.canGoForward,
+                navState.url,
+                navState.title || ''
+              );
+            }}
+            javaScriptEnabled
+            domStorageEnabled
+            startInLoadingState
+          />
+        </View>
+      ) : null}
       <SafetyDialog />
       <DecisionConsentDialog />
       <SyncConflictModal />
       <FloatingOverlayRoot />
-      <FloatingKillSwitch />
-      <AccessibilityPermissionModal />
+      {isAgentRunActive || isAutomationRunning || killSwitchTriggered ? (
+        <FloatingKillSwitch />
+      ) : null}
+      {isAccessibilityModalVisible ? <AccessibilityPermissionModal /> : null}
       <PerformanceHud suppressed={isBrowserRoute || shouldShowWebview} />
     </View>
   );
