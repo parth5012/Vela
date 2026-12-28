@@ -530,7 +530,7 @@ export default function RootLayout() {
   }
 
   const shouldShowWebview = isBrowserVisible && isBrowserRoute;
-  const shouldMountWebview = Platform.OS !== 'web' && hasVisitedBrowserRef.current;
+  const shouldMountWebview = hasVisitedBrowserRef.current;
   const WebViewComponent = shouldMountWebview ? getWebViewComponent() : null;
 
   const currentColors = THEME_COLORS[currentTheme] || THEME_COLORS.berry;
@@ -685,7 +685,7 @@ export default function RootLayout() {
       <DecisionConsentDialog />
       <SyncConflictModal />
       <FloatingOverlayRoot />
-      {Platform.OS !== 'web' && (isAgentRunActive || isAutomationRunning || killSwitchTriggered) ? (
+      {isAgentRunActive || isAutomationRunning || killSwitchTriggered ? (
         <FloatingKillSwitch />
       ) : null}
       {isAccessibilityModalVisible ? <AccessibilityPermissionModal /> : null}

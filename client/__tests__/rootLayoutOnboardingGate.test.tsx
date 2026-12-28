@@ -287,7 +287,7 @@ describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
     expect(tree.root.findAll((n) => n.props.testID === 'accessibility-modal-stub')).toHaveLength(0);
   });
 
-  it('does not mount WebView or FloatingKillSwitch or set notification handler on web', async () => {
+  it('skips notification handler on web while still mounting WebView on /browser and FloatingKillSwitch during active run', async () => {
     const { Platform } = require('react-native');
     const Notifications = require('expo-notifications');
     const originalOS = Platform.OS;
@@ -307,8 +307,8 @@ describe('RootLayout onboarding and replay gate (#620 / #623)', () => {
       await act(async () => {});
 
       expect(Notifications.setNotificationHandler).not.toHaveBeenCalled();
-      expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(0);
-      expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(0);
+      expect(tree.root.findAll((n) => n.props.testID === 'webview-stub')).toHaveLength(1);
+      expect(tree.root.findAll((n) => n.props.testID === 'floating-kill-switch-stub')).toHaveLength(1);
     } finally {
       Platform.OS = originalOS;
     }
