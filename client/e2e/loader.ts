@@ -1097,7 +1097,29 @@ export function goTo(path: string): void {
  * 3. Re-configure default connection
  * 4. Call backend POST /_e2e/reset
  */
+let originalIsAccessibilityEnabled: unknown = undefined;
+let hasCapturedAccessibilityFn = false;
+
+export function setAccessibilityEnabledForE2E(enabled: boolean | null): void {
+  const DeviceAgent = require('../modules/device-agent').default;
+  if (!DeviceAgent) return;
+  if (!hasCapturedAccessibilityFn) {
+    originalIsAccessibilityEnabled = DeviceAgent.isAccessibilityEnabled;
+    hasCapturedAccessibilityFn = true;
+  }
+  if (enabled === null) {
+    if (originalIsAccessibilityEnabled === undefined) {
+      delete DeviceAgent.isAccessibilityEnabled;
+    } else {
+      DeviceAgent.isAccessibilityEnabled = originalIsAccessibilityEnabled;
+    }
+    return;
+  }
+  DeviceAgent.isAccessibilityEnabled = async () => enabled;
+}
+
 export async function resetWorld(): Promise<void> {
+  setAccessibilityEnabledForE2E(null);
   clearRecordedAlerts();
   useChatStore.getState().clearStore();
   useGoogleAuthStore.getState().clearAuth();
@@ -1286,6 +1308,7 @@ const api = {
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
+  setAccessibilityEnabledForE2E,
   getRecordedAlerts,
   clearRecordedAlerts,
   version: 3 as const,

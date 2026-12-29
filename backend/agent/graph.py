@@ -211,6 +211,23 @@ def _normalize_content(content) -> str:
     return str(content)
 
 
+def _filter_gworkspace_tools(allowed_tool_names: list[str], scopes_map: dict[str, tuple[str, ...]]) -> list[str]:
+    if not any(name in scopes_map for name in allowed_tool_names):
+        return allowed_tool_names
+    grant_cache: dict[tuple[str, ...], bool] = {}
+    filtered: list[str] = []
+    for name in allowed_tool_names:
+        required = scopes_map.get(name)
+        if required is None:
+            filtered.append(name)
+            continue
+        if required not in grant_cache:
+            grant_cache[required] = bool(resolve_oauth_grant_status(required)["granted"])
+        if grant_cache[required]:
+            filtered.append(name)
+    return filtered
+
+
 def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
     """Resolve an agent's active tools at runtime, filtering OAuth and capability-gated tools."""
     agent_config = AGENT_REGISTRY.get(agent_id)
@@ -234,21 +251,7 @@ def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
 
     if not has_shizuku:
         allowed_tool_names = [name for name in allowed_tool_names if name not in SHIZUKU_TOOL_SET]
-
-    if any(name in GWORKSPACE_TOOL_SCOPES for name in allowed_tool_names):
-        grant_cache: dict[tuple[str, ...], bool] = {}
-        filtered: list[str] = []
-        for name in allowed_tool_names:
-            required = GWORKSPACE_TOOL_SCOPES.get(name)
-            if required is None:
-                filtered.append(name)
-                continue
-            if required not in grant_cache:
-                grant_cache[required] = bool(resolve_oauth_grant_status(required)["granted"])
-            if grant_cache[required]:
-                filtered.append(name)
-        allowed_tool_names = filtered
-
+    allowed_tool_names = _filter_gworkspace_tools(allowed_tool_names, GWORKSPACE_TOOL_SCOPES)
     return [t for t in tools_list if t.name in allowed_tool_names]
 
 
