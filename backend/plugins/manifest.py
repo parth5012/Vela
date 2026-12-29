@@ -71,6 +71,7 @@ class ToolManifestEntry(BaseModel):
     name: str = Field(..., max_length=120)
     description: str = Field(..., max_length=2000)
     oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
+    capabilities: dict[str, bool] = Field(default_factory=dict)
 
     @field_validator("name", "description")
     @classmethod

@@ -1,0 +1,85 @@
+{
+  "id": "vela-shizuku",
+  "version": "1.0.0",
+  "name": "Shizuku Privileged Ops",
+  "description": "Allowlisted privileged Android operations gated by Shizuku.",
+  "author": "Vela",
+  "capabilities": [
+    "tools",
+    "shizuku"
+  ],
+  "permissions": [
+    "device:shizuku"
+  ],
+  "minAppVersion": "1.0.0",
+  "agents": [],
+  "skills": [],
+  "tools": [
+    {
+      "name": "device_app_permission_grant",
+      "description": "Grants runtime permission via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_permission_revoke",
+      "description": "Revokes runtime permission via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_setting_put",
+      "description": "Writes system/secure/global setting via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_force_stop",
+      "description": "Force-stops an app via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_set_state",
+      "description": "Enables/disables an app via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_clear_data",
+      "description": "Clears app data via Shizuku (destructive).",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_install",
+      "description": "Installs APK via Shizuku.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    },
+    {
+      "name": "device_app_uninstall",
+      "description": "Uninstalls app via Shizuku (destructive).",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsShizuku": true
+      }
+    }
+  ],
+  "oauth_scopes": [],
+  "agent": null
+}
