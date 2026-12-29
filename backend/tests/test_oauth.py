@@ -232,9 +232,10 @@ def test_google_authorize_state_encoding(mock_db_client_class, mock_flow_class):
 # /oauth/callback — mobile client flow (JSON state)
 # ---------------------------------------------------------------------------
 
-@patch("agent.main.httpx")
+@patch("httpx.get")
+@patch("httpx.post")
 @patch("agent.main.db")
-def test_callback_mobile_flow_success(mock_db, mock_httpx):
+def test_callback_mobile_flow_success(mock_db, mock_post, mock_get):
     """Mobile client OAuth callback — code exchange + user info + redirect."""
     _set_env_vars()
     conversation_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -245,13 +246,13 @@ def test_callback_mobile_flow_success(mock_db, mock_httpx):
     # Mock token exchange response
     mock_token_resp = MagicMock()
     mock_token_resp.json.return_value = _make_google_token_response()
-    mock_httpx.post.return_value = mock_token_resp
+    mock_post.return_value = mock_token_resp
 
     # Mock userinfo response
     mock_user_resp = MagicMock()
     mock_user_resp.status_code = 200
     mock_user_resp.json.return_value = _make_userinfo_response()
-    mock_httpx.get.return_value = mock_user_resp
+    mock_get.return_value = mock_user_resp
 
     response = client.get(
         f"/oauth/callback?code=test_auth_code_123&state={state_data}",
@@ -264,7 +265,7 @@ def test_callback_mobile_flow_success(mock_db, mock_httpx):
     assert "status=success" in response.headers["location"]
 
     # Verify token exchange was called
-    mock_httpx.post.assert_called_once_with(
+    mock_post.assert_called_once_with(
         "https://oauth2.googleapis.com/token",
         data={
             "code": "test_auth_code_123",
@@ -277,7 +278,7 @@ def test_callback_mobile_flow_success(mock_db, mock_httpx):
     )
 
     # Verify userinfo was fetched
-    mock_httpx.get.assert_called_once_with(
+    mock_get.assert_called_once_with(
         "https://www.googleapis.com/oauth2/v2/userinfo",
         headers={"Authorization": "Bearer at-test-abc"},
         timeout=10,
@@ -294,16 +295,16 @@ def test_callback_mobile_flow_success(mock_db, mock_httpx):
     assert stored["user_info"]["name"] == "Test User"
 
 
-@patch("agent.main.httpx")
+@patch("httpx.post")
 @patch("agent.main.db")
-def test_callback_mobile_flow_token_exchange_failure(mock_db, mock_httpx):
+def test_callback_mobile_flow_token_exchange_failure(mock_db, mock_post):
     """When token exchange fails, redirect with error status."""
     _set_env_vars()
     state_data = base64.urlsafe_b64encode(
         json.dumps({"cid": "conv-123", "ruri": CLIENT_REDIRECT_URI}).encode()
     ).decode()
 
-    mock_httpx.post.side_effect = Exception("Network error")
+    mock_post.side_effect = Exception("Network error")
 
     response = client.get(
         f"/oauth/callback?code=bad_code&state={state_data}",
@@ -313,11 +314,11 @@ def test_callback_mobile_flow_token_exchange_failure(mock_db, mock_httpx):
     assert "status=error" in response.headers["location"]
 
 
-@patch("agent.main.httpx")
+@patch("httpx.post")
 @patch("agent.main.db")
 @patch("agent.main.logger")
 def test_callback_mobile_flow_token_exchange_http_error_logs_body(
-    mock_logger, mock_db, mock_httpx
+    mock_logger, mock_db, mock_post
 ):
     """HTTP 400 from Google must log the response body (e.g. invalid_grant)."""
     _set_env_vars()
@@ -329,9 +330,8 @@ def test_callback_mobile_flow_token_exchange_http_error_logs_body(
     resp = MagicMock()
     resp.status_code = 400
     resp.text = '{"error": "invalid_grant", "error_description": "Missing code verifier"}'
-    mock_httpx.post.return_value = resp
-    mock_httpx.HTTPStatusError = httpx.HTTPStatusError
-    mock_httpx.post.side_effect = httpx.HTTPStatusError(
+    mock_post.return_value = resp
+    mock_post.side_effect = httpx.HTTPStatusError(
         "Client error '400 Bad Request'",
         request=httpx.Request("POST", "https://oauth2.googleapis.com/token"),
         response=httpx.Response(400, text=resp.text),
@@ -359,9 +359,10 @@ def test_callback_mobile_flow_token_exchange_http_error_logs_body(
 # /oauth/callback — legacy Telegram flow
 # ---------------------------------------------------------------------------
 
-@patch("agent.main.httpx")
+@patch("httpx.get")
+@patch("httpx.post")
 @patch("agent.main.db")
-def test_callback_legacy_telegram_flow(mock_db, mock_httpx):
+def test_callback_legacy_telegram_flow(mock_db, mock_post, mock_get):
     """Legacy callback with plain chat_id as state should still work."""
     _set_env_vars()
 
@@ -371,13 +372,13 @@ def test_callback_legacy_telegram_flow(mock_db, mock_httpx):
     # Mock token exchange
     mock_token_resp = MagicMock()
     mock_token_resp.json.return_value = _make_google_token_response()
-    mock_httpx.post.return_value = mock_token_resp
+    mock_post.return_value = mock_token_resp
 
     # Mock userinfo
     mock_user_resp = MagicMock()
     mock_user_resp.status_code = 200
     mock_user_resp.json.return_value = _make_userinfo_response()
-    mock_httpx.get.return_value = mock_user_resp
+    mock_get.return_value = mock_user_resp
 
     response = client.get(
         "/oauth/callback?code=test_code&state=12345",

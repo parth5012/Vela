@@ -14,7 +14,6 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Literal, Optional
 
-import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utils import config, env_keys
@@ -145,6 +144,8 @@ class ModelManifest(BaseModel):
 
 
 async def _default_fetch_json(url: str) -> dict:
+    import httpx
+
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         response = await client.get(
             url,
@@ -234,6 +235,12 @@ class ModelManifestService:
                 return self._cached_manifest
 
             manifest_url = config.get(env_keys.VELA_HF_MODEL_MANIFEST_URL, DEFAULT_HF_MANIFEST_URL) or DEFAULT_HF_MANIFEST_URL
+            # Deferred to first manifest fetch; bound before try so the
+            # except httpx.HTTPError clause evaluates the real type even
+            # when an injected fetcher raises it directly. Cache hits
+            # above return without loading httpx.
+            import httpx
+
             try:
                 raw_payload = await self._fetcher(manifest_url)
                 manifest = ModelManifest.model_validate(raw_payload)

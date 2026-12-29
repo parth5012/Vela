@@ -5,8 +5,6 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-import httpx
-
 from utils import config, env_keys
 from utils.logger import StructuredLogger
 
@@ -102,6 +100,10 @@ class RenderAPIClient:
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
         }
+        # Deferred to first Render API request; bound before try so the
+        # except httpx.HTTPError clause evaluates the real exception type.
+        import httpx
+
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 response = client.request(

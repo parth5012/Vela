@@ -479,7 +479,7 @@ def test_oauth_token_exchange_host_is_hardcoded(monkeypatch, security_client):
         captured["url"] = url
         raise HTTPStatusError("invalid_grant", request=error_response.request, response=error_response)
 
-    with patch("agent.main.httpx.post", side_effect=fake_post):
+    with patch("httpx.post", side_effect=fake_post):
         resp = security_client.get(
             f"/oauth/callback?code=attacker-code&state={state}", follow_redirects=False
         )
