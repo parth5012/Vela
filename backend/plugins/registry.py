@@ -19,6 +19,22 @@ from plugins.manifest import (
 BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
 BUNDLED_SKILLS_PATH = Path(__file__).resolve().parent / "bundled_skills.json"
 BUNDLED_GWORKSPACE_PATH = Path(__file__).resolve().parent / "bundled_gworkspace.json"
+BUNDLED_SHIZUKU_PATH = Path(__file__).resolve().parent / "bundled_shizuku.json"
+
+SHIZUKU_PLUGIN_ID = "vela-shizuku"
+SHIZUKU_AGENT_ID = "device_agent"
+SHIZUKU_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "device_app_permission_grant": "Grants runtime permission via Shizuku.",
+    "device_app_permission_revoke": "Revokes runtime permission via Shizuku.",
+    "device_setting_put": "Writes system/secure/global setting via Shizuku.",
+    "device_app_force_stop": "Force-stops an app via Shizuku.",
+    "device_app_set_state": "Enables/disables an app via Shizuku.",
+    "device_app_clear_data": "Clears app data via Shizuku (destructive).",
+    "device_app_install": "Installs APK via Shizuku.",
+    "device_app_uninstall": "Uninstalls app via Shizuku (destructive).",
+}
+SHIZUKU_TOOL_NAMES: tuple[str, ...] = tuple(SHIZUKU_TOOL_DESCRIPTIONS)
+SHIZUKU_TOOL_SET: frozenset[str] = frozenset(SHIZUKU_TOOL_NAMES)
 
 GWORKSPACE_AGENT_ID = "google_workspace"
 GWORKSPACE_TOOL_SCOPES: dict[str, tuple[str, ...]] = {
@@ -136,6 +152,12 @@ def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[st
                 f"'{GWORKSPACE_AGENT_ID}', not '{agent.id}'"
             )
             raise ValueError(msg)
+        if tool_name in SHIZUKU_TOOL_SET and agent.id != SHIZUKU_AGENT_ID:
+            msg = (
+                f"Shizuku tool '{tool_name}' may only be bound to "
+                f"'{SHIZUKU_AGENT_ID}', not '{agent.id}'"
+            )
+            raise ValueError(msg)
 
 
 def validate_plugin_manifest(
@@ -175,6 +197,15 @@ def validate_plugin_manifest(
             raise ValueError(msg)
         seen_tool_names.add(tool.name)
         _validate_tool_name(tool.name, allowed_tools, f"plugin '{manifest.id}'")
+        if tool.name in SHIZUKU_TOOL_SET and tool.capabilities.get("needsShizuku") is not True:
+            msg = f"Shizuku tool '{tool.name}' must declare capabilities.needsShizuku=true"
+            raise ValueError(msg)
+    if manifest.id == SHIZUKU_PLUGIN_ID and seen_tool_names != SHIZUKU_TOOL_SET:
+        msg = (
+            f"Plugin '{SHIZUKU_PLUGIN_ID}' must declare exact 8-entry Shizuku allowlist parity "
+            f"(got {len(seen_tool_names)} tools)"
+        )
+        raise ValueError(msg)
     return manifest
 
 
@@ -232,6 +263,49 @@ def build_skills_bundle(
             permissions=[],
             minAppVersion="1.0.0",
             skills=entries,
+        )
+    )
+
+
+def build_shizuku_bundle(
+    version: str = "1.0.0",
+    tool_instances: Iterable[Any] | None = None,
+) -> PluginManifest:
+    """Build the bundled Shizuku plugin manifest from snapshot or live core tools."""
+    if tool_instances is None:
+        raw = json.loads(BUNDLED_SHIZUKU_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    by_name = {tool.name: tool for tool in tool_instances}
+    tool_entries: list[ToolManifestEntry] = []
+    for tool_name in SHIZUKU_TOOL_NAMES:
+        if tool_name not in by_name:
+            msg = f"Shizuku tool '{tool_name}' is missing from registered tools_list"
+            raise ValueError(msg)
+        description = SHIZUKU_TOOL_DESCRIPTIONS.get(tool_name) or (
+            str(getattr(by_name[tool_name], "description", "")).strip()
+        )
+        tool_entries.append(
+            ToolManifestEntry(
+                name=tool_name,
+                description=description,
+                capabilities={"needsShizuku": True},
+            )
+        )
+
+    return validate_plugin_manifest(
+        PluginManifest(
+            id=SHIZUKU_PLUGIN_ID,
+            version=version,
+            name="Shizuku Privileged Ops",
+            description="Allowlisted privileged Android operations gated by Shizuku.",
+            author="Vela",
+            capabilities=["tools", "shizuku"],
+            permissions=["device:shizuku"],
+            minAppVersion="1.0.0",
+            tools=tool_entries,
         )
     )
 
