@@ -12,6 +12,7 @@ from agent.registry import AGENT_REGISTRY
 from db.models import Conversation, Experience
 from db.session import get_db_session
 from utils import config, env_keys
+from utils.auth_gate import resolve_oauth_grant_status
 from utils.logger import StructuredLogger
 
 if TYPE_CHECKING:
@@ -210,85 +211,110 @@ def _normalize_content(content) -> str:
     return str(content)
 
 
+def resolve_agent_tools(agent_id: str) -> list:
+    """Resolve an agent's active tools at runtime, filtering OAuth-gated tools without grants."""
+    agent_config = AGENT_REGISTRY.get(agent_id)
+    allowed_tool_names = list(agent_config.tool_names) if agent_config else []
+
+    if agent_id == "device_agent":
+        try:
+            llm_obj = _get_llm()
+            primary_model = llm_obj.first if hasattr(llm_obj, "first") else llm_obj
+            model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
+            if not model_name:
+                model_name = str(primary_model)
+            mn = model_name.lower()
+            if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
+                allowed_tool_names.append("device_screenshot")
+        except Exception:  # noqa: BLE001
+            allowed_tool_names.append("device_screenshot")
+
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from tools import tools_list
+
+    if any(name in GWORKSPACE_TOOL_SCOPES for name in allowed_tool_names):
+        grant_cache: dict[tuple[str, ...], bool] = {}
+        filtered: list[str] = []
+        for name in allowed_tool_names:
+            required = GWORKSPACE_TOOL_SCOPES.get(name)
+            if required is None:
+                filtered.append(name)
+                continue
+            if required not in grant_cache:
+                grant_cache[required] = bool(resolve_oauth_grant_status(required)["granted"])
+            if grant_cache[required]:
+                filtered.append(name)
+        allowed_tool_names = filtered
+
+    return [t for t in tools_list if t.name in allowed_tool_names]
+
+
+def _default_fallback_tools() -> list:
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from tools import tools_list
+
+    return [t for t in tools_list if t.name not in GWORKSPACE_TOOL_SCOPES]
+
+
+def _effective_agent_tools(agent_id: str) -> list:
+    allowed_tools = resolve_agent_tools(agent_id)
+    if allowed_tools:
+        return allowed_tools
+    if AGENT_REGISTRY.get(agent_id) is None:
+        return _default_fallback_tools()
+    return []
+
+
+async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
+    from langchain_core.messages import AIMessage, SystemMessage
+
+    try:
+        agent_id = state.get("agent") or "personal assistant"
+        allowed_tools = _effective_agent_tools(agent_id)
+        llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
+        if not system_prompt:
+            system_prompt = await build_system_prompt(state)
+        chunks = []
+        async for chunk in llm.astream(
+            [SystemMessage(content=system_prompt), *state["messages"]]
+        ):
+            chunks.append(chunk)
+        if not chunks:
+            return AIMessage(content=""), system_prompt
+        response_msg = chunks[0]
+        for chunk in chunks[1:]:
+            response_msg += chunk
+        return response_msg, system_prompt
+    except RuntimeError as e:
+        if (
+            "script exhausted" in str(e).lower()
+            or type(e).__name__ == "DeterministicE2EError"
+            or getattr(e, "is_deterministic_e2e_error", False)
+        ):
+            raise
+        return AIMessage(content=f"Error invoking LLM: {e}"), system_prompt
+    except Exception as e:  # noqa: BLE001
+        return AIMessage(content=f"Error invoking LLM: {e}"), system_prompt
+
+
+def _has_llm_provider_override() -> bool:
+    try:
+        from utils.llm import _LLM_PROVIDER_OVERRIDE
+    except ImportError:
+        return False
+    return _LLM_PROVIDER_OVERRIDE is not None
+
+
 async def chatbot_node(state: AgentState) -> dict:
     from langchain_core.messages import AIMessage, HumanMessage
 
     api_key = config.get(env_keys.GOOGLE_API_KEY, "")
-    response_msg = None
     system_prompt = state.get("system_prompt")
-    
-    # Extract the user's human message from history
     user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
     user_message = _normalize_content(user_msg.content) if user_msg else ""
-    
-    has_provider_override = False
-    try:
-        from utils.llm import _LLM_PROVIDER_OVERRIDE
-    except ImportError:
-        # No override hook in this build of the LLM module — treat as absent.
-        _LLM_PROVIDER_OVERRIDE = None
-    has_provider_override = _LLM_PROVIDER_OVERRIDE is not None
 
-    if has_provider_override or (api_key and not api_key.startswith("your_")):
-        try:
-            # Resolve tools from the active agent's registry entry
-            agent_id = state.get("agent") or "personal assistant"
-            agent_config = AGENT_REGISTRY.get(agent_id)
-            allowed_tool_names = agent_config.tool_names if agent_config else []
-            
-            # If agent_id is device_agent, check if get_llm() is vision capable
-            # If so, append device_screenshot to allowed_tool_names
-            if agent_id == "device_agent":
-                try:
-                    llm_obj = _get_llm()
-                    # Resolve to primary model if it's a RunnableWithFallbacks
-                    primary_model = llm_obj
-                    if hasattr(llm_obj, "first"):
-                        primary_model = llm_obj.first
-                    
-                    # Extract model name and check vision capability
-                    model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
-                    if not model_name:
-                        model_name = str(primary_model)
-                    
-                    mn = model_name.lower()
-                    # If it's a known vision-capable model (like gemini, claude, gpt) or by default
-                    if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
-                        allowed_tool_names = list(allowed_tool_names) + ["device_screenshot"]
-                except Exception:
-                    # In case of any introspection issues, default to binding it just in case
-                    allowed_tool_names = list(allowed_tool_names) + ["device_screenshot"]
-
-            from tools import tools_list
-
-            allowed_tools = [t for t in tools_list if t.name in allowed_tool_names]
-
-            llm = _get_llm().bind_tools(allowed_tools or tools_list)
-            if not system_prompt:
-                system_prompt = await build_system_prompt(state)
-            from langchain_core.messages import SystemMessage
-
-            chunks = []
-            async for chunk in llm.astream(
-                [SystemMessage(content=system_prompt), *state["messages"]]
-            ):
-                chunks.append(chunk)
-            if chunks:
-                response_msg = chunks[0]
-                for chunk in chunks[1:]:
-                    response_msg += chunk
-            else:
-                response_msg = AIMessage(content="")
-        except RuntimeError as e:
-            if (
-                "script exhausted" in str(e).lower()
-                or type(e).__name__ == "DeterministicE2EError"
-                or getattr(e, "is_deterministic_e2e_error", False)
-            ):
-                raise
-            response_msg = AIMessage(content=f"Error invoking LLM: {str(e)}")
-        except Exception as e:
-            response_msg = AIMessage(content=f"Error invoking LLM: {str(e)}")
+    if _has_llm_provider_override() or (api_key and not api_key.startswith("your_")):
+        response_msg, system_prompt = await _invoke_chatbot_llm(state, system_prompt)
     else:
         response_msg = AIMessage(content=f"Hello! I received your message: '{user_message}'. (Google API Key is not set, running in mock mode)")
 
@@ -383,7 +409,54 @@ def get_tool_node():
 
     from tools import tools_list
 
-    return ToolNode(tools_list)
+    def _check_workspace_tool_call(request):
+        from langchain_core.messages import ToolMessage
+
+        from plugins.registry import GWORKSPACE_TOOL_SCOPES
+
+        call = request.tool_call
+        name = call.get("name", "")
+        if name not in GWORKSPACE_TOOL_SCOPES:
+            return None
+        state = request.state if isinstance(request.state, dict) else {}
+        agent_id = state.get("agent") or "personal assistant"
+        agent_config = AGENT_REGISTRY.get(agent_id)
+        bound_names = set(agent_config.tool_names) if agent_config else set()
+        allowed_names = {tool.name for tool in _effective_agent_tools(agent_id)}
+        if name in allowed_names:
+            return None
+        if name in bound_names:
+            code = "AUTH_REQUIRED"
+            message = (
+                f"Google Workspace OAuth grant is required before invoking '{name}'. "
+                "Connect Google Workspace in Settings -> Connection."
+            )
+        else:
+            code = "AGENT_NOT_AUTHORIZED"
+            message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        return ToolMessage(
+            content=json.dumps({"status": "error", "code": code, "tool": name, "message": message}),
+            tool_call_id=call.get("id", ""),
+            name=name,
+        )
+
+    def _wrap_tool_call(request, handler):
+        blocked = _check_workspace_tool_call(request)
+        if blocked is not None:
+            return blocked
+        return handler(request)
+
+    async def _awrap_tool_call(request, handler):
+        blocked = _check_workspace_tool_call(request)
+        if blocked is not None:
+            return blocked
+        return await handler(request)
+
+    return ToolNode(
+        tools_list,
+        wrap_tool_call=_wrap_tool_call,
+        awrap_tool_call=_awrap_tool_call,
+    )
 
 
 def _compile_workflow():

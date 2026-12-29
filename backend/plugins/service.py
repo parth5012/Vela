@@ -25,7 +25,9 @@ from db.models import (
 from db.session import get_db_session
 from plugins.manifest import AgentManifestEntry, PluginManifest, StarterPluginManifest
 from plugins.registry import (
+    BUNDLED_GWORKSPACE_PATH,
     BUNDLED_SKILLS_PATH,
+    build_gworkspace_bundle,
     build_personas_bundle,
     build_skills_bundle,
     validate_plugin_manifest,
@@ -35,6 +37,7 @@ from plugins.store import (
     PluginStoreUnavailableError,
     PluginVerificationError,
 )
+from utils.auth_gate import resolve_oauth_grant_status
 from utils.logger import StructuredLogger
 
 BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
@@ -47,8 +50,9 @@ class PluginNotFoundError(LookupError):
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
-    if not payload.get("skills"):
-        payload.pop("skills", None)
+    for optional_key in ("skills", "tools", "oauth_scopes", "agent"):
+        if not payload.get(optional_key):
+            payload.pop(optional_key, None)
     encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -58,6 +62,7 @@ def _serialize_plugin(
     installed_state: tuple[bool, str] | None,
     skill_enabled_by_name: dict[str, bool] | None = None,
     template: dict[str, Any] | None = None,
+    grant_status: dict | None = None,
 ) -> dict[str, Any]:
     data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
     if installed_state is None:
@@ -69,6 +74,11 @@ def _serialize_plugin(
         data["installed_version"] = version
     if "starter_cards" not in data:
         data["starter_cards"] = []
+    data.setdefault("tools", [])
+    data.setdefault("oauth_scopes", [])
+    data.setdefault("agent", None)
+    if grant_status is not None:
+        data["grant_status"] = grant_status
     enabled_map = skill_enabled_by_name or {}
     skills = data.get("skills")
     if isinstance(skills, list):
@@ -89,6 +99,9 @@ def _serialize_installed(row: InstalledPlugin) -> dict:
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         "agents": payload.get("agents", []),
         "skills": payload.get("skills", []),
+        "tools": payload.get("tools", []),
+        "oauth_scopes": payload.get("oauth_scopes", []),
+        "agent": payload.get("agent"),
     }
 
 
@@ -218,6 +231,8 @@ def _load_bundled_manifests_cached(
     personas_mtime_ns: int | None,
     skills_path_str: str,
     skills_mtime_ns: int | None,
+    gworkspace_path_str: str,
+    gworkspace_mtime_ns: int | None,
 ) -> tuple[PluginManifest, ...]:
     manifests: list[PluginManifest] = []
     if personas_mtime_ns is not None:
@@ -228,6 +243,11 @@ def _load_bundled_manifests_cached(
     if skills_mtime_ns is not None:
         raw_skills = json.loads(Path(skills_path_str).read_text(encoding="utf-8"))
         manifests.append(validate_plugin_manifest(raw_skills))
+    if gworkspace_mtime_ns is not None:
+        raw_gworkspace = json.loads(Path(gworkspace_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_gworkspace))
+    else:
+        manifests.append(build_gworkspace_bundle())
     return tuple(manifests)
 
 
@@ -246,10 +266,12 @@ class PluginCatalogService:
         store_client: PluginStoreClient | None = None,
         apply_agents_fn: Callable[[list[AgentManifestEntry], bool], None] | None = None,
         restore_agents_fn: Callable[[], None] | None = None,
+        oauth_status_fn: Callable[[list[str]], dict] | None = None,
     ) -> None:
         self._store_client = store_client or PluginStoreClient()
         self._apply_agents_fn = apply_agents_fn
         self._restore_agents_fn = restore_agents_fn
+        self._oauth_status_fn = oauth_status_fn or resolve_oauth_grant_status
         self._cached_manifests: list[PluginManifest] | None = None
         self._cached_source: str = "bundled"
         self._cached_at: float = 0.0
@@ -282,6 +304,8 @@ class PluginCatalogService:
                 _file_mtime_ns(BUNDLED_PERSONAS_PATH),
                 str(BUNDLED_SKILLS_PATH),
                 _file_mtime_ns(BUNDLED_SKILLS_PATH),
+                str(BUNDLED_GWORKSPACE_PATH),
+                _file_mtime_ns(BUNDLED_GWORKSPACE_PATH),
             )
         )
 
@@ -497,10 +521,25 @@ class PluginCatalogService:
                     installed_by_id.get(manifest.id),
                     skill_enabled_by_name,
                     template=self._manifest_template(manifest),
+                    grant_status=(
+                        self._oauth_status_fn(manifest.oauth_scopes)
+                        if manifest.oauth_scopes
+                        else None
+                    ),
                 )
                 for manifest in manifests
             ],
         }
+
+    def get_grant_status(self, session: Session, plugin_id: str) -> dict | None:
+        """Return live OAuth grant status for a catalog plugin, or None if not found."""
+        manifests, source = self.get_catalog_manifests()
+        manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
+        manifest = next((item for item in manifests if item.id == plugin_id), None)
+        if manifest is None:
+            return None
+        status = self._oauth_status_fn(manifest.oauth_scopes)
+        return {"plugin_id": manifest.id, **status}
 
     def list_skills(self, session: Session) -> list[dict]:
         """Return all skills from catalog manifests annotated with SkillsRegistry.enabled."""
@@ -646,7 +685,10 @@ class PluginCatalogService:
         if self._apply_agents_fn is None:
             return
         for manifest, is_trusted_bundled in validated:
-            self._apply_agents_fn(manifest.agents, is_trusted_bundled)
+            entries = list(manifest.agents)
+            if manifest.agent is not None:
+                entries.append(manifest.agent)
+            self._apply_agents_fn(entries, is_trusted_bundled)
 
     def restore_default_agents(self) -> None:
         """Restore the runtime agent registry to built-in defaults."""

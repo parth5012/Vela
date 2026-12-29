@@ -11,6 +11,7 @@ import PluginsScreen from '../app/settings/plugins';
 const mockBack = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), back: mockBack }),
+  useFocusEffect: (cb: () => void | (() => void)) => require('react').useEffect(cb, [cb]),
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () =>

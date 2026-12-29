@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   AuroraScreen,
   Card,
@@ -18,19 +19,72 @@ import {
 import type { PluginManifest as StarterManifest } from '../../utils/pluginStarters';
 import { confirmDestructive } from '../../utils/confirmDestructive';
 
+function formatScopeLabel(scope: string): string {
+  const parts = scope.split('/');
+  return parts[parts.length - 1] || scope;
+}
+
+function getBundleAgents(plugin: CatalogPlugin) {
+  const combined = [...plugin.agents];
+  if (plugin.agent && !combined.some((item) => item.id === plugin.agent!.id)) {
+    combined.push(plugin.agent);
+  }
+  return combined;
+}
+
 function formatPluginMeta(plugin: CatalogPlugin): string {
   const parts = [`v${plugin.version}`];
-  if (plugin.agents.length > 0) {
-    parts.push(`${plugin.agents.length} agents`);
+  const agentCount = getBundleAgents(plugin).length;
+  if (agentCount > 0) {
+    parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`);
   }
   const skillCount = plugin.skills?.length ?? 0;
   if (skillCount > 0) {
     parts.push(`${skillCount} skills`);
   }
-  if (plugin.agents.length === 0 && skillCount === 0) {
+  const toolCount = plugin.tools?.length ?? 0;
+  if (toolCount > 0) {
+    parts.push(`${toolCount} tools`);
+  }
+  if (agentCount === 0 && skillCount === 0 && toolCount === 0) {
     parts.push('0 items');
   }
   return parts.join(' · ');
+}
+
+function OAuthStatusBadge({
+  plugin,
+  testIDPrefix = 'plugin-oauth-badge',
+}: {
+  plugin: CatalogPlugin;
+  testIDPrefix?: string;
+}) {
+  const { colors, sizes, aurora } = useAurora();
+  const scopes = plugin.oauth_scopes ?? [];
+  if (scopes.length === 0) return null;
+  const isGranted = Boolean(plugin.grant_status?.granted);
+  return (
+    <View
+      testID={`${testIDPrefix}-${plugin.id}`}
+      style={[
+        styles.agentBadge,
+        {
+          borderColor: isGranted ? aurora.acc1 : colors.glassBorder,
+          backgroundColor: isGranted ? aurora.acc1 : colors.glass,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: isGranted ? aurora.onAccent : colors.textMuted,
+          fontSize: sizes.sub - 2,
+          fontWeight: '600',
+        }}
+      >
+        {isGranted ? 'OAuth connected' : 'OAuth required'}
+      </Text>
+    </View>
+  );
 }
 
 function SkillDetailRow({
@@ -109,6 +163,7 @@ function PluginDetailCard({
   onInstall,
   onUninstall,
   onToggleSkill,
+  onOpenConnection,
 }: {
   plugin: CatalogPlugin;
   loading: boolean;
@@ -117,13 +172,19 @@ function PluginDetailCard({
   onInstall: (pluginId: string) => void;
   onUninstall: (pluginId: string) => void;
   onToggleSkill: (skillName: string, enabled: boolean) => void;
+  onOpenConnection: () => void;
 }) {
-  const { colors, sizes } = useAurora();
+  const { colors, sizes, aurora } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
   const displayVersion = plugin.installed
     ? plugin.installed_version || plugin.version
     : plugin.version;
   const skills = plugin.skills ?? [];
+  const tools = plugin.tools ?? [];
+  const oauthScopes = plugin.oauth_scopes ?? [];
+  const bundledAgents = getBundleAgents(plugin);
+  const missingScopes = new Set(plugin.grant_status?.missing_scopes ?? oauthScopes);
+  const needsOAuthGrant = oauthScopes.length > 0 && !plugin.grant_status?.granted;
 
   return (
     <Card>
@@ -135,6 +196,7 @@ function PluginDetailCard({
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
             {`v${displayVersion} · ${plugin.installed ? 'Installed' : 'Available'}`}
           </Text>
+          <OAuthStatusBadge plugin={plugin} testIDPrefix="plugin-detail-oauth-badge" />
         </View>
         <Pressable onPress={onClose} hitSlop={10}>
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>Close</Text>
@@ -143,10 +205,79 @@ function PluginDetailCard({
 
       <Text style={{ color: colors.text, fontSize: sizes.text }}>{plugin.description}</Text>
 
-      {plugin.agents.length > 0 ? (
+      {oauthScopes.length > 0 ? (
         <>
-          <Label>{`Bundled Agents (${plugin.agents.length})`}</Label>
-          {plugin.agents.map((agent) => (
+          <Label>{`Required OAuth Scopes (${oauthScopes.length})`}</Label>
+          <View style={styles.scopeChipRow}>
+            {oauthScopes.map((scope) => {
+              const label = formatScopeLabel(scope);
+              const isMissing = missingScopes.has(scope);
+              return (
+                <View
+                  key={scope}
+                  testID={`oauth-scope-chip-${label}`}
+                  style={[
+                    styles.agentBadge,
+                    {
+                      borderColor: isMissing ? colors.glassBorder : aurora.acc1,
+                      backgroundColor: isMissing ? colors.glass : aurora.acc1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: isMissing ? colors.text : aurora.onAccent,
+                      fontSize: sizes.sub - 2,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+          {needsOAuthGrant ? (
+            <Pressable
+              testID={`plugin-oauth-connect-${plugin.id}`}
+              accessibilityRole="link"
+              onPress={onOpenConnection}
+              style={[
+                styles.connectLink,
+                { borderColor: aurora.acc1, backgroundColor: colors.card },
+              ]}
+            >
+              <Text style={{ color: aurora.acc1, fontSize: sizes.sub, fontWeight: '600' }}>
+                {`Connect ${plugin.name} in Settings →`}
+              </Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
+
+      {tools.length > 0 ? (
+        <>
+          <Label>{`Bundled Tools (${tools.length})`}</Label>
+          {tools.map((tool) => (
+            <View
+              key={tool.name}
+              style={[styles.agentRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
+            >
+              <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
+                {tool.name}
+              </Text>
+              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
+                {tool.description}
+              </Text>
+            </View>
+          ))}
+        </>
+      ) : null}
+
+      {bundledAgents.length > 0 ? (
+        <>
+          <Label>{`Bundled Agents (${bundledAgents.length})`}</Label>
+          {bundledAgents.map((agent) => (
             <View
               key={agent.id}
               style={[styles.agentRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
@@ -218,6 +349,7 @@ function PluginRow({
         <Text style={{ color: colors.textDark, fontSize: sizes.sub, marginTop: 4 }}>
           {formatPluginMeta(plugin)}
         </Text>
+        <OAuthStatusBadge plugin={plugin} />
       </View>
       <Pressable
         testID={`plugin-action-${plugin.id}`}
@@ -439,6 +571,7 @@ function StarterCatalogCard({
 }
 
 export default function PluginsScreen() {
+  const router = useRouter();
   const { colors, sizes } = useAurora();
   const apiUrl = useConfigStore((state) => state.apiUrl);
   const apiKey = useConfigStore((state) => state.apiKey);
@@ -456,9 +589,11 @@ export default function PluginsScreen() {
   const toggleSkill = usePluginStore((s) => s.toggleSkill);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadCatalog().catch(() => undefined);
-  }, [loadCatalog]);
+  useFocusEffect(
+    useCallback(() => {
+      loadCatalog().catch(() => undefined);
+    }, [loadCatalog])
+  );
 
   const connection: PluginConnection = { apiUrl, apiKey };
   const isBusy = busyPluginId !== null || busySkillName !== null;
@@ -495,6 +630,7 @@ export default function PluginsScreen() {
           onInstall={(id) => void installPlugin(id).catch(() => undefined)}
           onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
           onToggleSkill={(name, enabled) => void toggleSkill(name, enabled).catch(() => undefined)}
+          onOpenConnection={() => router.push('/settings/connection')}
         />
       ) : null}
 
@@ -604,5 +740,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     marginTop: 6,
+  },
+  scopeChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  connectLink: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+    alignSelf: 'flex-start',
   },
 });

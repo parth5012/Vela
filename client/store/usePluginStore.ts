@@ -43,6 +43,19 @@ export interface PluginSkillEntry {
   enabled?: boolean;
 }
 
+export interface PluginToolEntry {
+  name: string;
+  description: string;
+  oauth_scopes?: string[];
+}
+
+export interface PluginGrantStatus {
+  granted: boolean;
+  connected: boolean;
+  required_scopes: string[];
+  missing_scopes: string[];
+}
+
 export interface CatalogPlugin {
   id: string;
   version: string;
@@ -56,6 +69,10 @@ export interface CatalogPlugin {
   installed_version: string | null;
   agents: PluginAgentEntry[];
   skills?: PluginSkillEntry[];
+  tools?: PluginToolEntry[];
+  oauth_scopes?: string[];
+  agent?: PluginAgentEntry | null;
+  grant_status?: PluginGrantStatus | null;
 }
 
 export interface InstalledPluginSummary {
@@ -66,6 +83,9 @@ export interface InstalledPluginSummary {
   updated_at?: string | null;
   agents: PluginAgentEntry[];
   skills?: PluginSkillEntry[];
+  tools?: PluginToolEntry[];
+  oauth_scopes?: string[];
+  agent?: PluginAgentEntry | null;
   owned_agent_ids?: string[];
 }
 
@@ -190,13 +210,27 @@ function normalizeInstalledStarters(raw: unknown): InstalledStarter[] {
 function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
   const plugins: CatalogPlugin[] = [];
   for (const entry of raw) {
-    if (!isObjectRecord(entry) || (!Array.isArray(entry.agents) && !Array.isArray(entry.skills))) {
+    if (
+      !isObjectRecord(entry) ||
+      (!Array.isArray(entry.agents) &&
+        !Array.isArray(entry.skills) &&
+        !Array.isArray(entry.tools) &&
+        !isObjectRecord(entry.agent))
+    ) {
       continue;
     }
     plugins.push({
       ...(entry as unknown as CatalogPlugin),
       agents: Array.isArray(entry.agents) ? (entry.agents as PluginAgentEntry[]) : [],
       skills: Array.isArray(entry.skills) ? (entry.skills as PluginSkillEntry[]) : [],
+      tools: Array.isArray(entry.tools) ? (entry.tools as PluginToolEntry[]) : [],
+      oauth_scopes: Array.isArray(entry.oauth_scopes)
+        ? entry.oauth_scopes.filter((scope): scope is string => typeof scope === 'string')
+        : [],
+      agent: isObjectRecord(entry.agent) ? (entry.agent as unknown as PluginAgentEntry) : null,
+      grant_status: isObjectRecord(entry.grant_status)
+        ? (entry.grant_status as unknown as PluginGrantStatus)
+        : null,
     });
   }
   return plugins;
@@ -278,14 +312,21 @@ function parseInstalledResponse(raw: unknown): InstalledPluginSummary {
   ) {
     throw new Error('Invalid plugin install response from server');
   }
+  const agentsList = Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [];
+  const singularAgent = isObjectRecord(raw.agent) ? (raw.agent as unknown as PluginAgentEntry) : null;
   return {
     plugin_id: raw.plugin_id,
     version: raw.version,
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     installed_at: typeof raw.installed_at === 'string' ? raw.installed_at : null,
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
-    agents: Array.isArray(raw.agents) ? (raw.agents as PluginAgentEntry[]) : [],
+    agents: collectManifestAgents({ agents: agentsList, agent: singularAgent }),
     skills: Array.isArray(raw.skills) ? (raw.skills as PluginSkillEntry[]) : [],
+    tools: Array.isArray(raw.tools) ? (raw.tools as PluginToolEntry[]) : [],
+    oauth_scopes: Array.isArray(raw.oauth_scopes)
+      ? raw.oauth_scopes.filter((scope): scope is string => typeof scope === 'string')
+      : [],
+    agent: singularAgent,
   };
 }
 
@@ -304,13 +345,24 @@ async function fetchJson(
   return response.json();
 }
 
+function collectManifestAgents(entry: {
+  agents: PluginAgentEntry[];
+  agent?: PluginAgentEntry | null;
+}): PluginAgentEntry[] {
+  const combined = [...entry.agents];
+  if (entry.agent && !combined.some((item) => item.id === entry.agent!.id)) {
+    combined.push(entry.agent);
+  }
+  return combined;
+}
+
 function collectProtectedAgentIds(
   remainingInstalled: InstalledPluginSummary[],
   remainingLocal: InstalledPluginRecord[]
 ): string[] {
   const protectedSet = new Set<string>();
   for (const item of remainingInstalled) {
-    for (const agent of item.agents) protectedSet.add(agent.id);
+    for (const agent of collectManifestAgents(item)) protectedSet.add(agent.id);
     for (const ownedId of item.owned_agent_ids ?? []) protectedSet.add(ownedId);
   }
   for (const row of remainingLocal) {
@@ -485,16 +537,17 @@ async function runInstallPersonaPlugin(
       body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
     });
     const installedEntry = parseInstalledResponse(raw);
+    const installAgentsList = collectManifestAgents(installedEntry);
     const ownedAgentIds =
-      installedEntry.agents.length > 0 || priorOwnedIds.length > 0
-        ? await installPluginAgents(installedEntry.agents, priorOwnedIds, knownPluginOwnedIds)
+      installAgentsList.length > 0 || priorOwnedIds.length > 0
+        ? await installPluginAgents(installAgentsList, priorOwnedIds, knownPluginOwnedIds)
         : [];
     const now = new Date().toISOString();
     await upsertInstalledPlugin({
       plugin_id: installedEntry.plugin_id,
       version: installedEntry.version,
       manifest_json: JSON.stringify({
-        agents: installedEntry.agents,
+        agents: installAgentsList,
         skills: installedEntry.skills ?? [],
         owned_agent_ids: ownedAgentIds,
       }),
@@ -554,7 +607,9 @@ async function runUninstallPersonaPlugin(
     const localOwnedIds = localRecord
       ? parseInstalledManifestPayload(localRecord.manifest_json).ownedAgentIds
       : [];
-    const fallbackRemoteIds = (currentInstalled?.agents ?? []).map((agent) => agent.id);
+    const fallbackRemoteIds = (
+      currentInstalled ? collectManifestAgents(currentInstalled) : []
+    ).map((agent) => agent.id);
     const ownedAgentIds =
       currentInstalled?.owned_agent_ids ?? (localRecord ? localOwnedIds : fallbackRemoteIds);
 
@@ -570,15 +625,17 @@ async function runUninstallPersonaPlugin(
       },
       true
     );
+    const currentAgents = currentInstalled ? collectManifestAgents(currentInstalled) : [];
     const hasAgents =
-      (currentInstalled?.agents.length ?? 0) > 0 ||
+      currentAgents.length > 0 ||
       (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
     if (hasAgents || ownedAgentIds.length > 0) {
       await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
       for (const survivor of remainingInstalled) {
-        if (survivor.agents.length > 0) {
-          await installPluginAgents(survivor.agents, survivor.owned_agent_ids ?? []);
+        const survivorAgents = collectManifestAgents(survivor);
+        if (survivorAgents.length > 0) {
+          await installPluginAgents(survivorAgents, survivor.owned_agent_ids ?? []);
         }
       }
       await refreshPersonasAfterUninstall(creds);

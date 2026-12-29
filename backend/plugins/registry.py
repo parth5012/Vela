@@ -9,10 +9,35 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from plugins.manifest import AgentManifestEntry, PluginManifest, SkillManifestEntry
+from plugins.manifest import (
+    AgentManifestEntry,
+    PluginManifest,
+    SkillManifestEntry,
+    ToolManifestEntry,
+)
 
 BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
 BUNDLED_SKILLS_PATH = Path(__file__).resolve().parent / "bundled_skills.json"
+BUNDLED_GWORKSPACE_PATH = Path(__file__).resolve().parent / "bundled_gworkspace.json"
+
+GWORKSPACE_AGENT_ID = "google_workspace"
+GWORKSPACE_TOOL_SCOPES: dict[str, tuple[str, ...]] = {
+    "gmail_send_email": ("https://www.googleapis.com/auth/gmail.modify",),
+    "gmail_read_emails": ("https://www.googleapis.com/auth/gmail.modify",),
+    "calendar_list_events": ("https://www.googleapis.com/auth/calendar.events",),
+    "calendar_create_event": ("https://www.googleapis.com/auth/calendar.events",),
+}
+GWORKSPACE_TOOL_NAMES: tuple[str, ...] = tuple(GWORKSPACE_TOOL_SCOPES)
+GWORKSPACE_OAUTH_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events",
+)
+GWORKSPACE_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "gmail_send_email": "Sends Gmail via server-side OAuth.",
+    "gmail_read_emails": "Reads Gmail via server-side OAuth.",
+    "calendar_list_events": "Lists Calendar events via server-side OAuth.",
+    "calendar_create_event": "Creates Calendar events via server-side OAuth.",
+}
 
 EXCLUDED_PLUGIN_TOOLS: frozenset[str] = frozenset({"webview_browser"})
 EXCLUDED_SKILL_NAMES: frozenset[str] = frozenset({"Coding", "Research"})
@@ -90,16 +115,26 @@ IMAGE_CREATOR_BUNDLE_ENTRY = AgentManifestEntry(
 )
 
 
+def _validate_tool_name(tool_name: str, allowed_tools: frozenset[str], owner: str) -> None:
+    if tool_name in EXCLUDED_PLUGIN_TOOLS:
+        msg = f"Tool '{tool_name}' is excluded from plugin manifests"
+        raise ValueError(msg)
+    if tool_name not in allowed_tools:
+        msg = f"Unknown tool '{tool_name}' in {owner}"
+        raise ValueError(msg)
+
+
 def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[str]) -> None:
     if not agent.tool_names:
         msg = f"Plugin agent '{agent.id}' must declare at least one allowed tool"
         raise ValueError(msg)
     for tool_name in agent.tool_names:
-        if tool_name in EXCLUDED_PLUGIN_TOOLS:
-            msg = f"Tool '{tool_name}' is excluded from plugin manifests"
-            raise ValueError(msg)
-        if tool_name not in allowed_tools:
-            msg = f"Unknown tool '{tool_name}' in agent '{agent.id}'"
+        _validate_tool_name(tool_name, allowed_tools, f"agent '{agent.id}'")
+        if tool_name in GWORKSPACE_TOOL_SCOPES and agent.id != GWORKSPACE_AGENT_ID:
+            msg = (
+                f"Google Workspace tool '{tool_name}' may only be bound to "
+                f"'{GWORKSPACE_AGENT_ID}', not '{agent.id}'"
+            )
             raise ValueError(msg)
 
 
@@ -107,7 +142,7 @@ def validate_plugin_manifest(
     raw: dict[str, Any] | PluginManifest,
     allowed_tools: frozenset[str] = ALLOWED_PLUGIN_TOOLS,
 ) -> PluginManifest:
-    """Validate manifest structure, unique agent/skill IDs, allowed tools, and excluded stubs."""
+    """Validate manifest structure, unique IDs, allowed tools, and excluded stubs."""
     manifest = raw if isinstance(raw, PluginManifest) else PluginManifest.model_validate(raw)
     seen_ids: set[str] = set()
     for agent in manifest.agents:
@@ -116,6 +151,12 @@ def validate_plugin_manifest(
             raise ValueError(msg)
         seen_ids.add(agent.id)
         _validate_agent_tools(agent, allowed_tools)
+
+    if manifest.agent is not None:
+        if manifest.agent.id in seen_ids:
+            msg = f"Manifest contains duplicate agent id '{manifest.agent.id}' in plugin '{manifest.id}'"
+            raise ValueError(msg)
+        _validate_agent_tools(manifest.agent, allowed_tools)
 
     seen_skill_names: set[str] = set()
     for skill in manifest.skills:
@@ -126,6 +167,14 @@ def validate_plugin_manifest(
             msg = f"Manifest contains duplicate skill name '{skill.name}' in plugin '{manifest.id}'"
             raise ValueError(msg)
         seen_skill_names.add(skill.name)
+
+    seen_tool_names: set[str] = set()
+    for tool in manifest.tools:
+        if tool.name in seen_tool_names:
+            msg = f"Manifest contains duplicate tool name '{tool.name}' in plugin '{manifest.id}'"
+            raise ValueError(msg)
+        seen_tool_names.add(tool.name)
+        _validate_tool_name(tool.name, allowed_tools, f"plugin '{manifest.id}'")
     return manifest
 
 
@@ -183,6 +232,68 @@ def build_skills_bundle(
             permissions=[],
             minAppVersion="1.0.0",
             skills=entries,
+        )
+    )
+
+
+def build_gworkspace_bundle(
+    version: str = "1.0.0",
+    tool_instances: Iterable[Any] | None = None,
+    agent_config: Any | None = None,
+    prompts: dict[str, str] | None = None,
+) -> PluginManifest:
+    """Build the bundled Google Workspace plugin manifest from snapshot or live core objects."""
+    if tool_instances is None and agent_config is None:
+        raw = json.loads(BUNDLED_GWORKSPACE_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    if tool_instances is None or agent_config is None:
+        msg = "Both tool_instances and agent_config are required when building from live objects"
+        raise ValueError(msg)
+
+    by_name = {tool.name: tool for tool in tool_instances}
+    tool_entries: list[ToolManifestEntry] = []
+    for tool_name in GWORKSPACE_TOOL_NAMES:
+        if tool_name not in by_name:
+            msg = f"Google Workspace tool '{tool_name}' is missing from registered tools_list"
+            raise ValueError(msg)
+        description = GWORKSPACE_TOOL_DESCRIPTIONS.get(tool_name) or (
+            str(getattr(by_name[tool_name], "description", "")).strip()
+        )
+        tool_entries.append(
+            ToolManifestEntry(
+                name=tool_name,
+                description=description,
+                oauth_scopes=list(GWORKSPACE_TOOL_SCOPES[tool_name]),
+            )
+        )
+
+    prompt_map = prompts or {}
+    agent_entry = AgentManifestEntry(
+        id=agent_config.identifier,
+        name=agent_config.display_name,
+        description=agent_config.description,
+        icon=PRESET_AGENT_ICONS.get(agent_config.identifier, "🔑"),
+        system_prompt=prompt_map.get(agent_config.identifier, agent_config.prompt_instructions),
+        compact_prompt_instructions=agent_config.compact_prompt_instructions,
+        tool_names=[name for name in agent_config.tool_names if name not in EXCLUDED_PLUGIN_TOOLS],
+    )
+
+    return validate_plugin_manifest(
+        PluginManifest(
+            id="vela-google-workspace",
+            version=version,
+            name="Google Workspace",
+            description="Gmail and Calendar automation tools gated by Google OAuth.",
+            author="Vela",
+            capabilities=["tools", "oauth", "personas"],
+            permissions=["oauth:google"],
+            minAppVersion="1.0.0",
+            tools=tool_entries,
+            oauth_scopes=list(GWORKSPACE_OAUTH_SCOPES),
+            agent=agent_entry,
         )
     )
 

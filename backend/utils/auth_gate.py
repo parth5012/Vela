@@ -47,6 +47,52 @@ def resolve_google_token_data(db) -> dict | None:
     return db.get_owner_oauth_tokens("google")
 
 
+def resolve_oauth_grant_status(
+    required_scopes: list[str] | tuple[str, ...],
+    db=None,
+) -> dict:
+    """Check whether the Owner's stored Google OAuth token satisfies required scopes.
+
+    Always evaluated at resolution time (never cached at import time).
+    """
+    scopes = list(required_scopes)
+    if db is None:
+        from db.database import PostgresDB
+
+        db = PostgresDB()
+    token_data = resolve_google_token_data(db)
+    client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
+    client_secret = config.get(env_keys.GOOGLE_CLIENT_SECRET)
+    has_token = bool(
+        token_data
+        and (token_data.get("access_token") or token_data.get("refresh_token"))
+        and client_id
+        and client_secret
+    )
+    if not scopes:
+        return {
+            "granted": True,
+            "connected": has_token,
+            "required_scopes": [],
+            "missing_scopes": [],
+        }
+    if not has_token:
+        return {
+            "granted": False,
+            "connected": False,
+            "required_scopes": scopes,
+            "missing_scopes": scopes,
+        }
+    granted_scopes = set(token_data.get("scopes") or [])
+    missing = [scope for scope in scopes if scope not in granted_scopes]
+    return {
+        "granted": len(missing) == 0,
+        "connected": True,
+        "required_scopes": scopes,
+        "missing_scopes": missing,
+    }
+
+
 # Sentinel value returned when no valid credentials exist.
 # Tools check for this and surface the auth-required message to the user.
 AUTH_REQUIRED = {"status": "auth_required", "provider": "google"}
@@ -86,6 +132,17 @@ def ensure_google_auth(
     if not token_data:
         logger.info("No OAuth tokens found, auth required", conversation_id=conversation_id)
         return AUTH_REQUIRED
+
+    if scopes is not None:
+        granted_scopes = set(token_data.get("scopes") or [])
+        missing = [scope for scope in scopes if scope not in granted_scopes]
+        if missing:
+            logger.info(
+                "OAuth token missing required scopes",
+                conversation_id=conversation_id,
+                missing_scopes=missing,
+            )
+            return AUTH_REQUIRED
 
     # 2. Build Credentials object
     client_id = config.get(env_keys.GOOGLE_CLIENT_ID)
@@ -149,6 +206,7 @@ def get_authenticated_service(
     api_name: str,
     conversation_id: str,
     api_version: str = "v1",
+    scopes: list[str] | None = None,
 ) -> tuple:
     """Run the auth gate and build an authenticated Google API service.
 
@@ -159,6 +217,7 @@ def get_authenticated_service(
         api_name: Google API service name (e.g. ``"gmail"``, ``"calendar"``).
         conversation_id: The conversation UUID.
         api_version: API version string (default ``"v1"``).
+        scopes: Optional required OAuth scopes enforced against the stored token.
 
     Returns:
         ``(service, None)`` on success, or ``(None, error_string)`` when
@@ -167,7 +226,7 @@ def get_authenticated_service(
     from db.database import PostgresDB
 
     db = PostgresDB()
-    creds = ensure_google_auth(conversation_id, db)
+    creds = ensure_google_auth(conversation_id, db, scopes=scopes)
     if creds is AUTH_REQUIRED:
         return None, _AUTH_MSG
     service = _lazy_import(build, "googleapiclient.discovery", "build")(api_name, api_version, credentials=creds)
