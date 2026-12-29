@@ -47,6 +47,13 @@ export interface PluginToolEntry {
   name: string;
   description: string;
   oauth_scopes?: string[];
+  capabilities?: Record<string, boolean>;
+}
+
+export interface PluginCapabilityStatus {
+  granted: boolean;
+  has_shizuku: boolean;
+  required_capability: string;
 }
 
 export interface PluginGrantStatus {
@@ -73,6 +80,7 @@ export interface CatalogPlugin {
   oauth_scopes?: string[];
   agent?: PluginAgentEntry | null;
   grant_status?: PluginGrantStatus | null;
+  capability_status?: PluginCapabilityStatus | null;
 }
 
 export interface InstalledPluginSummary {
@@ -102,7 +110,8 @@ export interface PluginState {
   loadCatalog: (refresh?: boolean) => Promise<void>;
   installPlugin: (
     pluginOrManifest: string | StarterManifest,
-    versionOrConnection?: string | PluginConnection
+    versionOrConnection?: string | PluginConnection,
+    options?: { hasShizuku?: boolean }
   ) => Promise<void>;
   uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
   toggleSkill: (skillName: string, enabled: boolean) => Promise<void>;
@@ -230,6 +239,9 @@ function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
       agent: isObjectRecord(entry.agent) ? (entry.agent as unknown as PluginAgentEntry) : null,
       grant_status: isObjectRecord(entry.grant_status)
         ? (entry.grant_status as unknown as PluginGrantStatus)
+        : null,
+      capability_status: isObjectRecord(entry.capability_status)
+        ? (entry.capability_status as unknown as PluginCapabilityStatus)
         : null,
     });
   }
@@ -507,7 +519,8 @@ async function runInstallPersonaPlugin(
   set: StoreSet,
   get: StoreGet,
   pluginId: string,
-  version?: string
+  version?: string,
+  options?: { hasShizuku?: boolean }
 ): Promise<void> {
   if (get().busyPluginId || get().busySkillName) return;
   const creds = getServerCredentials();
@@ -531,10 +544,14 @@ async function runInstallPersonaPlugin(
       ])
     );
 
+    const requestBody: Record<string, unknown> = { plugin_id: pluginId };
+    if (version) requestBody.version = version;
+    if (typeof options?.hasShizuku === 'boolean') requestBody.has_shizuku = options.hasShizuku;
+
     const raw = await fetchJson(`${creds.baseUrl}/api/plugins/installed`, {
       method: 'POST',
       headers: buildAuthHeaders(creds.apiKey),
-      body: JSON.stringify(version ? { plugin_id: pluginId, version } : { plugin_id: pluginId }),
+      body: JSON.stringify(requestBody),
     });
     const installedEntry = parseInstalledResponse(raw);
     const installAgentsList = collectManifestAgents(installedEntry);
@@ -810,10 +827,10 @@ export const usePluginStore = create<PluginState>()(
     (set, get) => ({
       ...INITIAL_RESET_STATE,
       loadCatalog: (refresh = false) => runLoadCatalog(set, get, refresh),
-      installPlugin: (pluginOrManifest, versionOrConnection) => {
+      installPlugin: (pluginOrManifest, versionOrConnection, options) => {
         if (typeof pluginOrManifest === 'string') {
           const version = typeof versionOrConnection === 'string' ? versionOrConnection : undefined;
-          return runInstallPersonaPlugin(set, get, pluginOrManifest, version);
+          return runInstallPersonaPlugin(set, get, pluginOrManifest, version, options);
         }
         const connection =
           typeof versionOrConnection === 'object' && versionOrConnection !== null

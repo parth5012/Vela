@@ -17,7 +17,13 @@ import {
   usePluginStore,
 } from '../../store/usePluginStore';
 import type { PluginManifest as StarterManifest } from '../../utils/pluginStarters';
+import DeviceAgentNative from '../../modules/device-agent';
+import { deriveShizukuState } from '../../utils/shizuku';
 import { confirmDestructive } from '../../utils/confirmDestructive';
+
+function pluginRequiresShizuku(plugin: CatalogPlugin): boolean {
+  return (plugin.tools ?? []).some((tool) => tool.capabilities?.needsShizuku === true);
+}
 
 function formatScopeLabel(scope: string): string {
   const parts = scope.split('/');
@@ -50,6 +56,41 @@ function formatPluginMeta(plugin: CatalogPlugin): string {
     parts.push('0 items');
   }
   return parts.join(' · ');
+}
+
+function ShizukuStatusBadge({
+  plugin,
+  hasShizuku,
+  testIDPrefix = 'plugin-shizuku-badge',
+}: {
+  plugin: CatalogPlugin;
+  hasShizuku: boolean;
+  testIDPrefix?: string;
+}) {
+  const { colors, sizes, aurora } = useAurora();
+  if (!pluginRequiresShizuku(plugin)) return null;
+  return (
+    <View
+      testID={`${testIDPrefix}-${plugin.id}`}
+      style={[
+        styles.agentBadge,
+        {
+          borderColor: hasShizuku ? aurora.acc1 : colors.glassBorder,
+          backgroundColor: hasShizuku ? aurora.acc1 : colors.glass,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: hasShizuku ? aurora.onAccent : colors.textMuted,
+          fontSize: sizes.sub - 2,
+          fontWeight: '600',
+        }}
+      >
+        {hasShizuku ? 'Shizuku ready' : 'Shizuku required'}
+      </Text>
+    </View>
+  );
 }
 
 function OAuthStatusBadge({
@@ -159,20 +200,24 @@ function PluginDetailCard({
   plugin,
   loading,
   disabled,
+  hasShizuku,
   onClose,
   onInstall,
   onUninstall,
   onToggleSkill,
   onOpenConnection,
+  onOpenShizuku,
 }: {
   plugin: CatalogPlugin;
   loading: boolean;
   disabled: boolean;
+  hasShizuku: boolean;
   onClose: () => void;
-  onInstall: (pluginId: string) => void;
+  onInstall: (plugin: CatalogPlugin) => void;
   onUninstall: (pluginId: string) => void;
   onToggleSkill: (skillName: string, enabled: boolean) => void;
   onOpenConnection: () => void;
+  onOpenShizuku: () => void;
 }) {
   const { colors, sizes, aurora } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
@@ -185,6 +230,8 @@ function PluginDetailCard({
   const bundledAgents = getBundleAgents(plugin);
   const missingScopes = new Set(plugin.grant_status?.missing_scopes ?? oauthScopes);
   const needsOAuthGrant = oauthScopes.length > 0 && !plugin.grant_status?.granted;
+  const requiresShizuku = pluginRequiresShizuku(plugin);
+  const shizukuBlocked = !plugin.installed && requiresShizuku && !hasShizuku;
 
   return (
     <Card>
@@ -197,6 +244,11 @@ function PluginDetailCard({
             {`v${displayVersion} · ${plugin.installed ? 'Installed' : 'Available'}`}
           </Text>
           <OAuthStatusBadge plugin={plugin} testIDPrefix="plugin-detail-oauth-badge" />
+          <ShizukuStatusBadge
+            plugin={plugin}
+            hasShizuku={hasShizuku}
+            testIDPrefix="plugin-detail-shizuku-badge"
+          />
         </View>
         <Pressable onPress={onClose} hitSlop={10}>
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>Close</Text>
@@ -204,6 +256,28 @@ function PluginDetailCard({
       </View>
 
       <Text style={{ color: colors.text, fontSize: sizes.text }}>{plugin.description}</Text>
+
+      {requiresShizuku && !hasShizuku ? (
+        <>
+          <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 8 }}>
+            Shizuku is not ready on this device. Install and grant Shizuku permission before
+            installing this plugin.
+          </Text>
+          <Pressable
+            testID={`plugin-shizuku-setup-${plugin.id}`}
+            accessibilityRole="link"
+            onPress={onOpenShizuku}
+            style={[
+              styles.connectLink,
+              { borderColor: aurora.acc1, backgroundColor: colors.card, marginTop: 8 },
+            ]}
+          >
+            <Text style={{ color: aurora.acc1, fontSize: sizes.sub, fontWeight: '600' }}>
+              Set up Shizuku in Settings →
+            </Text>
+          </Pressable>
+        </>
+      ) : null}
 
       {oauthScopes.length > 0 ? (
         <>
@@ -269,6 +343,25 @@ function PluginDetailCard({
               <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
                 {tool.description}
               </Text>
+              {tool.capabilities?.needsShizuku ? (
+                <View
+                  testID={`tool-capability-badge-${tool.name}`}
+                  style={[
+                    styles.agentBadge,
+                    { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: colors.textMuted,
+                      fontSize: sizes.sub - 2,
+                      fontWeight: '600',
+                    }}
+                  >
+                    needsShizuku
+                  </Text>
+                </View>
+              ) : null}
             </View>
           ))}
         </>
@@ -312,8 +405,8 @@ function PluginDetailCard({
       <PrimaryButton
         label={actionLabel}
         loading={loading}
-        disabled={disabled}
-        onPress={() => (plugin.installed ? onUninstall(plugin.id) : onInstall(plugin.id))}
+        disabled={disabled || shizukuBlocked}
+        onPress={() => (plugin.installed ? onUninstall(plugin.id) : onInstall(plugin))}
       />
     </Card>
   );
@@ -322,17 +415,20 @@ function PluginDetailCard({
 function PluginRow({
   plugin,
   busy,
+  hasShizuku,
   onSelect,
   onInstall,
   onUninstall,
 }: {
   plugin: CatalogPlugin;
   busy: boolean;
+  hasShizuku: boolean;
   onSelect: (pluginId: string) => void;
-  onInstall: (pluginId: string) => void;
+  onInstall: (plugin: CatalogPlugin) => void;
   onUninstall: (pluginId: string) => void;
 }) {
   const { colors, sizes, aurora } = useAurora();
+  const shizukuBlocked = !plugin.installed && pluginRequiresShizuku(plugin) && !hasShizuku;
   return (
     <Pressable
       testID={`plugin-row-${plugin.id}`}
@@ -350,22 +446,24 @@ function PluginRow({
           {formatPluginMeta(plugin)}
         </Text>
         <OAuthStatusBadge plugin={plugin} />
+        <ShizukuStatusBadge plugin={plugin} hasShizuku={hasShizuku} />
       </View>
       <Pressable
         testID={`plugin-action-${plugin.id}`}
-        disabled={busy}
-        onPress={() => (plugin.installed ? onUninstall(plugin.id) : onInstall(plugin.id))}
+        disabled={busy || shizukuBlocked}
+        onPress={() => (plugin.installed ? onUninstall(plugin.id) : onInstall(plugin))}
         style={[
           styles.badgeButton,
           {
-            borderColor: plugin.installed ? colors.glassBorder : aurora.acc1,
-            backgroundColor: plugin.installed ? colors.glass : aurora.acc1,
+            borderColor: plugin.installed || shizukuBlocked ? colors.glassBorder : aurora.acc1,
+            backgroundColor: plugin.installed || shizukuBlocked ? colors.glass : aurora.acc1,
+            opacity: shizukuBlocked ? 0.6 : 1,
           },
         ]}
       >
         <Text
           style={{
-            color: plugin.installed ? colors.text : aurora.onAccent,
+            color: plugin.installed || shizukuBlocked ? colors.textMuted : aurora.onAccent,
             fontSize: sizes.sub,
             fontWeight: '600',
           }}
@@ -588,12 +686,41 @@ export default function PluginsScreen() {
   const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
   const toggleSkill = usePluginStore((s) => s.toggleSkill);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hasShizuku, setHasShizuku] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       loadCatalog().catch(() => undefined);
+      let active = true;
+      const readShizuku = async () => {
+        try {
+          if (!DeviceAgentNative?.getShizukuStatus) {
+            if (active) setHasShizuku(false);
+            return;
+          }
+          const status = await DeviceAgentNative.getShizukuStatus();
+          if (active) {
+            setHasShizuku(Boolean(status && deriveShizukuState(status) === 'ready'));
+          }
+        } catch {
+          if (active) setHasShizuku(false);
+        }
+      };
+      void readShizuku();
+      return () => {
+        active = false;
+      };
     }, [loadCatalog])
   );
+
+  const handleInstallCatalogPlugin = (plugin: CatalogPlugin) => {
+    if (pluginRequiresShizuku(plugin)) {
+      if (!hasShizuku) return;
+      void installPlugin(plugin.id, undefined, { hasShizuku: true }).catch(() => undefined);
+      return;
+    }
+    void installPlugin(plugin.id).catch(() => undefined);
+  };
 
   const connection: PluginConnection = { apiUrl, apiKey };
   const isBusy = busyPluginId !== null || busySkillName !== null;
@@ -626,11 +753,13 @@ export default function PluginsScreen() {
           plugin={selectedPlugin}
           loading={busyPluginId === selectedPlugin.id}
           disabled={isBusy}
+          hasShizuku={hasShizuku}
           onClose={() => setSelectedId(null)}
-          onInstall={(id) => void installPlugin(id).catch(() => undefined)}
+          onInstall={handleInstallCatalogPlugin}
           onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
           onToggleSkill={(name, enabled) => void toggleSkill(name, enabled).catch(() => undefined)}
           onOpenConnection={() => router.push('/settings/connection')}
+          onOpenShizuku={() => router.push('/settings/shizuku')}
         />
       ) : null}
 
@@ -648,8 +777,9 @@ export default function PluginsScreen() {
               key={plugin.id}
               plugin={plugin}
               busy={isBusy}
+              hasShizuku={hasShizuku}
               onSelect={setSelectedId}
-              onInstall={(id) => void installPlugin(id).catch(() => undefined)}
+              onInstall={handleInstallCatalogPlugin}
               onUninstall={(id) => void uninstallPlugin(id).catch(() => undefined)}
             />
           ))
