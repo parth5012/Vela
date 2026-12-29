@@ -491,6 +491,7 @@ _plugin_lifecycle_lock = threading.RLock()
 class PluginInstallRequest(BaseModel):
     plugin_id: str
     version: Optional[str] = None
+    has_shizuku: Optional[bool] = None
 
 
 class SkillToggleRequest(BaseModel):
@@ -525,12 +526,19 @@ def list_personas():
 
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
-def list_plugins(refresh: bool = Query(False)):
+def list_plugins(
+    refresh: bool = Query(False),
+    has_shizuku: Optional[bool] = Query(None),
+):
     starter_catalog = get_catalog_service().get_catalog()
     with _plugin_lifecycle_lock:
         with get_db_session() as session:
             starters = list_installed_starters(session)
-            persona_catalog = plugin_service.list_plugins(session, force_refresh=refresh)
+            persona_catalog = plugin_service.list_plugins(
+                session,
+                force_refresh=refresh,
+                has_shizuku=has_shizuku,
+            )
     return JSONResponse(
         content={
             "source": persona_catalog["source"],
@@ -548,6 +556,8 @@ def list_installed_plugins():
 
 @app.post("/api/plugins/installed", dependencies=[Depends(verify_api_key)])
 def install_plugin_route(payload: PluginInstallRequest):
+    from plugins.service import PluginCapabilityError
+
     try:
         with _plugin_lifecycle_lock:
             with get_db_session() as session:
@@ -556,9 +566,12 @@ def install_plugin_route(payload: PluginInstallRequest):
                     plugin_id=payload.plugin_id,
                     version=payload.version,
                     sync_runtime=False,
+                    device_capabilities={"hasShizuku": bool(payload.has_shizuku)},
                 )
             _publish_committed_plugins()
             return installed
+    except PluginCapabilityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -2335,9 +2348,15 @@ def check_rate_limit(api_key: str) -> bool:
 def get_tools_manifest(
     response: Response,
     agent_id: str = Query(..., description="The ID of the Agent"),
-    conversation_id: Optional[str] = Query(None, description="Optional conversation UUID")
+    conversation_id: Optional[str] = Query(None, description="Optional conversation UUID"),
+    has_shizuku: bool = Query(False, description="Whether Shizuku capability is granted on client"),
 ):
-    from plugins.registry import GWORKSPACE_AGENT_ID, GWORKSPACE_TOOL_SCOPES
+    from plugins.registry import (
+        GWORKSPACE_AGENT_ID,
+        GWORKSPACE_TOOL_SCOPES,
+        SHIZUKU_AGENT_ID,
+        SHIZUKU_TOOL_SET,
+    )
     from utils.auth_gate import resolve_oauth_grant_status
 
     agent_config = AGENT_REGISTRY.get(agent_id)
@@ -2347,6 +2366,8 @@ def get_tools_manifest(
     eligible_names: list[str] = []
     grant_cache: dict[tuple[str, ...], bool] = {}
     for name in agent_config.tool_names:
+        if name in SHIZUKU_TOOL_SET and not has_shizuku:
+            continue
         required_scopes = GWORKSPACE_TOOL_SCOPES.get(name)
         if required_scopes is not None:
             if required_scopes not in grant_cache:
@@ -2357,7 +2378,8 @@ def get_tools_manifest(
                 continue
         eligible_names.append(name)
 
-    tool_names = eligible_names if agent_id == GWORKSPACE_AGENT_ID else eligible_names[:3]
+    include_all = agent_id == GWORKSPACE_AGENT_ID or (agent_id == SHIZUKU_AGENT_ID and has_shizuku)
+    tool_names = eligible_names if include_all else eligible_names[:3]
 
     manifest_tools = []
     from tools import tools_list
@@ -2428,6 +2450,41 @@ class ToolInvokePayload(BaseModel):
     request_id: str
     decision_consent: bool = False
     agent_id: Optional[str] = None
+    has_shizuku: bool = False
+
+
+def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
+    with get_db_session() as session:
+        conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
+        conv_agent = conv.agent if conv else None
+    if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
+        return {
+            "request_id": payload.request_id,
+            "tool_name": payload.tool_name,
+            "status": "error",
+            "error": {
+                "code": "AGENT_NOT_AUTHORIZED",
+                "message": (
+                    f"Agent '{payload.agent_id}' does not match conversation agent "
+                    f"'{conv_agent}'."
+                ),
+            },
+        }
+    calling_agent = conv_agent if conv_agent is not None else payload.agent_id
+    if not calling_agent or payload.tool_name not in AGENT_REGISTRY.get_tool_names(calling_agent):
+        return {
+            "request_id": payload.request_id,
+            "tool_name": payload.tool_name,
+            "status": "error",
+            "error": {
+                "code": "AGENT_NOT_AUTHORIZED",
+                "message": (
+                    f"Agent '{calling_agent or 'unknown'}' is not authorized "
+                    f"to invoke '{payload.tool_name}'."
+                ),
+            },
+        }
+    return None
 
 
 @app.post("/api/tools/invoke")
@@ -2438,7 +2495,7 @@ async def invoke_tool(
     if not await asyncio.to_thread(check_rate_limit, api_key):
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Max 10 calls/min.")
 
-    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
     from tools import tools_list
     from utils.auth_gate import resolve_oauth_grant_status
 
@@ -2454,38 +2511,29 @@ async def invoke_tool(
             }
         }
 
+    if payload.tool_name in SHIZUKU_TOOL_SET:
+        auth_error = _authorize_tool_agent(payload)
+        if auth_error is not None:
+            return auth_error
+        if not payload.has_shizuku:
+            return {
+                "request_id": payload.request_id,
+                "tool_name": payload.tool_name,
+                "status": "error",
+                "error": {
+                    "code": "CAPABILITY_REQUIRED",
+                    "message": (
+                        f"Shizuku capability is required before invoking '{payload.tool_name}'. "
+                        "Complete Shizuku setup in Settings -> Shizuku Setup."
+                    ),
+                },
+            }
+
     required_scopes = GWORKSPACE_TOOL_SCOPES.get(payload.tool_name)
     if required_scopes is not None:
-        with get_db_session() as session:
-            conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
-            conv_agent = conv.agent if conv else None
-        if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
-            return {
-                "request_id": payload.request_id,
-                "tool_name": payload.tool_name,
-                "status": "error",
-                "error": {
-                    "code": "AGENT_NOT_AUTHORIZED",
-                    "message": (
-                        f"Agent '{payload.agent_id}' does not match conversation agent "
-                        f"'{conv_agent}'."
-                    ),
-                },
-            }
-        calling_agent = conv_agent if conv_agent is not None else payload.agent_id
-        if not calling_agent or payload.tool_name not in AGENT_REGISTRY.get_tool_names(calling_agent):
-            return {
-                "request_id": payload.request_id,
-                "tool_name": payload.tool_name,
-                "status": "error",
-                "error": {
-                    "code": "AGENT_NOT_AUTHORIZED",
-                    "message": (
-                        f"Agent '{calling_agent or 'unknown'}' is not authorized "
-                        f"to invoke '{payload.tool_name}'."
-                    ),
-                },
-            }
+        auth_error = _authorize_tool_agent(payload)
+        if auth_error is not None:
+            return auth_error
         grant_status = resolve_oauth_grant_status(required_scopes)
         if not grant_status["granted"]:
             missing = ", ".join(grant_status["missing_scopes"])
@@ -2563,11 +2611,14 @@ async def invoke_tool(
 
     try:
         with grant_decision_consent(consent_granted):
-            ctx = contextvars.copy_context()
-            ans = await asyncio.wait_for(
-                run_in_threadpool(ctx.run, t.invoke, invoke_args),
-                timeout=60.0
-            )
+            if getattr(t, "func", None) is None and getattr(t, "coroutine", None) is not None:
+                ans = await asyncio.wait_for(t.ainvoke(invoke_args), timeout=60.0)
+            else:
+                ctx = contextvars.copy_context()
+                ans = await asyncio.wait_for(
+                    run_in_threadpool(ctx.run, t.invoke, invoke_args),
+                    timeout=60.0
+                )
         if isinstance(ans, dict) and "error" in ans:
             status_res = "error"
             err_val = ans["error"]

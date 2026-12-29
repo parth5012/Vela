@@ -211,8 +211,8 @@ def _normalize_content(content) -> str:
     return str(content)
 
 
-def resolve_agent_tools(agent_id: str) -> list:
-    """Resolve an agent's active tools at runtime, filtering OAuth-gated tools without grants."""
+def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
+    """Resolve an agent's active tools at runtime, filtering OAuth and capability-gated tools."""
     agent_config = AGENT_REGISTRY.get(agent_id)
     allowed_tool_names = list(agent_config.tool_names) if agent_config else []
 
@@ -229,8 +229,11 @@ def resolve_agent_tools(agent_id: str) -> list:
         except Exception:  # noqa: BLE001
             allowed_tool_names.append("device_screenshot")
 
-    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
     from tools import tools_list
+
+    if not has_shizuku:
+        allowed_tool_names = [name for name in allowed_tool_names if name not in SHIZUKU_TOOL_SET]
 
     if any(name in GWORKSPACE_TOOL_SCOPES for name in allowed_tool_names):
         grant_cache: dict[tuple[str, ...], bool] = {}
@@ -250,14 +253,18 @@ def resolve_agent_tools(agent_id: str) -> list:
 
 
 def _default_fallback_tools() -> list:
-    from plugins.registry import GWORKSPACE_TOOL_SCOPES
+    from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
     from tools import tools_list
 
-    return [t for t in tools_list if t.name not in GWORKSPACE_TOOL_SCOPES]
+    return [
+        t
+        for t in tools_list
+        if t.name not in GWORKSPACE_TOOL_SCOPES and t.name not in SHIZUKU_TOOL_SET
+    ]
 
 
-def _effective_agent_tools(agent_id: str) -> list:
-    allowed_tools = resolve_agent_tools(agent_id)
+def _effective_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
+    allowed_tools = resolve_agent_tools(agent_id, has_shizuku=has_shizuku)
     if allowed_tools:
         return allowed_tools
     if AGENT_REGISTRY.get(agent_id) is None:
@@ -270,7 +277,7 @@ async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
 
     try:
         agent_id = state.get("agent") or "personal assistant"
-        allowed_tools = _effective_agent_tools(agent_id)
+        allowed_tools = _effective_agent_tools(agent_id, has_shizuku=bool(state.get("has_shizuku")))
         llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
@@ -409,31 +416,42 @@ def get_tool_node():
 
     from tools import tools_list
 
-    def _check_workspace_tool_call(request):
+    def _check_gated_tool_call(request):
         from langchain_core.messages import ToolMessage
 
-        from plugins.registry import GWORKSPACE_TOOL_SCOPES
+        from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
 
         call = request.tool_call
         name = call.get("name", "")
-        if name not in GWORKSPACE_TOOL_SCOPES:
+        is_gworkspace = name in GWORKSPACE_TOOL_SCOPES
+        is_shizuku = name in SHIZUKU_TOOL_SET
+        if not is_gworkspace and not is_shizuku:
             return None
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
+        has_shizuku = bool(state.get("has_shizuku"))
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
-        allowed_names = {tool.name for tool in _effective_agent_tools(agent_id)}
+        allowed_names = {
+            tool.name for tool in _effective_agent_tools(agent_id, has_shizuku=has_shizuku)
+        }
         if name in allowed_names:
             return None
-        if name in bound_names:
+        if name not in bound_names:
+            code = "AGENT_NOT_AUTHORIZED"
+            message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        elif is_shizuku:
+            code = "CAPABILITY_REQUIRED"
+            message = (
+                f"Shizuku capability is required before invoking '{name}'. "
+                "Complete Shizuku setup in Settings -> Shizuku Setup."
+            )
+        else:
             code = "AUTH_REQUIRED"
             message = (
                 f"Google Workspace OAuth grant is required before invoking '{name}'. "
                 "Connect Google Workspace in Settings -> Connection."
             )
-        else:
-            code = "AGENT_NOT_AUTHORIZED"
-            message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
         return ToolMessage(
             content=json.dumps({"status": "error", "code": code, "tool": name, "message": message}),
             tool_call_id=call.get("id", ""),
@@ -441,13 +459,13 @@ def get_tool_node():
         )
 
     def _wrap_tool_call(request, handler):
-        blocked = _check_workspace_tool_call(request)
+        blocked = _check_gated_tool_call(request)
         if blocked is not None:
             return blocked
         return handler(request)
 
     async def _awrap_tool_call(request, handler):
-        blocked = _check_workspace_tool_call(request)
+        blocked = _check_gated_tool_call(request)
         if blocked is not None:
             return blocked
         return await handler(request)
