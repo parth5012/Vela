@@ -154,3 +154,13 @@ This file tracks architectural and product tradeoff decisions with context, deci
   - `system_settings` L2 last-known-good cache: the bundled snapshot is already durable, and an L2 write on a GET would add side effects and test DB noise.
   - DB-backed catalog URL configuration (env-only for now).
 - **Consequences**: A compromised remote host cannot inject starters unless it also collides the pinned digest; operators rotate catalogs by updating the pin. Without a signature, trust is still anchored in the deployment's env configuration rather than in a key the catalog publisher controls.
+
+### 2026-12-29: Shizuku Privileged Ops Plugin capability gate (Map #747, PLG-04)
+
+- **Status**: Accepted
+- **Context**: `client/utils/shizuku.ts:SHIZUKU_TOOLS` defines the eight allowlisted privileged operations, mirrored by `needsShizuku: true` in `client/utils/toolRegistry.ts` and safety tiers in `client/utils/safetyManager.ts`.
+- **Decision**:
+  1. **Manifest-level parity**: `backend/plugins/bundled_shizuku.json` (`vela-shizuku`) declares the exact eight tools with `capabilities: {"needsShizuku": true}`. `validate_plugin_manifest()` enforces exact 8-entry parity, `needsShizuku: true` on every Shizuku tool, and `device_agent`-only binding.
+  2. **Fail-closed server gate**: `PluginCatalogService.install_plugin()` rejects `vela-shizuku` with `PluginCapabilityError` (HTTP `403`) unless `has_shizuku=true`. `GET /api/tools/manifest`, `POST /api/tools/invoke`, `graph.resolve_agent_tools()`, and `ToolNode` hooks omit/block Shizuku tools with `CAPABILITY_REQUIRED` when `has_shizuku` is absent or false. Existing `pending_tasks` transport is unchanged.
+  3. **Client install gate**: `client/app/settings/plugins.tsx` checks live `DeviceAgentNative.getShizukuStatus()`, displays `ShizukuStatusBadge` and `needsShizuku` tool badges, disables install when not ready with a link to `/settings/shizuku`, and forwards `has_shizuku: true` on install when ready.
+- **Consequences**: No privileged Shizuku tool can be installed or invoked without explicit Shizuku readiness, while existing per-action consent dialogs and the 3-executions-per-turn cap remain untouched.

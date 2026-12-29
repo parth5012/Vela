@@ -47,6 +47,9 @@ test.describe('Chat tool consent (B13)', () => {
   test('scripted tool call: deny once, then allow and report the tool result', async ({ page, request }) => {
     await page.goto(appUrl());
     await waitForControlHook(page);
+    await page.evaluate(() => {
+      window.__VELA_E2E__?.setAccessibilityEnabledForE2E(true);
+    });
 
     const threadId = (await chatState(page)).threadId;
     expect(threadId).toBeTruthy();
@@ -54,23 +57,22 @@ test.describe('Chat tool consent (B13)', () => {
     // --- Round 1: the user denies the action -------------------------------
     await scriptBackend(request, [
       {
-        name: 'device_setting_put',
+        name: 'device_type',
         args: {
           conversation_id: threadId,
-          namespace: 'system',
-          key: 'screen_brightness',
-          value: '120',
+          target: 'search_box',
+          value: 'hello',
         },
       },
-      'Brightness change was cancelled.',
+      'Typing was cancelled.',
     ]);
 
-    await sendMessage(page, 'Set brightness to 120');
+    await sendMessage(page, 'Type hello in search box');
 
     await expect(page.getByText('🛡️ Safety Authorization')).toBeVisible();
-    await expect(page.getByText('device_setting_put').first()).toBeVisible();
-    await expect(page.getByText(/Modify System Settings/).first()).toBeVisible();
-    await expect(page.getByText('⚠️ High Risk')).toBeVisible();
+    await expect(page.getByText('device_type').first()).toBeVisible();
+    await expect(page.getByText(/Type Text/).first()).toBeVisible();
+    await expect(page.getByText('⚡ Action Confirmation')).toBeVisible();
     await expect(page.getByText('Allow Once', { exact: true })).toBeVisible();
     await expect(page.getByText('Deny Once', { exact: true })).toBeVisible();
 
@@ -79,42 +81,41 @@ test.describe('Chat tool consent (B13)', () => {
     expect((await safetyState(page)).hasPendingTask).toBe(false);
 
     await waitForIdle(page);
-    await expect(page.getByText('Brightness change was cancelled.')).toBeVisible();
+    await expect(page.getByText('Typing was cancelled.')).toBeVisible();
 
     // The denied call's result is fed back into the agent loop and stored on
     // the assistant turn (the block is collapsed by default, so assert both
     // the rendered block header and the persisted tool output).
     const denied = await chatState(page);
     expect(denied.messages.at(-1)?.content).toContain('Error executing device action: Cancelled by user');
-    await expect(page.getByText(/Executed: device_setting_put/).first()).toBeVisible();
+    await expect(page.getByText(/Executed: device_type/).first()).toBeVisible();
 
     // --- Round 2: the user allows the action -------------------------------
     await scriptBackend(request, [
       {
-        name: 'device_setting_put',
+        name: 'device_type',
         args: {
           conversation_id: threadId,
-          namespace: 'system',
-          key: 'screen_brightness',
-          value: '90',
+          target: 'search_box',
+          value: 'world',
         },
       },
-      'Brightness is now 90.',
+      'Typed world.',
     ]);
 
-    await sendMessage(page, 'Set brightness to 90');
+    await sendMessage(page, 'Type world in search box');
 
     await expect(page.getByText('🛡️ Safety Authorization')).toBeVisible();
     await page.getByText('Allow Once', { exact: true }).click();
     await expect(page.getByText('🛡️ Safety Authorization')).toHaveCount(0);
 
     await waitForIdle(page);
-    await expect(page.getByText('Brightness is now 90.')).toBeVisible();
+    await expect(page.getByText('Typed world.')).toBeVisible();
 
     // Web has no native device agent, so the executor reports a labelled mock.
     const allowed = await chatState(page);
     expect(allowed.messages.at(-1)?.content).toContain(
-      '[Mock mode] Executed action device_setting_put on platform web',
+      '[Mock mode] Executed action device_type on platform web',
     );
 
     expect((await backendState(request)).remaining_turns).toBe(0);
