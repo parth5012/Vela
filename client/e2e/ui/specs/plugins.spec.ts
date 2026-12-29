@@ -19,10 +19,11 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
     await expect(page.getByText('Vela Personas Pack').first()).toBeVisible();
     await expect(page.getByText('Vela Skills Pack').first()).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-google-workspace')).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-shizuku')).toBeVisible();
     await expect(page.getByText('Installed (0)').first()).toBeVisible();
 
     await page.getByTestId('plugin-row-vela-personas').click();
@@ -58,7 +59,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
     await page.getByTestId('plugin-row-vela-skills').click();
     await expect(page.getByText(/Bundled Skills \(\d+\)/)).toBeVisible();
     await expect(page.getByTestId('skill-prompt-preview-BrainstormingSkill')).toContainText(
@@ -116,7 +117,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (3)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-oauth-badge-vela-google-workspace')).toContainText(
       'OAuth required'
     );
@@ -160,5 +161,54 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await page.getByTestId('plugin-oauth-connect-vela-google-workspace').click();
     await expect(page).toHaveURL(/\/settings\/connection/);
     await expect(page.getByText('Google Workspace').locator('visible=true').first()).toBeVisible();
+  });
+
+  test('shizuku plugin shows capability badges, blocks install without Shizuku, and gates backend', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    await goTo(page, '/settings');
+    await page.getByText('Plugins', { exact: true }).first().click();
+
+    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
+    await expect(page.getByTestId('plugin-shizuku-badge-vela-shizuku')).toContainText(
+      'Shizuku required'
+    );
+
+    await page.getByTestId('plugin-row-vela-shizuku').click();
+    await expect(page.getByText('Bundled Tools (8)')).toBeVisible();
+    await expect(page.getByTestId('tool-capability-badge-device_app_force_stop')).toBeVisible();
+    await expect(page.getByTestId('plugin-shizuku-setup-vela-shizuku')).toBeVisible();
+
+    const installRes = await request.post(`${BACKEND_URL}/api/plugins/installed`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+      data: { plugin_id: 'vela-shizuku', has_shizuku: false },
+    });
+    expect(installRes.status()).toBe(403);
+
+    const invokeRes = await request.post(`${BACKEND_URL}/api/tools/invoke`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+      data: {
+        conversation_id: 'e2e-shizuku-missing-cap',
+        agent_id: 'device_agent',
+        tool_name: 'device_app_force_stop',
+        arguments: { conversation_id: 'e2e-shizuku-missing-cap', package: 'com.example.app' },
+        request_id: `req-e2e-shizuku-${Date.now()}`,
+        has_shizuku: false,
+      },
+    });
+    expect(invokeRes.ok()).toBe(true);
+    const invokeBody = (await invokeRes.json()) as {
+      status: string;
+      error?: { code?: string };
+    };
+    expect(invokeBody.status).toBe('error');
+    expect(invokeBody.error?.code).toBe('CAPABILITY_REQUIRED');
+
+    await page.getByTestId('plugin-shizuku-setup-vela-shizuku').click();
+    await expect(page).toHaveURL(/\/settings\/shizuku/);
   });
 });
