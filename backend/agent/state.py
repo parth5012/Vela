@@ -18,3 +18,4 @@ class AgentState(TypedDict, total=False):
     # invocation (gateway paths); later invocations update it by ID so
     # tool-call turns can never overwrite a prior turn's row.
     experience_id: Optional[str]
+    has_shizuku: Optional[bool]

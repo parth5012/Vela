@@ -26,9 +26,11 @@ from db.session import get_db_session
 from plugins.manifest import AgentManifestEntry, PluginManifest, StarterPluginManifest
 from plugins.registry import (
     BUNDLED_GWORKSPACE_PATH,
+    BUNDLED_SHIZUKU_PATH,
     BUNDLED_SKILLS_PATH,
     build_gworkspace_bundle,
     build_personas_bundle,
+    build_shizuku_bundle,
     build_skills_bundle,
     validate_plugin_manifest,
 )
@@ -48,6 +50,25 @@ class PluginNotFoundError(LookupError):
     """Raised when a requested plugin or plugin version does not exist."""
 
 
+class PluginCapabilityError(PermissionError):
+    """Raised when a plugin requires a device capability that is not granted."""
+
+
+def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any]:
+    """Build normalized capability gate status for Shizuku-gated plugins."""
+    granted = bool(has_shizuku)
+    return {
+        "granted": granted,
+        "has_shizuku": granted,
+        "required_capability": "needsShizuku",
+    }
+
+
+def manifest_requires_shizuku(manifest: PluginManifest) -> bool:
+    """Return True when any tool in the manifest declares needsShizuku=true."""
+    return any(tool.capabilities.get("needsShizuku") is True for tool in manifest.tools)
+
+
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
     for optional_key in ("skills", "tools", "oauth_scopes", "agent"):
@@ -63,6 +84,7 @@ def _serialize_plugin(
     skill_enabled_by_name: dict[str, bool] | None = None,
     template: dict[str, Any] | None = None,
     grant_status: dict | None = None,
+    capability_status: dict | None = None,
 ) -> dict[str, Any]:
     data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
     if installed_state is None:
@@ -79,6 +101,8 @@ def _serialize_plugin(
     data.setdefault("agent", None)
     if grant_status is not None:
         data["grant_status"] = grant_status
+    if capability_status is not None:
+        data["capability_status"] = capability_status
     enabled_map = skill_enabled_by_name or {}
     skills = data.get("skills")
     if isinstance(skills, list):
@@ -233,6 +257,8 @@ def _load_bundled_manifests_cached(
     skills_mtime_ns: int | None,
     gworkspace_path_str: str,
     gworkspace_mtime_ns: int | None,
+    shizuku_path_str: str,
+    shizuku_mtime_ns: int | None,
 ) -> tuple[PluginManifest, ...]:
     manifests: list[PluginManifest] = []
     if personas_mtime_ns is not None:
@@ -248,6 +274,11 @@ def _load_bundled_manifests_cached(
         manifests.append(validate_plugin_manifest(raw_gworkspace))
     else:
         manifests.append(build_gworkspace_bundle())
+    if shizuku_mtime_ns is not None:
+        raw_shizuku = json.loads(Path(shizuku_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_shizuku))
+    else:
+        manifests.append(build_shizuku_bundle())
     return tuple(manifests)
 
 
@@ -306,6 +337,8 @@ class PluginCatalogService:
                 _file_mtime_ns(BUNDLED_SKILLS_PATH),
                 str(BUNDLED_GWORKSPACE_PATH),
                 _file_mtime_ns(BUNDLED_GWORKSPACE_PATH),
+                str(BUNDLED_SHIZUKU_PATH),
+                _file_mtime_ns(BUNDLED_SHIZUKU_PATH),
             )
         )
 
@@ -500,7 +533,12 @@ class PluginCatalogService:
             self._sync_parent_plugins_only(session, bundled, update_existing=False)
             return bundled, "bundled_fallback"
 
-    def list_plugins(self, session: Session, force_refresh: bool = False) -> dict:
+    def list_plugins(
+        self,
+        session: Session,
+        force_refresh: bool = False,
+        has_shizuku: bool | None = None,
+    ) -> dict:
         """Return catalog plugins annotated with local installation state."""
         manifests, source = self.get_catalog_manifests(force_refresh=force_refresh)
         manifests, source = self._sync_with_bundled_fallback(session, manifests, source)
@@ -524,6 +562,11 @@ class PluginCatalogService:
                     grant_status=(
                         self._oauth_status_fn(manifest.oauth_scopes)
                         if manifest.oauth_scopes
+                        else None
+                    ),
+                    capability_status=(
+                        resolve_shizuku_capability_status(has_shizuku)
+                        if manifest_requires_shizuku(manifest)
                         else None
                     ),
                 )
@@ -701,9 +744,16 @@ class PluginCatalogService:
         plugin_id: str,
         version: str | None = None,
         sync_runtime: bool = True,
+        device_capabilities: dict[str, bool] | None = None,
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
         manifest, trusted_bundled = self._resolve_manifest_for_install(session, plugin_id, version)
+        if manifest_requires_shizuku(manifest) and not (device_capabilities or {}).get("hasShizuku"):
+            msg = (
+                f"Plugin '{plugin_id}' requires Shizuku capability (has_shizuku=true). "
+                "Complete Shizuku setup in Settings -> Shizuku Setup."
+            )
+            raise PluginCapabilityError(msg)
         now = utcnow_naive()
         payload = manifest.model_dump(by_alias=True)
         if trusted_bundled:
