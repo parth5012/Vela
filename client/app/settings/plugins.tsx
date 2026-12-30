@@ -21,7 +21,11 @@ import { readHasShizuku } from '../../utils/shizukuReadiness';
 import { confirmDestructive } from '../../utils/confirmDestructive';
 
 function pluginRequiresShizuku(plugin: CatalogPlugin): boolean {
-  return (plugin.tools ?? []).some((tool) => tool.capabilities?.needsShizuku === true);
+  return (
+    plugin.id === 'vela-shizuku' ||
+    plugin.capability_status != null ||
+    (plugin.tools ?? []).some((tool) => tool.capabilities?.needsShizuku === true)
+  );
 }
 
 function formatScopeLabel(scope: string): string {
