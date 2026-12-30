@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import httpx
 from sqlalchemy.orm import Session
 
 from admin.crypto import decrypt, encrypt
@@ -39,6 +38,11 @@ def _try_delete_plaintext(
     ignore_not_found: bool,
     warning_message: str,
 ) -> bool:
+    # Deferred to first bootstrap network use; bound before try so the
+    # except httpx.HTTPError clause evaluates the real exception type even
+    # when a client double raises it directly.
+    import httpx
+
     try:
         client.delete_env_var(env_keys.RENDER_API_KEY)
     except RenderAPIError as exc:
@@ -118,6 +122,8 @@ def bootstrap_render_key() -> bool:
     client = RenderAPIClient(api_key=render_api_key)
     if not _prepare_bootstrap_state(render_api_key, vela_api_key, client):
         return False
+
+    import httpx
 
     try:
         client.trigger_deploy()

@@ -6,9 +6,9 @@ import base64
 import binascii
 import hashlib
 import json
+from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
-import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import ValidationError
@@ -16,6 +16,9 @@ from pydantic import ValidationError
 from plugins.manifest import CatalogEntry, PluginManifest, SignedPluginCatalog
 from plugins.registry import validate_plugin_manifest
 from utils import config, env_keys
+
+if TYPE_CHECKING:
+    import httpx
 
 MAX_FETCH_BYTES = 2 * 1024 * 1024
 
@@ -149,6 +152,10 @@ class PluginStoreClient:
         return bytes(chunks)
 
     def _single_hop_get(self, client: httpx.Client, current_url: str) -> tuple[str | None, bytes | None]:
+        # Deferred to first store fetch; bound before try so both except
+        # httpx.HTTPError clauses below evaluate the real exception type.
+        import httpx
+
         try:
             with client.stream("GET", current_url) as response:
                 if response.is_redirect:
@@ -194,6 +201,8 @@ class PluginStoreClient:
         except ValueError as exc:
             msg = f"Malformed PLUGIN_STORE_URL '{url}': {exc}"
             raise PluginVerificationError(msg) from exc
+
+        import httpx
 
         with httpx.Client(timeout=self._timeout_seconds, follow_redirects=False) as http_client:
             catalog_bytes = self._fetch_bytes(http_client, url, store_origin)

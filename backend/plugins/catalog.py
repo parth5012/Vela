@@ -12,8 +12,6 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from plugins.manifest import (
     BUNDLED_CATALOG_PATH,
     load_manifest,
@@ -89,6 +87,8 @@ def _read_ttl_seconds() -> int:
 
 
 def _default_fetch_bytes(url: str) -> bytes:
+    import httpx
+
     response = httpx.get(url, timeout=FETCH_TIMEOUT_SECONDS, follow_redirects=True)
     response.raise_for_status()
     return response.content
@@ -122,6 +122,11 @@ class CatalogService:
         pin = config.get(env_keys.VELA_PLUGIN_CATALOG_SHA256)
         if not url or not url.startswith("https://") or not pin or not _SHA256_RE.match(pin):
             return None
+        # Deferred: httpx must be bound before try so the except tuple below
+        # can evaluate httpx.HTTPError/InvalidURL on any fetcher failure,
+        # including an injected fetcher that raises them directly.
+        import httpx
+
         try:
             payload = self._fetcher(url)
             if not hmac.compare_digest(sha256(payload).hexdigest(), pin):

@@ -17,7 +17,6 @@ from enum import Enum
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
-import httpx
 from fastapi import (
     BackgroundTasks,
     Depends,
@@ -36,7 +35,6 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from httpx import HTTPStatusError
 from pydantic import AliasChoices, BaseModel, Field, StrictBool
 
 from admin.bootstrap import bootstrap_render_key
@@ -1879,6 +1877,12 @@ def oauth_callback(code: str, state: str):
             "<html><body><h1>Configuration Error</h1><p>Google OAuth is not configured.</p></body></html>",
             status_code=500,
         )
+
+    # Deferred to first OAuth use: importing httpx at cold start pulls
+    # httpx._main -> rich/click/pygments (~200ms+). Cost lands on first
+    # OAuth callback only; sys.modules caches it after that.
+    import httpx
+    from httpx import HTTPStatusError
 
     try:
         token_response = httpx.post(
