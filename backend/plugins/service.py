@@ -20,16 +20,24 @@ from db.models import (
     PluginStarter,
     PluginVersion,
     SkillsRegistry,
+    SystemSetting,
     utcnow_naive,
 )
 from db.session import get_db_session
-from plugins.manifest import AgentManifestEntry, PluginManifest, StarterPluginManifest
+from plugins.manifest import (
+    AgentManifestEntry,
+    InstallConfig,
+    PluginManifest,
+    StarterPluginManifest,
+)
 from plugins.registry import (
+    BUNDLED_CHECKIN_PATH,
     BUNDLED_GWORKSPACE_PATH,
     BUNDLED_SHIZUKU_PATH,
     BUNDLED_SKILLS_PATH,
     SHIZUKU_PLUGIN_ID,
     SHIZUKU_TOOL_SET,
+    build_checkin_bundle,
     build_gworkspace_bundle,
     build_personas_bundle,
     build_shizuku_bundle,
@@ -87,9 +95,64 @@ def _requires_shizuku_for_install(manifest: PluginManifest, trusted_bundled: boo
     return manifest_requires_shizuku(manifest)
 
 
+def _schedule_setting_key(plugin_id: str) -> str:
+    return f"plugin.{plugin_id}.schedule"
+
+
+def _parse_install_config_value(raw_value: str) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(raw_value)
+        return InstallConfig.model_validate(parsed).model_dump()
+    except (ValueError, TypeError):
+        return None
+
+
+def _read_install_config(session: Session, plugin_id: str) -> dict[str, Any] | None:
+    row = session.query(SystemSetting).filter_by(key=_schedule_setting_key(plugin_id)).first()
+    if row is None:
+        return None
+    return _parse_install_config_value(row.value)
+
+
+def _read_all_install_configs(session: Session) -> dict[str, dict[str, Any]]:
+    rows = (
+        session.query(SystemSetting)
+        .filter(SystemSetting.key.like("plugin.%.schedule"))
+        .all()
+    )
+    configs: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not row.key.startswith("plugin.") or not row.key.endswith(".schedule"):
+            continue
+        plugin_id = row.key[len("plugin.") : -len(".schedule")]
+        parsed = _parse_install_config_value(row.value)
+        if parsed is not None:
+            configs[plugin_id] = parsed
+    return configs
+
+
+def _write_install_config(session: Session, plugin_id: str, config: InstallConfig) -> dict[str, Any]:
+    dumped = config.model_dump()
+    encoded = json.dumps(dumped, sort_keys=True)
+    key = _schedule_setting_key(plugin_id)
+    row = session.query(SystemSetting).filter_by(key=key).first()
+    if row is None:
+        session.add(SystemSetting(key=key, value=encoded, updated_at=utcnow_naive()))
+    else:
+        row.value = encoded
+        row.updated_at = utcnow_naive()
+    return dumped
+
+
+def _delete_install_config(session: Session, plugin_id: str) -> None:
+    session.query(SystemSetting).filter_by(key=_schedule_setting_key(plugin_id)).delete(
+        synchronize_session=False
+    )
+
+
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
-    for optional_key in ("skills", "tools", "oauth_scopes", "agent"):
+    for optional_key in ("skills", "tools", "oauth_scopes", "agent", "install_config"):
         if not payload.get(optional_key):
             payload.pop(optional_key, None)
     encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -103,6 +166,7 @@ def _serialize_plugin(
     template: dict[str, Any] | None = None,
     grant_status: dict | None = None,
     capability_status: dict | None = None,
+    install_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
     if installed_state is None:
@@ -117,6 +181,8 @@ def _serialize_plugin(
     data.setdefault("tools", [])
     data.setdefault("oauth_scopes", [])
     data.setdefault("agent", None)
+    if install_config is not None:
+        data["install_config"] = install_config
     if grant_status is not None:
         data["grant_status"] = grant_status
     if capability_status is not None:
@@ -131,9 +197,12 @@ def _serialize_plugin(
     return data
 
 
-def _serialize_installed(row: InstalledPlugin) -> dict:
+def _serialize_installed(
+    row: InstalledPlugin,
+    install_config: dict[str, Any] | None = None,
+) -> dict:
     payload = row.manifest_json if isinstance(row.manifest_json, dict) else {}
-    return {
+    result = {
         "plugin_id": row.plugin_id,
         "version": row.version,
         "enabled": bool(row.enabled),
@@ -145,6 +214,10 @@ def _serialize_installed(row: InstalledPlugin) -> dict:
         "oauth_scopes": payload.get("oauth_scopes", []),
         "agent": payload.get("agent"),
     }
+    resolved_config = install_config if install_config is not None else payload.get("install_config")
+    if resolved_config is not None:
+        result["install_config"] = resolved_config
+    return result
 
 
 def _skill_enabled_map(session: Session) -> dict[str, bool]:
@@ -277,6 +350,8 @@ def _load_bundled_manifests_cached(
     gworkspace_mtime_ns: int | None,
     shizuku_path_str: str,
     shizuku_mtime_ns: int | None,
+    checkin_path_str: str,
+    checkin_mtime_ns: int | None,
 ) -> tuple[PluginManifest, ...]:
     manifests: list[PluginManifest] = []
     if personas_mtime_ns is not None:
@@ -297,6 +372,11 @@ def _load_bundled_manifests_cached(
         manifests.append(validate_plugin_manifest(raw_shizuku))
     else:
         manifests.append(build_shizuku_bundle())
+    if checkin_mtime_ns is not None:
+        raw_checkin = json.loads(Path(checkin_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_checkin))
+    else:
+        manifests.append(build_checkin_bundle())
     return tuple(manifests)
 
 
@@ -357,6 +437,8 @@ class PluginCatalogService:
                 _file_mtime_ns(BUNDLED_GWORKSPACE_PATH),
                 str(BUNDLED_SHIZUKU_PATH),
                 _file_mtime_ns(BUNDLED_SHIZUKU_PATH),
+                str(BUNDLED_CHECKIN_PATH),
+                _file_mtime_ns(BUNDLED_CHECKIN_PATH),
             )
         )
 
@@ -569,6 +651,7 @@ class PluginCatalogService:
             ).all()
         }
         skill_enabled_by_name = _skill_enabled_map(session)
+        install_configs_by_id = _read_all_install_configs(session)
         return {
             "source": source,
             "plugins": [
@@ -586,6 +669,10 @@ class PluginCatalogService:
                         resolve_shizuku_capability_status(has_shizuku)
                         if _requires_shizuku_for_install(manifest, source != "remote")
                         else None
+                    ),
+                    install_config=(
+                        install_configs_by_id.get(manifest.id)
+                        or (manifest.install_config.model_dump() if manifest.install_config else None)
                     ),
                 )
                 for manifest in manifests
@@ -688,7 +775,54 @@ class PluginCatalogService:
             .order_by(InstalledPlugin.installed_at.asc())
             .all()
         )
-        return [_serialize_installed(row) for row in rows]
+        install_configs_by_id = _read_all_install_configs(session)
+        return [
+            _serialize_installed(row, install_config=install_configs_by_id.get(row.plugin_id))
+            for row in rows
+        ]
+
+    def get_install_config(self, session: Session, plugin_id: str) -> dict[str, Any]:
+        """Return the active install_config for an installed plugin."""
+        row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        if row is None or not row.enabled:
+            msg = f"Plugin '{plugin_id}' is not installed"
+            raise PluginNotFoundError(msg)
+        config = _read_install_config(session, plugin_id)
+        if config is None:
+            payload = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+            raw = payload.get("install_config")
+            if raw is None:
+                msg = f"Plugin '{plugin_id}' has no install_config"
+                raise PluginNotFoundError(msg)
+            config = InstallConfig.model_validate(raw).model_dump()
+        return {"plugin_id": plugin_id, "install_config": config}
+
+    def update_install_config(
+        self,
+        session: Session,
+        plugin_id: str,
+        raw_config: dict[str, Any] | InstallConfig,
+    ) -> dict[str, Any]:
+        """Validate and persist updated install_config for an installed plugin."""
+        row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
+        if row is None or not row.enabled:
+            msg = f"Plugin '{plugin_id}' is not installed"
+            raise PluginNotFoundError(msg)
+        payload = dict(row.manifest_json) if isinstance(row.manifest_json, dict) else {}
+        if payload.get("install_config") is None:
+            msg = f"Plugin '{plugin_id}' does not accept install_config"
+            raise ValueError(msg)
+        validated = (
+            raw_config
+            if isinstance(raw_config, InstallConfig)
+            else InstallConfig.model_validate(raw_config)
+        )
+        dumped = _write_install_config(session, plugin_id, validated)
+        payload["install_config"] = dumped
+        row.manifest_json = payload
+        row.updated_at = utcnow_naive()
+        session.flush()
+        return {"plugin_id": plugin_id, "install_config": dumped}
 
     def _resolve_manifest_for_install(
         self,
@@ -763,6 +897,7 @@ class PluginCatalogService:
         version: str | None = None,
         sync_runtime: bool = True,
         device_capabilities: dict[str, bool] | None = None,
+        install_config: dict[str, Any] | None = None,
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
         manifest, trusted_bundled = self._resolve_manifest_for_install(session, plugin_id, version)
@@ -780,6 +915,19 @@ class PluginCatalogService:
             payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
         is_upgrade = row is not None and bool(row.enabled)
+        resolved_config_dump: dict[str, Any] | None = None
+        if manifest.install_config is not None:
+            if install_config is not None:
+                validated_config = InstallConfig.model_validate(install_config)
+            elif is_upgrade and (existing_config := _read_install_config(session, plugin_id)) is not None:
+                validated_config = InstallConfig.model_validate(existing_config)
+            else:
+                validated_config = manifest.install_config
+            resolved_config_dump = _write_install_config(session, plugin_id, validated_config)
+            payload["install_config"] = resolved_config_dump
+        elif install_config is not None:
+            msg = f"Plugin '{plugin_id}' does not accept install_config"
+            raise ValueError(msg)
         if row is None:
             row = InstalledPlugin(
                 plugin_id=plugin_id,
@@ -804,7 +952,7 @@ class PluginCatalogService:
         session.flush()
         if sync_runtime:
             self.sync_installed_agents(session)
-        return _serialize_installed(row)
+        return _serialize_installed(row, install_config=resolved_config_dump)
 
     def uninstall_plugin(
         self,
@@ -832,6 +980,7 @@ class PluginCatalogService:
             skill_row = session.query(SkillsRegistry).filter_by(name=skill_name).first()
             if skill_row is not None:
                 skill_row.enabled = False
+        _delete_install_config(session, plugin_id)
         session.delete(row)
         session.flush()
         if sync_runtime:

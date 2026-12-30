@@ -6,7 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 BUNDLED_CATALOG_PATH = Path(__file__).resolve().parent / "bundled_catalog.json"
 
@@ -146,6 +155,13 @@ class PluginManifest(BaseModel):
     @classmethod
     def _require_non_empty_oauth_scopes(cls, values: list[str]) -> list[str]:
         return _clean_non_empty_strings(values, "Plugin manifest oauth_scopes entries must be non-empty")
+
+    @model_serializer(mode="wrap")
+    def _omit_null_install_config(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("install_config") is None:
+            data.pop("install_config", None)
+        return data
 
 
 class CatalogEntry(BaseModel):
