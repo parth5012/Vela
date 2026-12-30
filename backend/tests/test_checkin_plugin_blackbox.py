@@ -90,9 +90,10 @@ def _base_state(agent_id: str = CHECKIN_AGENT_ID, skill_name: str | None = CHECK
     }
 
 
-def _read_setting(key: str) -> SystemSetting | None:
+def _read_setting(key: str) -> str | None:
     with get_db_session() as session:
-        return session.query(SystemSetting).filter_by(key=key).first()
+        row = session.query(SystemSetting).filter_by(key=key).first()
+        return row.value if row is not None else None
 
 
 def test_checkin_manifest_declares_agent_skill_exact_tools_and_install_config(fixture_manifest):
@@ -235,9 +236,9 @@ def test_install_creates_agent_skill_and_schedule_and_rejects_bad_config(api_cli
     assert body["plugin_id"] == CHECKIN_PLUGIN_ID
     assert body["install_config"] == custom_schedule.as_dict()
 
-    setting = _read_setting(CHECKIN_SCHEDULE_SETTING_KEY)
-    assert setting is not None
-    assert json.loads(setting.value) == custom_schedule.as_dict()
+    setting_value = _read_setting(CHECKIN_SCHEDULE_SETTING_KEY)
+    assert setting_value is not None
+    assert json.loads(setting_value) == custom_schedule.as_dict()
 
     with get_db_session() as session:
         skill_row = session.query(SkillsRegistry).filter_by(name=CHECKIN_SKILL_NAME).first()
@@ -259,7 +260,7 @@ def test_install_creates_agent_skill_and_schedule_and_rejects_bad_config(api_cli
     )
     assert update_resp.status_code == 200, update_resp.text
     assert update_resp.json()["install_config"] == updated.as_dict()
-    assert json.loads(_read_setting(CHECKIN_SCHEDULE_SETTING_KEY).value) == updated.as_dict()
+    assert json.loads(_read_setting(CHECKIN_SCHEDULE_SETTING_KEY) or "null") == updated.as_dict()
 
     bad_update = api_client.put(
         f"/api/plugins/installed/{CHECKIN_PLUGIN_ID}/install-config",
@@ -267,12 +268,14 @@ def test_install_creates_agent_skill_and_schedule_and_rejects_bad_config(api_cli
         headers=AUTH_HEADERS,
     )
     assert bad_update.status_code in (400, 422)
-    assert json.loads(_read_setting(CHECKIN_SCHEDULE_SETTING_KEY).value) == updated.as_dict()
+    assert json.loads(_read_setting(CHECKIN_SCHEDULE_SETTING_KEY) or "null") == updated.as_dict()
 
 
 def test_uninstall_removes_only_checkin_schedule_and_keeps_memories(api_client):
     with get_db_session() as session:
+        MemoryVector.__table__.create(bind=session.get_bind(), checkfirst=True)
         session.add(Conversation(id="conv-123"))
+        session.flush()
         session.add(SystemSetting(key=UNRELATED_SETTING_KEY, value="preserve-me"))
         session.add(
             MemoryVector(
@@ -314,8 +317,7 @@ def test_uninstall_removes_only_checkin_schedule_and_keeps_memories(api_client):
     assert uninstall_resp.status_code == 200
 
     assert _read_setting(CHECKIN_SCHEDULE_SETTING_KEY) is None
-    unrelated = _read_setting(UNRELATED_SETTING_KEY)
-    assert unrelated is not None and unrelated.value == "preserve-me"
+    assert _read_setting(UNRELATED_SETTING_KEY) == "preserve-me"
 
     with get_db_session() as session:
         skill_row = session.query(SkillsRegistry).filter_by(name=CHECKIN_SKILL_NAME).first()

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date as dt_date
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
 from fastapi import (
@@ -490,6 +490,7 @@ class PluginInstallRequest(BaseModel):
     plugin_id: str
     version: Optional[str] = None
     has_shizuku: Optional[StrictBool] = None
+    install_config: Optional[dict[str, Any]] = None
 
 
 class SkillToggleRequest(BaseModel):
@@ -565,11 +566,40 @@ def install_plugin_route(payload: PluginInstallRequest):
                     version=payload.version,
                     sync_runtime=False,
                     device_capabilities={"hasShizuku": bool(payload.has_shizuku)},
+                    install_config=payload.install_config,
                 )
             _publish_committed_plugins()
             return installed
     except PluginCapabilityError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/plugins/installed/{plugin_id}/install-config",
+    dependencies=[Depends(verify_api_key)],
+)
+def get_plugin_install_config_route(plugin_id: str):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                return plugin_service.get_install_config(session, plugin_id)
+    except PluginNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.put(
+    "/api/plugins/installed/{plugin_id}/install-config",
+    dependencies=[Depends(verify_api_key)],
+)
+def update_plugin_install_config_route(plugin_id: str, payload: dict[str, Any]):
+    try:
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                return plugin_service.update_install_config(session, plugin_id, payload)
     except PluginNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
