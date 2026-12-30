@@ -280,7 +280,7 @@ async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
 
     try:
         agent_id = state.get("agent") or "personal assistant"
-        allowed_tools = _effective_agent_tools(agent_id, has_shizuku=bool(state.get("has_shizuku")))
+        allowed_tools = _effective_agent_tools(agent_id, has_shizuku=state.get("has_shizuku") is True)
         llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
@@ -432,7 +432,7 @@ def get_tool_node():
             return None
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
-        has_shizuku = bool(state.get("has_shizuku"))
+        has_shizuku = state.get("has_shizuku") is True
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
         allowed_names = {

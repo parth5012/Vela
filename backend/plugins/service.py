@@ -28,6 +28,8 @@ from plugins.registry import (
     BUNDLED_GWORKSPACE_PATH,
     BUNDLED_SHIZUKU_PATH,
     BUNDLED_SKILLS_PATH,
+    SHIZUKU_PLUGIN_ID,
+    SHIZUKU_TOOL_SET,
     build_gworkspace_bundle,
     build_personas_bundle,
     build_shizuku_bundle,
@@ -65,8 +67,24 @@ def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any
 
 
 def manifest_requires_shizuku(manifest: PluginManifest) -> bool:
-    """Return True when any tool in the manifest declares needsShizuku=true."""
-    return any(tool.capabilities.get("needsShizuku") is True for tool in manifest.tools)
+    """Return True when the manifest declares Shizuku tools or needsShizuku=true."""
+    if manifest.id == SHIZUKU_PLUGIN_ID:
+        return True
+    if any(
+        tool.capabilities.get("needsShizuku") is True or tool.name in SHIZUKU_TOOL_SET
+        for tool in manifest.tools
+    ):
+        return True
+    agents = list(manifest.agents)
+    if manifest.agent is not None:
+        agents.append(manifest.agent)
+    return any(tool_name in SHIZUKU_TOOL_SET for agent in agents for tool_name in agent.tool_names)
+
+
+def _requires_shizuku_for_install(manifest: PluginManifest, trusted_bundled: bool) -> bool:
+    if trusted_bundled and manifest.id == "vela-personas":
+        return False
+    return manifest_requires_shizuku(manifest)
 
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
@@ -566,7 +584,7 @@ class PluginCatalogService:
                     ),
                     capability_status=(
                         resolve_shizuku_capability_status(has_shizuku)
-                        if manifest_requires_shizuku(manifest)
+                        if manifest_requires_shizuku(manifest) and manifest.id != "vela-personas"
                         else None
                     ),
                 )
@@ -748,7 +766,9 @@ class PluginCatalogService:
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
         manifest, trusted_bundled = self._resolve_manifest_for_install(session, plugin_id, version)
-        if manifest_requires_shizuku(manifest) and not (device_capabilities or {}).get("hasShizuku"):
+        if _requires_shizuku_for_install(manifest, trusted_bundled) and not (
+            device_capabilities or {}
+        ).get("hasShizuku"):
             msg = (
                 f"Plugin '{plugin_id}' requires Shizuku capability (has_shizuku=true). "
                 "Complete Shizuku setup in Settings -> Shizuku Setup."

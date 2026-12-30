@@ -177,6 +177,10 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await expect(page.getByTestId('plugin-shizuku-badge-vela-shizuku')).toContainText(
       'Shizuku required'
     );
+    await expect(page.getByTestId('plugin-action-vela-shizuku')).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
 
     await page.getByTestId('plugin-row-vela-shizuku').click();
     await expect(page.getByText('Bundled Tools (8)')).toBeVisible();

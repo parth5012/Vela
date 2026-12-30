@@ -190,7 +190,7 @@ export interface VelaE2EApi {
   simulateDeviceTokenRegistration(token: string): Promise<boolean>;
   loadFixture(name: string): Promise<any>;
   resetWorld(): Promise<void>;
-  setAccessibilityEnabledForE2E(enabled: boolean | null): void;
+  setShizukuReadyForE2E(ready: boolean | null): void;
   getRecordedAlerts(): RecordedAlert[];
   clearRecordedAlerts(): void;
   version: 3;

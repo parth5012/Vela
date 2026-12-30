@@ -7,6 +7,7 @@ import { counter, record, timer } from './metrics';
 import { nowMs } from './monotonicClock';
 import { METRIC_NAMES } from './metricsCatalog';
 import type { TurnCapture } from './chatTurnMetrics';
+import { readHasShizuku } from './shizukuReadiness';
 
 type ExtendedTurnCapture = TurnCapture & {
   markError?: (cls: string) => void;
@@ -128,6 +129,9 @@ async function executeStreamRequest(
     }
     if (cloudPrivacyConsent !== undefined) {
       bodyObj.cloud_privacy_consent = cloudPrivacyConsent;
+    }
+    if (await readHasShizuku()) {
+      bodyObj.has_shizuku = true;
     }
 
     const requestBody = JSON.stringify(bodyObj);

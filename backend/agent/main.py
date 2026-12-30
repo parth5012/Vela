@@ -37,7 +37,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from httpx import HTTPStatusError
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, StrictBool
 
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
@@ -491,7 +491,7 @@ _plugin_lifecycle_lock = threading.RLock()
 class PluginInstallRequest(BaseModel):
     plugin_id: str
     version: Optional[str] = None
-    has_shizuku: Optional[bool] = None
+    has_shizuku: Optional[StrictBool] = None
 
 
 class SkillToggleRequest(BaseModel):
@@ -838,6 +838,7 @@ class MessagePayload(BaseModel):
     stream_generation: int | None = Field(default=None, validation_alias=AliasChoices("stream_generation", "streamGeneration"))
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     cloud_privacy_consent: bool = Field(default=False, validation_alias=AliasChoices("cloud_privacy_consent", "cloudPrivacyConsent", "privacy_consent"))
+    has_shizuku: StrictBool = Field(default=False, validation_alias=AliasChoices("has_shizuku", "hasShizuku"))
 
 
 from agent.concurrency import get_stream_semaphore  # noqa: E402
@@ -1174,7 +1175,8 @@ async def chat_message(payload: MessagePayload):
                 "messages": initial_messages,
                 "db_conv_id": None if is_eval else thread_uuid,
                 "next_node": "supervisor",
-                "agent": thread_agent
+                "agent": thread_agent,
+                "has_shizuku": payload.has_shizuku is True,
             }
             if experience_id is not None:
                 initial_state["experience_id"] = experience_id
@@ -2364,9 +2366,12 @@ def get_tools_manifest(
         raise HTTPException(status_code=400, detail="Unknown agent_id")
 
     eligible_names: list[str] = []
+    eligible_shizuku: list[str] = []
     grant_cache: dict[tuple[str, ...], bool] = {}
     for name in agent_config.tool_names:
-        if name in SHIZUKU_TOOL_SET and not has_shizuku:
+        if name in SHIZUKU_TOOL_SET:
+            if has_shizuku:
+                eligible_shizuku.append(name)
             continue
         required_scopes = GWORKSPACE_TOOL_SCOPES.get(name)
         if required_scopes is not None:
@@ -2378,8 +2383,12 @@ def get_tools_manifest(
                 continue
         eligible_names.append(name)
 
-    include_all = agent_id == GWORKSPACE_AGENT_ID or (agent_id == SHIZUKU_AGENT_ID and has_shizuku)
-    tool_names = eligible_names if include_all else eligible_names[:3]
+    if agent_id == GWORKSPACE_AGENT_ID:
+        tool_names = eligible_names
+    elif agent_id == SHIZUKU_AGENT_ID and has_shizuku:
+        tool_names = [*eligible_names[:3], *eligible_shizuku]
+    else:
+        tool_names = eligible_names[:3]
 
     manifest_tools = []
     from tools import tools_list
@@ -2450,7 +2459,7 @@ class ToolInvokePayload(BaseModel):
     request_id: str
     decision_consent: bool = False
     agent_id: Optional[str] = None
-    has_shizuku: bool = False
+    has_shizuku: StrictBool = False
 
 
 def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
@@ -2948,6 +2957,7 @@ class TaskRunPayload(BaseModel):
     title: str
     prompt: str
     agent: str = Field(default="personal assistant")
+    has_shizuku: StrictBool = Field(default=False, validation_alias=AliasChoices("has_shizuku", "hasShizuku"))
 
 
 class DeviceStepEvent(BaseModel):
@@ -3085,7 +3095,8 @@ async def execute_task_run(payload: TaskRunPayload):
     initial_state = {
         "messages": [HumanMessage(content=payload.prompt)],
         "next_node": "supervisor",
-        "agent": payload.agent
+        "agent": payload.agent,
+        "has_shizuku": payload.has_shizuku is True,
     }
     
     full_text = ""

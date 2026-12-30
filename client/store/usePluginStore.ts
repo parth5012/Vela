@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useConfigStore } from './useConfigStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { normalizeBaseUrl } from '../utils/url';
+import { readHasShizuku } from '../utils/shizukuReadiness';
 import type { PluginManifest as StarterManifest, StarterCard } from '../utils/pluginStarters';
 import {
   installPluginAgents,
@@ -452,7 +453,11 @@ async function runLoadCatalog(set: StoreSet, get: StoreGet, refresh: boolean): P
   set({ loading: true, error: null });
   try {
     const headers = buildAuthHeaders(creds.apiKey);
-    const query = refresh ? '?refresh=true' : '';
+    const hasShizuku = await readHasShizuku();
+    const params = new URLSearchParams();
+    if (refresh) params.set('refresh', 'true');
+    if (hasShizuku) params.set('has_shizuku', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const [catalogRaw, installedRaw] = await Promise.all([
       fetchJson(`${creds.baseUrl}/api/plugins${query}`, { method: 'GET', headers }),
       fetchJson(`${creds.baseUrl}/api/plugins/installed`, { method: 'GET', headers }),

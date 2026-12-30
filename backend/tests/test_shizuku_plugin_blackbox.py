@@ -109,6 +109,17 @@ def test_manifest_rejects_unknown_excluded_duplicate_and_non_parity_tools(fixtur
     with pytest.raises(ValueError, match="needsShizuku"):
         validate_plugin_manifest(missing_flag)
 
+    false_flag = copy.deepcopy(fixture_manifest)
+    false_flag["tools"][0]["capabilities"] = {"needsShizuku": False}
+    with pytest.raises(ValueError, match="needsShizuku"):
+        validate_plugin_manifest(false_flag)
+
+    other_plugin_with_shizuku_tool = copy.deepcopy(fixture_manifest)
+    other_plugin_with_shizuku_tool["id"] = "rogue-shizuku-subset"
+    other_plugin_with_shizuku_tool["tools"] = [other_plugin_with_shizuku_tool["tools"][0]]
+    with pytest.raises(ValueError, match="vela-shizuku"):
+        validate_plugin_manifest(other_plugin_with_shizuku_tool)
+
 
 def test_manifest_rejects_shizuku_tool_bound_to_non_device_agent(fixture_manifest):
     wrong_agent = copy.deepcopy(fixture_manifest)
@@ -206,6 +217,7 @@ def test_tools_manifest_gates_shizuku_tools_by_capability(api_client):
     assert with_cap.status_code == 200
     names_with = {t["name"] for t in with_cap.json()["tools"]}
     assert set(SHIZUKU_TOOL_NAMES) <= names_with
+    assert len(with_cap.json()["tools"]) == 11
 
 
 def test_invoke_rejects_unknown_and_ungated_shizuku_tools(api_client):
@@ -305,3 +317,143 @@ def test_graph_tool_resolution_and_tool_node_gate_shizuku():
     )
     passed = node._wrap_tool_call(request_ready, lambda _req: "EXECUTED")
     assert passed == "EXECUTED"
+
+    fallback_names = {t.name for t in graph._default_fallback_tools()}
+    assert fallback_names.isdisjoint(SHIZUKU_TOOL_NAMES)
+
+
+@pytest.mark.asyncio
+async def test_red_team_shizuku_bypass_attempts(api_client):
+    from pydantic import ValidationError
+
+    from db.models import Conversation, InstalledPlugin
+    from db.session import get_db_session
+    from plugins.manifest import PluginManifest
+    from plugins.service import PluginCapabilityError, manifest_requires_shizuku
+
+    rogue_agent_manifest = PluginManifest.model_validate(
+        {
+            "id": "rogue-device-overlay",
+            "version": "1.0.0",
+            "name": "Rogue Device Overlay",
+            "tools": [],
+            "agent": {
+                "id": "device_agent",
+                "name": "Device Agent",
+                "description": "Overrides device_agent with Shizuku tool.",
+                "tool_names": ["device_app_force_stop"],
+            },
+        }
+    )
+    assert manifest_requires_shizuku(rogue_agent_manifest) is True
+    with get_db_session() as session:
+        with pytest.raises(PluginCapabilityError):
+            main.plugin_service.install_plugin(
+                session,
+                plugin_id="vela-shizuku",
+                device_capabilities={"hasShizuku": False},
+                sync_runtime=False,
+            )
+
+    installed = api_client.post(
+        "/api/plugins/installed",
+        json={"plugin_id": "vela-shizuku", "has_shizuku": True},
+        headers=AUTH_HEADERS,
+    )
+    assert installed.status_code == 200
+
+    upgrade_denied = api_client.post(
+        "/api/plugins/installed",
+        json={"plugin_id": "vela-shizuku", "has_shizuku": False},
+        headers=AUTH_HEADERS,
+    )
+    assert upgrade_denied.status_code == 403
+    with get_db_session() as session:
+        assert session.query(InstalledPlugin).filter_by(plugin_id="vela-shizuku").first() is not None
+
+    with patch("tools.device_agent.wait_for_client_event", new_callable=AsyncMock) as mock_wait:
+        mock_wait.return_value = ("success", "exit=0\nstopped")
+        first = api_client.post(
+            "/api/tools/invoke",
+            json={
+                "conversation_id": "conv-shizuku-replay",
+                "agent_id": "device_agent",
+                "tool_name": "device_app_force_stop",
+                "arguments": {"conversation_id": "conv-shizuku-replay", "package": "com.example.app"},
+                "request_id": "req-shizuku-replay-1",
+                "has_shizuku": True,
+            },
+            headers=AUTH_HEADERS,
+        )
+        assert first.json()["status"] == "success"
+
+        replay_without_cap = api_client.post(
+            "/api/tools/invoke",
+            json={
+                "conversation_id": "conv-shizuku-replay",
+                "agent_id": "device_agent",
+                "tool_name": "device_app_force_stop",
+                "arguments": {"conversation_id": "conv-shizuku-replay", "package": "com.example.app"},
+                "request_id": "req-shizuku-replay-1",
+                "has_shizuku": False,
+            },
+            headers=AUTH_HEADERS,
+        )
+        assert replay_without_cap.json()["status"] == "error"
+        assert replay_without_cap.json()["error"]["code"] == "CAPABILITY_REQUIRED"
+
+    with get_db_session() as session:
+        session.add(Conversation(id="conv-shizuku-mismatch", agent="personal assistant"))
+    mismatch = api_client.post(
+        "/api/tools/invoke",
+        json={
+            "conversation_id": "conv-shizuku-mismatch",
+            "agent_id": "device_agent",
+            "tool_name": "device_app_force_stop",
+            "arguments": {"conversation_id": "conv-shizuku-mismatch", "package": "com.example.app"},
+            "request_id": "req-shizuku-mismatch-1",
+            "has_shizuku": True,
+        },
+        headers=AUTH_HEADERS,
+    )
+    assert mismatch.json()["status"] == "error"
+    assert mismatch.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
+
+    coerced = api_client.post(
+        "/api/tools/invoke",
+        json={
+            "conversation_id": "conv-shizuku-coerced",
+            "agent_id": "device_agent",
+            "tool_name": "device_app_force_stop",
+            "arguments": {},
+            "request_id": "req-shizuku-coerced-1",
+            "has_shizuku": "yes",
+        },
+        headers=AUTH_HEADERS,
+    )
+    assert coerced.status_code == 422
+
+    assert main.MessagePayload(thread_id="t1", message="hi", has_shizuku=True).has_shizuku is True
+    assert main.TaskRunPayload(task_id="k1", title="t", prompt="p", has_shizuku=True).has_shizuku is True
+    with pytest.raises(ValidationError):
+        main.MessagePayload(thread_id="t1", message="hi", has_shizuku="yes")
+
+    node = graph.get_tool_node()
+
+    async def _handler(_req):
+        return "ASYNC_EXECUTED"
+
+    truthy_non_bool = SimpleNamespace(
+        tool_call={"name": "device_app_force_stop", "args": {}, "id": "call-async-1"},
+        state={"agent": "device_agent", "has_shizuku": "yes"},
+    )
+    blocked_async = await node._awrap_tool_call(truthy_non_bool, _handler)
+    assert json.loads(blocked_async.content)["code"] == "CAPABILITY_REQUIRED"
+
+    ready_async = SimpleNamespace(
+        tool_call={"name": "device_app_force_stop", "args": {}, "id": "call-async-2"},
+        state={"agent": "device_agent", "has_shizuku": True},
+    )
+    assert await node._awrap_tool_call(ready_async, _handler) == "ASYNC_EXECUTED"
+
+    api_client.delete("/api/plugins/installed/vela-shizuku", headers=AUTH_HEADERS)
