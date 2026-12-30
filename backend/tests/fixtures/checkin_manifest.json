@@ -1,0 +1,51 @@
+{
+  "id": "vela-checkin",
+  "version": "1.0.0",
+  "name": "Daily Check-in",
+  "description": "Gentle daily check-in guide with scheduled reminder config.",
+  "author": "Vela",
+  "capabilities": ["personas", "skills", "tools", "install_config"],
+  "permissions": ["notifications:schedule"],
+  "minAppVersion": "1.0.0",
+  "agents": [],
+  "skills": [
+    {
+      "name": "CheckInSkill",
+      "description": "Guide the owner through a gentle daily check-in: mood, energy, one win, one thing being carried. Use when the user wants to check in, log their mood, or answer the daily check-in.",
+      "prompt": "### Daily Check-in\n\nGuide the owner through a short daily check-in. Warm, kind, and zero-pressure — never clinical, never advice-giving."
+    }
+  ],
+  "tools": [
+    {
+      "name": "save_user_memory",
+      "description": "Saves distilled user facts to semantic memory.",
+      "oauth_scopes": [],
+      "capabilities": {}
+    },
+    {
+      "name": "send_status_message",
+      "description": "Sends a brief status update message to the user.",
+      "oauth_scopes": [],
+      "capabilities": {}
+    }
+  ],
+  "oauth_scopes": [],
+  "agent": {
+    "id": "check-in",
+    "name": "Check-in",
+    "description": "Gentle daily check-in guide (mood, energy, win, carried).",
+    "icon": "📝",
+    "system_prompt": "<persona_instructions>Gentle daily check-in fixture prompt.</persona_instructions>",
+    "compact_prompt_instructions": "<persona><role>Daily check-in fixture.</role></persona>",
+    "tool_names": [
+      "save_user_memory",
+      "send_status_message"
+    ]
+  },
+  "install_config": {
+    "hour": 21,
+    "minute": 0,
+    "weekdays": [],
+    "muted": false
+  }
+}
