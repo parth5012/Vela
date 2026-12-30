@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 BUNDLED_CATALOG_PATH = Path(__file__).resolve().parent / "bundled_catalog.json"
 
@@ -88,6 +88,31 @@ class ToolManifestEntry(BaseModel):
         return _clean_non_empty_strings(values, "Tool manifest entry oauth_scopes values must be non-empty")
 
 
+class InstallConfig(BaseModel):
+    """Validated install-time reminder schedule configuration for a plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hour: StrictInt = Field(default=21, ge=0, le=23)
+    minute: StrictInt = Field(default=0, ge=0, le=59)
+    weekdays: list[StrictInt] = Field(default_factory=list, max_length=7)
+    muted: StrictBool = False
+
+    @field_validator("weekdays")
+    @classmethod
+    def _validate_weekdays(cls, values: list[int]) -> list[int]:
+        seen: set[int] = set()
+        for day in values:
+            if day < 1 or day > 7:
+                msg = f"install_config weekdays entries must be between 1 and 7 (got {day})"
+                raise ValueError(msg)
+            if day in seen:
+                msg = f"install_config weekdays contains duplicate day {day}"
+                raise ValueError(msg)
+            seen.add(day)
+        return values
+
+
 class PluginManifest(BaseModel):
     """Validated declarative plugin manifest for personas, skills, and tools."""
 
@@ -106,6 +131,7 @@ class PluginManifest(BaseModel):
     tools: list[ToolManifestEntry] = Field(default_factory=list, max_length=64)
     oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
     agent: AgentManifestEntry | None = None
+    install_config: InstallConfig | None = None
 
     @field_validator("id", "version", "name")
     @classmethod
