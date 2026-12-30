@@ -584,7 +584,7 @@ class PluginCatalogService:
                     ),
                     capability_status=(
                         resolve_shizuku_capability_status(has_shizuku)
-                        if manifest_requires_shizuku(manifest) and manifest.id != "vela-personas"
+                        if _requires_shizuku_for_install(manifest, source != "remote")
                         else None
                     ),
                 )
@@ -766,9 +766,9 @@ class PluginCatalogService:
     ) -> dict:
         """Install or upgrade a plugin and apply its validated manifest."""
         manifest, trusted_bundled = self._resolve_manifest_for_install(session, plugin_id, version)
-        if _requires_shizuku_for_install(manifest, trusted_bundled) and not (
+        if _requires_shizuku_for_install(manifest, trusted_bundled) and (
             device_capabilities or {}
-        ).get("hasShizuku"):
+        ).get("hasShizuku") is not True:
             msg = (
                 f"Plugin '{plugin_id}' requires Shizuku capability (has_shizuku=true). "
                 "Complete Shizuku setup in Settings -> Shizuku Setup."
