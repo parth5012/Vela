@@ -1090,6 +1090,32 @@ export function goTo(path: string): void {
   router.navigate(path as never);
 }
 
+let originalGetShizukuStatus: unknown = undefined;
+let hasCapturedShizukuFn = false;
+
+export function setShizukuReadyForE2E(ready: boolean | null): void {
+  const DeviceAgent = require('../modules/device-agent').default;
+  if (!DeviceAgent) return;
+  if (!hasCapturedShizukuFn) {
+    originalGetShizukuStatus = DeviceAgent.getShizukuStatus;
+    hasCapturedShizukuFn = true;
+  }
+  if (ready === null) {
+    if (originalGetShizukuStatus === undefined) {
+      delete DeviceAgent.getShizukuStatus;
+    } else {
+      DeviceAgent.getShizukuStatus = originalGetShizukuStatus;
+    }
+    return;
+  }
+  DeviceAgent.getShizukuStatus = async () => ({
+    installed: ready,
+    serverRunning: ready,
+    permissionGranted: ready,
+    uid: ready ? 2000 : -1,
+  });
+}
+
 /**
  * Reset all state across the full stack:
  * 1. Wipe client Zustand stores
@@ -1097,29 +1123,8 @@ export function goTo(path: string): void {
  * 3. Re-configure default connection
  * 4. Call backend POST /_e2e/reset
  */
-let originalIsAccessibilityEnabled: unknown = undefined;
-let hasCapturedAccessibilityFn = false;
-
-export function setAccessibilityEnabledForE2E(enabled: boolean | null): void {
-  const DeviceAgent = require('../modules/device-agent').default;
-  if (!DeviceAgent) return;
-  if (!hasCapturedAccessibilityFn) {
-    originalIsAccessibilityEnabled = DeviceAgent.isAccessibilityEnabled;
-    hasCapturedAccessibilityFn = true;
-  }
-  if (enabled === null) {
-    if (originalIsAccessibilityEnabled === undefined) {
-      delete DeviceAgent.isAccessibilityEnabled;
-    } else {
-      DeviceAgent.isAccessibilityEnabled = originalIsAccessibilityEnabled;
-    }
-    return;
-  }
-  DeviceAgent.isAccessibilityEnabled = async () => enabled;
-}
-
 export async function resetWorld(): Promise<void> {
-  setAccessibilityEnabledForE2E(null);
+  setShizukuReadyForE2E(null);
   clearRecordedAlerts();
   useChatStore.getState().clearStore();
   useGoogleAuthStore.getState().clearAuth();
@@ -1308,7 +1313,7 @@ const api = {
   simulateDeviceTokenRegistration,
   loadFixture,
   resetWorld,
-  setAccessibilityEnabledForE2E,
+  setShizukuReadyForE2E,
   getRecordedAlerts,
   clearRecordedAlerts,
   version: 3 as const,

@@ -17,8 +17,7 @@ import {
   usePluginStore,
 } from '../../store/usePluginStore';
 import type { PluginManifest as StarterManifest } from '../../utils/pluginStarters';
-import DeviceAgentNative from '../../modules/device-agent';
-import { deriveShizukuState } from '../../utils/shizuku';
+import { readHasShizuku } from '../../utils/shizukuReadiness';
 import { confirmDestructive } from '../../utils/confirmDestructive';
 
 function pluginRequiresShizuku(plugin: CatalogPlugin): boolean {
@@ -692,21 +691,9 @@ export default function PluginsScreen() {
     useCallback(() => {
       loadCatalog().catch(() => undefined);
       let active = true;
-      const readShizuku = async () => {
-        try {
-          if (!DeviceAgentNative?.getShizukuStatus) {
-            if (active) setHasShizuku(false);
-            return;
-          }
-          const status = await DeviceAgentNative.getShizukuStatus();
-          if (active) {
-            setHasShizuku(Boolean(status && deriveShizukuState(status) === 'ready'));
-          }
-        } catch {
-          if (active) setHasShizuku(false);
-        }
-      };
-      void readShizuku();
+      void readHasShizuku().then((ready) => {
+        if (active) setHasShizuku(ready);
+      });
       return () => {
         active = false;
       };

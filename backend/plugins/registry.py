@@ -200,6 +200,12 @@ def validate_plugin_manifest(
         if tool.name in SHIZUKU_TOOL_SET and tool.capabilities.get("needsShizuku") is not True:
             msg = f"Shizuku tool '{tool.name}' must declare capabilities.needsShizuku=true"
             raise ValueError(msg)
+        if tool.name in SHIZUKU_TOOL_SET and manifest.id != SHIZUKU_PLUGIN_ID:
+            msg = (
+                f"Shizuku tool '{tool.name}' may only be declared in plugin "
+                f"'{SHIZUKU_PLUGIN_ID}', not '{manifest.id}'"
+            )
+            raise ValueError(msg)
     if manifest.id == SHIZUKU_PLUGIN_ID and seen_tool_names != SHIZUKU_TOOL_SET:
         msg = (
             f"Plugin '{SHIZUKU_PLUGIN_ID}' must declare exact 8-entry Shizuku allowlist parity "

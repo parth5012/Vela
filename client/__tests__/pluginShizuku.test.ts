@@ -266,4 +266,62 @@ describe('PLG-04 Shizuku privileged ops plugin client contract', () => {
       usePluginStore.getState().catalog.find((p) => p.id === 'vela-shizuku')?.installed
     ).toBe(true);
   });
+
+  it('fails closed when getShizukuStatus rejects', async () => {
+    mockGetShizukuStatus.mockRejectedValue(new Error('binder dead'));
+    mockFetchWithTimeout.mockImplementation(async (url: string) => {
+      if (url.includes('/api/plugins/installed')) return makeJsonResponse([]);
+      return makeJsonResponse(SAMPLE_SHIZUKU_CATALOG);
+    });
+
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(React.createElement(PluginsScreen));
+      mountedTree = tree;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const badge = tree!.root.findByProps({ testID: 'plugin-shizuku-badge-vela-shizuku' });
+    expect(collectText(badge)).toMatch(/Shizuku required/i);
+    const actionButton = tree!.root.findByProps({ testID: 'plugin-action-vela-shizuku' });
+    expect(actionButton.props.disabled).toBe(true);
+  });
+
+  it('toolProxy forwards has_shizuku and device_agent for Shizuku tools only when ready', async () => {
+    const { parseAndExecuteTools } = require('../utils/toolProxy');
+    const origFetch = global.fetch;
+    const mockFetch = jest.fn(async (_url: string, _init?: RequestInit) =>
+      makeJsonResponse({ status: 'success', result: 'exit=0\nstopped' })
+    );
+    (global as any).fetch = mockFetch;
+    try {
+      mockGetShizukuStatus.mockResolvedValue(fakeShizukuCapability(true));
+      await parseAndExecuteTools(
+        '<call name="device_app_force_stop">{"package":"com.example.app"}</call>',
+        'thread-1',
+        'https://vela.example.test',
+        'vela5012',
+        'server'
+      );
+      const readyBody = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body ?? '{}'));
+      expect(readyBody.has_shizuku).toBe(true);
+      expect(readyBody.agent_id).toBe('device_agent');
+
+      mockGetShizukuStatus.mockResolvedValue(fakeShizukuCapability(false));
+      await parseAndExecuteTools(
+        '<call name="device_app_force_stop">{"package":"com.example.app"}</call>',
+        'thread-1',
+        'https://vela.example.test',
+        'vela5012',
+        'server'
+      );
+      const deniedBody = JSON.parse(String(mockFetch.mock.calls[1]?.[1]?.body ?? '{}'));
+      expect(deniedBody.has_shizuku).toBe(false);
+      expect(deniedBody.agent_id).toBe('device_agent');
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
 });

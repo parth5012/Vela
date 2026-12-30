@@ -1,5 +1,7 @@
 import { executeCloudTool } from './cloudTools';
 import { isAvailable } from './toolRegistry';
+import { isShizukuTool } from './shizuku';
+import { readHasShizuku } from './shizukuReadiness';
 import { buildUnavailableHint } from './standalonePrompt';
 import { parseToolCall } from './localAgentLoop';
 import { ensureDecisionConsent } from './liquidDecisionConsent';
@@ -76,6 +78,8 @@ async function dispatchTool(
   }
 
   const requestId = generateLocalRequestId();
+  const shizukuTool = isShizukuTool(toolName);
+  const hasShizuku = shizukuTool ? await readHasShizuku() : false;
   try {
     const response = await fetch(`${apiUrl}/api/tools/invoke`, {
       method: 'POST',
@@ -90,6 +94,7 @@ async function dispatchTool(
         arguments: effectiveArgs,
         request_id: requestId,
         ...(decisionConsentApproved ? { decision_consent: true } : {}),
+        ...(shizukuTool ? { agent_id: 'device_agent', has_shizuku: hasShizuku } : {}),
       }),
     });
 
