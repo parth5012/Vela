@@ -11,6 +11,7 @@ from typing import Any
 
 from plugins.manifest import (
     AgentManifestEntry,
+    InstallConfig,
     PluginManifest,
     SkillManifestEntry,
     ToolManifestEntry,
@@ -20,6 +21,22 @@ BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json
 BUNDLED_SKILLS_PATH = Path(__file__).resolve().parent / "bundled_skills.json"
 BUNDLED_GWORKSPACE_PATH = Path(__file__).resolve().parent / "bundled_gworkspace.json"
 BUNDLED_SHIZUKU_PATH = Path(__file__).resolve().parent / "bundled_shizuku.json"
+BUNDLED_CHECKIN_PATH = Path(__file__).resolve().parent / "bundled_checkin.json"
+
+CHECKIN_PLUGIN_ID = "vela-checkin"
+CHECKIN_AGENT_ID = "check-in"
+CHECKIN_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "save_user_memory": "Saves distilled user facts to semantic memory.",
+    "send_status_message": "Sends a brief status update message to the user.",
+}
+CHECKIN_TOOL_NAMES: tuple[str, ...] = tuple(CHECKIN_TOOL_DESCRIPTIONS)
+CHECKIN_TOOL_SET: frozenset[str] = frozenset(CHECKIN_TOOL_NAMES)
+DEFAULT_CHECKIN_INSTALL_CONFIG: dict[str, Any] = {
+    "hour": 21,
+    "minute": 0,
+    "weekdays": [],
+    "muted": False,
+}
 
 SHIZUKU_PLUGIN_ID = "vela-shizuku"
 SHIZUKU_AGENT_ID = "device_agent"
@@ -212,6 +229,23 @@ def validate_plugin_manifest(
             f"(got {len(seen_tool_names)} tools)"
         )
         raise ValueError(msg)
+    if manifest.id == CHECKIN_PLUGIN_ID:
+        if seen_tool_names != CHECKIN_TOOL_SET:
+            msg = (
+                f"Plugin '{CHECKIN_PLUGIN_ID}' must bind exact tools "
+                f"{sorted(CHECKIN_TOOL_SET)} (got {sorted(seen_tool_names)})"
+            )
+            raise ValueError(msg)
+        declared_agents = list(manifest.agents)
+        if manifest.agent is not None:
+            declared_agents.append(manifest.agent)
+        for agent in declared_agents:
+            if set(agent.tool_names) != CHECKIN_TOOL_SET:
+                msg = (
+                    f"Plugin '{CHECKIN_PLUGIN_ID}' agent '{agent.id}' must bind exact tools "
+                    f"{sorted(CHECKIN_TOOL_SET)} (got {sorted(agent.tool_names)})"
+                )
+                raise ValueError(msg)
     return manifest
 
 
@@ -374,6 +408,70 @@ def build_gworkspace_bundle(
             tools=tool_entries,
             oauth_scopes=list(GWORKSPACE_OAUTH_SCOPES),
             agent=agent_entry,
+        )
+    )
+
+
+def build_checkin_bundle(
+    version: str = "1.0.0",
+    skill_instance: Any | None = None,
+    agent_config: Any | None = None,
+    prompts: dict[str, str] | None = None,
+    default_config: dict[str, Any] | InstallConfig | None = None,
+) -> PluginManifest:
+    """Build the bundled check-in plugin manifest from snapshot or live core objects."""
+    if skill_instance is None and agent_config is None:
+        raw = json.loads(BUNDLED_CHECKIN_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        if default_config is not None:
+            raw["install_config"] = (
+                default_config.model_dump()
+                if isinstance(default_config, InstallConfig)
+                else default_config
+            )
+        return validate_plugin_manifest(raw)
+
+    if skill_instance is None or agent_config is None:
+        msg = "Both skill_instance and agent_config are required when building from live objects"
+        raise ValueError(msg)
+
+    skill_entries = extract_skills_from_instances([skill_instance])
+    tool_entries = [
+        ToolManifestEntry(name=tool_name, description=CHECKIN_TOOL_DESCRIPTIONS[tool_name])
+        for tool_name in CHECKIN_TOOL_NAMES
+    ]
+    prompt_map = prompts or {}
+    agent_entry = AgentManifestEntry(
+        id=agent_config.identifier,
+        name=agent_config.display_name,
+        description=agent_config.description,
+        icon=PRESET_AGENT_ICONS.get(agent_config.identifier, "📝"),
+        system_prompt=prompt_map.get(agent_config.identifier, agent_config.prompt_instructions),
+        compact_prompt_instructions=agent_config.compact_prompt_instructions,
+        tool_names=[name for name in agent_config.tool_names if name not in EXCLUDED_PLUGIN_TOOLS],
+    )
+    install_config = (
+        default_config
+        if isinstance(default_config, InstallConfig)
+        else InstallConfig.model_validate(
+            DEFAULT_CHECKIN_INSTALL_CONFIG if default_config is None else default_config
+        )
+    )
+    return validate_plugin_manifest(
+        PluginManifest(
+            id=CHECKIN_PLUGIN_ID,
+            version=version,
+            name="Daily Check-in",
+            description="Gentle daily check-in guide with scheduled reminder config.",
+            author="Vela",
+            capabilities=["personas", "skills", "tools", "install_config"],
+            permissions=["notifications:schedule"],
+            minAppVersion="1.0.0",
+            skills=skill_entries,
+            tools=tool_entries,
+            agent=agent_entry,
+            install_config=install_config,
         )
     )
 
