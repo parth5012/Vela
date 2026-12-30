@@ -5,6 +5,12 @@ import { useConfigStore } from './useConfigStore';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 import { normalizeBaseUrl } from '../utils/url';
 import { readHasShizuku } from '../utils/shizukuReadiness';
+import {
+  CHECKIN_PLUGIN_ID,
+  clearLocalCheckinSchedule,
+  normalizeCheckinConfig,
+  type CheckinSettings,
+} from '../utils/checkIn';
 import type { PluginManifest as StarterManifest, StarterCard } from '../utils/pluginStarters';
 import {
   installPluginAgents,
@@ -82,6 +88,7 @@ export interface CatalogPlugin {
   agent?: PluginAgentEntry | null;
   grant_status?: PluginGrantStatus | null;
   capability_status?: PluginCapabilityStatus | null;
+  install_config?: CheckinSettings | null;
 }
 
 export interface InstalledPluginSummary {
@@ -96,6 +103,7 @@ export interface InstalledPluginSummary {
   oauth_scopes?: string[];
   agent?: PluginAgentEntry | null;
   owned_agent_ids?: string[];
+  install_config?: CheckinSettings | null;
 }
 
 export interface PluginState {
@@ -116,6 +124,7 @@ export interface PluginState {
   ) => Promise<void>;
   uninstallPlugin: (pluginId: string, connection?: PluginConnection) => Promise<void>;
   toggleSkill: (skillName: string, enabled: boolean) => Promise<void>;
+  updateInstallConfig: (pluginId: string, config: CheckinSettings) => Promise<CheckinSettings | null>;
   hydrateFromServer: (plugins: unknown, starters: unknown) => void;
   loadFromServer: (apiUrl: string, apiKey: string, signal?: AbortSignal) => Promise<void>;
   reset: () => void;
@@ -244,6 +253,7 @@ function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
       capability_status: isObjectRecord(entry.capability_status)
         ? (entry.capability_status as unknown as PluginCapabilityStatus)
         : null,
+      install_config: normalizeCheckinConfig(entry.install_config),
     });
   }
   return plugins;
@@ -286,6 +296,7 @@ function parseCatalogResponse(raw: unknown): {
 function parseInstalledManifestPayload(manifestJson: string): {
   agents: PluginAgentEntry[];
   ownedAgentIds: string[];
+  installConfig: CheckinSettings | null;
 } {
   try {
     const parsed: unknown = JSON.parse(manifestJson);
@@ -294,16 +305,16 @@ function parseInstalledManifestPayload(manifestJson: string): {
       const ownedAgentIds = Array.isArray(parsed.owned_agent_ids)
         ? parsed.owned_agent_ids.filter((id): id is string => typeof id === 'string')
         : [];
-      return { agents, ownedAgentIds };
+      return { agents, ownedAgentIds, installConfig: normalizeCheckinConfig(parsed.install_config) };
     }
   } catch {
-    return { agents: [], ownedAgentIds: [] };
+    return { agents: [], ownedAgentIds: [], installConfig: null };
   }
-  return { agents: [], ownedAgentIds: [] };
+  return { agents: [], ownedAgentIds: [], installConfig: null };
 }
 
 function fromDbRecord(record: InstalledPluginRecord): InstalledPluginSummary {
-  const { agents, ownedAgentIds } = parseInstalledManifestPayload(record.manifest_json);
+  const { agents, ownedAgentIds, installConfig } = parseInstalledManifestPayload(record.manifest_json);
   return {
     plugin_id: record.plugin_id,
     version: record.version,
@@ -312,6 +323,7 @@ function fromDbRecord(record: InstalledPluginRecord): InstalledPluginSummary {
     updated_at: record.updated_at,
     agents,
     owned_agent_ids: ownedAgentIds,
+    install_config: installConfig,
   };
 }
 
@@ -340,6 +352,7 @@ function parseInstalledResponse(raw: unknown): InstalledPluginSummary {
       ? raw.oauth_scopes.filter((scope): scope is string => typeof scope === 'string')
       : [],
     agent: singularAgent,
+    install_config: normalizeCheckinConfig(raw.install_config),
   };
 }
 
@@ -572,6 +585,7 @@ async function runInstallPersonaPlugin(
         agents: installAgentsList,
         skills: installedEntry.skills ?? [],
         owned_agent_ids: ownedAgentIds,
+        ...(installedEntry.install_config ? { install_config: installedEntry.install_config } : {}),
       }),
       enabled: true,
       installed_at: installedEntry.installed_at ?? now,
@@ -592,6 +606,7 @@ async function runInstallPersonaPlugin(
             installed: true,
             installed_version: installedEntry.version,
             skills: item.skills?.map((skill) => ({ ...skill, enabled: true })),
+            ...(installedEntry.install_config ? { install_config: installedEntry.install_config } : {}),
           }
         : item
     );
@@ -652,6 +667,9 @@ async function runUninstallPersonaPlugin(
       currentAgents.length > 0 ||
       (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
+    if (pluginId === CHECKIN_PLUGIN_ID) {
+      await clearLocalCheckinSchedule();
+    }
     if (hasAgents || ownedAgentIds.length > 0) {
       await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
       for (const survivor of remainingInstalled) {
@@ -815,6 +833,47 @@ async function runToggleSkill(
   }
 }
 
+async function runUpdateInstallConfig(
+  set: StoreSet,
+  get: StoreGet,
+  pluginId: string,
+  config: CheckinSettings
+): Promise<CheckinSettings | null> {
+  const creds = getServerCredentials();
+  if (!creds) {
+    set({ error: 'Server connection required to update plugin config' });
+    return null;
+  }
+  mutationGeneration += 1;
+  set({ busyPluginId: pluginId, error: null });
+  try {
+    const raw = await fetchJson(
+      `${creds.baseUrl}/api/plugins/installed/${encodeURIComponent(pluginId)}/install-config`,
+      {
+        method: 'PUT',
+        headers: buildAuthHeaders(creds.apiKey),
+        body: JSON.stringify(config),
+      }
+    );
+    const saved =
+      (isObjectRecord(raw) ? normalizeCheckinConfig(raw.install_config) : null) ?? config;
+    const nextInstalled = get().installed.map((item) =>
+      item.plugin_id === pluginId ? { ...item, install_config: saved } : item
+    );
+    const nextCatalog = get().catalog.map((item) =>
+      item.id === pluginId ? { ...item, install_config: saved } : item
+    );
+    mutationGeneration += 1;
+    set({ installed: nextInstalled, catalog: nextCatalog, busyPluginId: null, error: null });
+    return saved;
+  } catch (err) {
+    mutationGeneration += 1;
+    const message = err instanceof Error ? err.message : 'Failed to update plugin config';
+    set({ busyPluginId: null, error: message });
+    return null;
+  }
+}
+
 const INITIAL_RESET_STATE = {
   catalog: [] as CatalogPlugin[],
   installed: [] as InstalledPluginSummary[],
@@ -854,6 +913,7 @@ export const usePluginStore = create<PluginState>()(
         return runUninstallPersonaPlugin(set, get, pluginId);
       },
       toggleSkill: (skillName, enabled) => runToggleSkill(set, get, skillName, enabled),
+      updateInstallConfig: (pluginId, config) => runUpdateInstallConfig(set, get, pluginId, config),
       hydrateFromServer: (plugins, starters) =>
         set({
           starterCatalog: normalizeStarterCatalog(plugins),

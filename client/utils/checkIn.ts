@@ -2,10 +2,25 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+export const CHECKIN_PLUGIN_ID = 'vela-checkin';
 export const CHECKIN_CHANNEL_ID = 'vela_check_in';
 export const CHECKIN_SCHEDULE_ID = 'vela-daily-checkin';
 export const CHECKIN_DEEP_LINK = 'vela-client://checkin';
 const CHECKIN_SETTINGS_KEY = 'vela.checkin.settings';
+
+export function normalizeCheckinConfig(raw: unknown): CheckinSettings | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  const { hour, minute, weekdays, muted } = record;
+  if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  if (typeof minute !== 'number' || !Number.isInteger(minute) || minute < 0 || minute > 59) return null;
+  if (typeof muted !== 'boolean') return null;
+  if (!Array.isArray(weekdays) || weekdays.some((d) => typeof d !== 'number' || !Number.isInteger(d) || d < 1 || d > 7)) {
+    return null;
+  }
+  if (new Set(weekdays).size !== weekdays.length) return null;
+  return { hour, minute, weekdays: [...weekdays], muted };
+}
 
 /** Expo weekday numbers: 1 = Sunday … 7 = Saturday. Empty = every day. */
 export interface CheckinSettings {
@@ -87,6 +102,11 @@ export async function cancelDailyCheckin(): Promise<void> {
       // Already gone — nothing to do.
     }
   }
+}
+
+export async function clearLocalCheckinSchedule(): Promise<void> {
+  await cancelDailyCheckin();
+  await AsyncStorage.removeItem(CHECKIN_SETTINGS_KEY);
 }
 
 /**
