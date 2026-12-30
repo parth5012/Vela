@@ -130,7 +130,7 @@ async function executeStreamRequest(
     if (cloudPrivacyConsent !== undefined) {
       bodyObj.cloud_privacy_consent = cloudPrivacyConsent;
     }
-    if (await readHasShizuku()) {
+    if (requestAgent === 'device_agent' && (await readHasShizuku())) {
       bodyObj.has_shizuku = true;
     }
 
