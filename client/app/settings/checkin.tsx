@@ -10,11 +10,13 @@ import {
   useAurora,
 } from '../../components/ui/settingsKit';
 import {
+  CHECKIN_PLUGIN_ID,
   loadCheckinSettings,
   applyCheckinSettings,
   DEFAULT_CHECKIN_SETTINGS,
   type CheckinSettings,
 } from '../../utils/checkIn';
+import { usePluginStore } from '../../store/usePluginStore';
 
 const WEEKDAYS = [
   { value: 1, label: 'S' },
@@ -33,6 +35,7 @@ function Stepper({
   onChange,
   min,
   max,
+  disabled,
 }: {
   label: string;
   value: number;
@@ -40,6 +43,7 @@ function Stepper({
   onChange: (next: number) => void;
   min: number;
   max: number;
+  disabled?: boolean;
 }) {
   const { colors, sizes } = useAurora();
   return (
@@ -47,19 +51,23 @@ function Stepper({
       <Text style={[styles.stepperLabel, { color: colors.textMuted, fontSize: sizes.sub }]}>{label}</Text>
       <View style={styles.stepperRow}>
         <Pressable
+          disabled={disabled}
           onPress={() => onChange(value <= min ? max : value - 1)}
-          style={({ pressed }) => [styles.stepBtn, { borderColor: colors.glassBorder, opacity: pressed ? 0.6 : 1 }]}
+          style={({ pressed }) => [styles.stepBtn, { borderColor: colors.glassBorder, opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}
           accessibilityRole="button"
           accessibilityLabel={`Decrease ${label}`}
+          accessibilityState={{ disabled: Boolean(disabled) }}
         >
           <Text style={[styles.stepBtnText, { color: colors.text }]}>−</Text>
         </Pressable>
         <Text style={[styles.stepperValue, { color: colors.text, fontSize: sizes.text + 6 }]}>{display}</Text>
         <Pressable
+          disabled={disabled}
           onPress={() => onChange(value >= max ? min : value + 1)}
-          style={({ pressed }) => [styles.stepBtn, { borderColor: colors.glassBorder, opacity: pressed ? 0.6 : 1 }]}
+          style={({ pressed }) => [styles.stepBtn, { borderColor: colors.glassBorder, opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}
           accessibilityRole="button"
           accessibilityLabel={`Increase ${label}`}
+          accessibilityState={{ disabled: Boolean(disabled) }}
         >
           <Text style={[styles.stepBtnText, { color: colors.text }]}>+</Text>
         </Pressable>
@@ -71,37 +79,66 @@ function Stepper({
 export default function CheckinSettingsScreen() {
   const router = useRouter();
   const { colors, sizes, aurora } = useAurora();
+  const installedPlugins = usePluginStore((s) => s.installed);
+  const catalogPlugins = usePluginStore((s) => s.catalog);
+  const loadCatalog = usePluginStore((s) => s.loadCatalog);
+  const updateInstallConfig = usePluginStore((s) => s.updateInstallConfig);
+  const installedCheckin = installedPlugins.find(
+    (item) => item.plugin_id === CHECKIN_PLUGIN_ID && item.enabled
+  );
+  const isPluginInstalled = Boolean(installedCheckin);
   const [settings, setSettings] = useState<CheckinSettings>({ ...DEFAULT_CHECKIN_SETTINGS });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (catalogPlugins.length === 0 && installedPlugins.length === 0) {
+      void loadCatalog();
+    }
+  }, [catalogPlugins.length, installedPlugins.length, loadCatalog]);
+
+  useEffect(() => {
+    if (installedCheckin?.install_config) {
+      setSettings({
+        ...installedCheckin.install_config,
+        weekdays: [...installedCheckin.install_config.weekdays],
+      });
+      setLoading(false);
+      return;
+    }
     loadCheckinSettings()
       .then(setSettings)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [installedCheckin?.install_config]);
 
   const toggleWeekday = useCallback((day: number) => {
+    if (!isPluginInstalled) return;
     setSettings((prev) => ({
       ...prev,
       weekdays: prev.weekdays.includes(day)
         ? prev.weekdays.filter((d) => d !== day)
         : [...prev.weekdays, day].sort(),
     }));
-  }, []);
+  }, [isPluginInstalled]);
 
   const handleSave = useCallback(async () => {
+    if (!isPluginInstalled) return;
     setSaving(true);
     try {
-      await applyCheckinSettings(settings);
+      const saved = await updateInstallConfig(CHECKIN_PLUGIN_ID, settings);
+      if (!saved) {
+        Alert.alert('Error', 'Could not save check-in schedule to the server.');
+        return;
+      }
+      await applyCheckinSettings(saved);
       Alert.alert('Saved', 'Your daily check-in reminder is scheduled.');
     } catch {
       Alert.alert('Error', 'Could not schedule the reminder. Is notifications permission granted?');
     } finally {
       setSaving(false);
     }
-  }, [settings]);
+  }, [isPluginInstalled, settings, updateInstallConfig]);
 
   if (loading) {
     return (
@@ -115,13 +152,27 @@ export default function CheckinSettingsScreen() {
 
   return (
     <AuroraScreen title="Daily Check-in" onBack={() => router.back()}>
+      {!isPluginInstalled && (
+        <Card style={styles.card}>
+          <Text style={[styles.rowLabel, { color: colors.text, fontSize: sizes.text }]}>
+            Daily Check-in plugin is not installed
+          </Text>
+          <Text style={[styles.rowHint, { color: colors.textMuted, fontSize: sizes.sub }]}>
+            Install Daily Check-in in Settings → Plugins to edit reminder schedules.
+          </Text>
+          <PrimaryButton
+            label="Open Plugins"
+            onPress={() => router.push('/settings/plugins')}
+          />
+        </Card>
+      )}
       <SectionTitle>Reminder time</SectionTitle>
       <SectionSubtitle>A gentle local notification invites the check-in at your chosen time.</SectionSubtitle>
       <Card style={styles.card}>
         <Text style={[styles.timePreview, { color: colors.text, fontSize: sizes.text + 10 }]}>{timeLabel}</Text>
         <View style={styles.stepperGroup}>
-          <Stepper label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => setSettings((p) => ({ ...p, hour }))} />
-          <Stepper label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => setSettings((p) => ({ ...p, minute }))} />
+          <Stepper disabled={!isPluginInstalled} label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => setSettings((p) => ({ ...p, hour }))} />
+          <Stepper disabled={!isPluginInstalled} label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => setSettings((p) => ({ ...p, minute }))} />
         </View>
       </Card>
 
@@ -134,16 +185,18 @@ export default function CheckinSettingsScreen() {
             return (
               <Pressable
                 key={day.value}
+                disabled={!isPluginInstalled}
                 onPress={() => toggleWeekday(day.value)}
                 style={[
                   styles.weekChip,
                   {
                     borderColor: colors.glassBorder,
                     backgroundColor: active ? aurora.acc1 : 'transparent',
+                    opacity: isPluginInstalled ? 1 : 0.4,
                   },
                 ]}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active, disabled: !isPluginInstalled }}
               >
                 <Text style={{ color: active ? aurora.onAccent : colors.textMuted, fontWeight: '700' }}>
                   {day.label}
@@ -164,6 +217,7 @@ export default function CheckinSettingsScreen() {
             </Text>
           </View>
           <Switch
+            disabled={!isPluginInstalled}
             value={settings.muted}
             onValueChange={(muted) => setSettings((p) => ({ ...p, muted }))}
             accessibilityLabel="Mute check-in reminders"
@@ -171,7 +225,12 @@ export default function CheckinSettingsScreen() {
         </View>
       </Card>
 
-      <PrimaryButton label={saving ? 'Saving…' : 'Save schedule'} onPress={handleSave} loading={saving} />
+      <PrimaryButton
+        label={saving ? 'Saving…' : 'Save schedule'}
+        onPress={handleSave}
+        loading={saving}
+        disabled={!isPluginInstalled || saving}
+      />
     </AuroraScreen>
   );
 }
