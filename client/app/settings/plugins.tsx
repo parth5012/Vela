@@ -18,6 +18,7 @@ import {
 } from '../../store/usePluginStore';
 import type { PluginManifest as StarterManifest } from '../../utils/pluginStarters';
 import { readHasShizuku } from '../../utils/shizukuReadiness';
+import { getTool } from '../../utils/toolRegistry';
 import { confirmDestructive } from '../../utils/confirmDestructive';
 
 function pluginRequiresShizuku(plugin: CatalogPlugin): boolean {
@@ -26,6 +27,44 @@ function pluginRequiresShizuku(plugin: CatalogPlugin): boolean {
     plugin.capability_status != null ||
     (plugin.tools ?? []).some((tool) => tool.capabilities?.needsShizuku === true)
   );
+}
+
+function getEnvRequirements(plugin: CatalogPlugin) {
+  return plugin.env_requirements ?? [];
+}
+
+function toolRequiresApiKey(
+  tool: { name: string; capabilities?: Record<string, boolean> },
+  plugin: CatalogPlugin
+): boolean {
+  return Boolean(
+    tool.capabilities?.needsApiKey === true ||
+      getTool(tool.name)?.needsApiKey === true ||
+      getEnvRequirements(plugin).some((req) => req.tool === tool.name)
+  );
+}
+
+function pluginHasApiKeyRequirements(plugin: CatalogPlugin): boolean {
+  return (
+    getEnvRequirements(plugin).length > 0 ||
+    plugin.env_status != null ||
+    (plugin.tools ?? []).some((tool) => toolRequiresApiKey(tool, plugin))
+  );
+}
+
+function pluginHasMissingApiKey(plugin: CatalogPlugin): boolean {
+  if (plugin.env_status != null) {
+    return !plugin.env_status.all_satisfied;
+  }
+  return getEnvRequirements(plugin).length > 0;
+}
+
+function isToolKeyReady(toolName: string, plugin: CatalogPlugin): boolean {
+  const toolStatus = plugin.env_status?.tools?.[toolName];
+  if (toolStatus != null) {
+    return Boolean(toolStatus.enabled);
+  }
+  return Boolean(plugin.env_status?.all_satisfied);
 }
 
 function formatScopeLabel(scope: string): string {
@@ -91,6 +130,40 @@ function ShizukuStatusBadge({
         }}
       >
         {hasShizuku ? 'Shizuku ready' : 'Shizuku required'}
+      </Text>
+    </View>
+  );
+}
+
+function ApiKeyStatusBadge({
+  plugin,
+  testIDPrefix = 'plugin-apikey-badge',
+}: {
+  plugin: CatalogPlugin;
+  testIDPrefix?: string;
+}) {
+  const { colors, sizes, aurora } = useAurora();
+  if (!pluginHasApiKeyRequirements(plugin)) return null;
+  const isConfigured = plugin.env_status?.all_satisfied === true;
+  return (
+    <View
+      testID={`${testIDPrefix}-${plugin.id}`}
+      style={[
+        styles.agentBadge,
+        {
+          borderColor: isConfigured ? aurora.acc1 : colors.glassBorder,
+          backgroundColor: isConfigured ? aurora.acc1 : colors.glass,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: isConfigured ? aurora.onAccent : colors.textMuted,
+          fontSize: sizes.sub - 2,
+          fontWeight: '600',
+        }}
+      >
+        {isConfigured ? 'Keys configured' : 'API key required'}
       </Text>
     </View>
   );
@@ -210,6 +283,7 @@ function PluginDetailCard({
   onToggleSkill,
   onOpenConnection,
   onOpenShizuku,
+  onOpenCloudProviders,
 }: {
   plugin: CatalogPlugin;
   loading: boolean;
@@ -221,6 +295,7 @@ function PluginDetailCard({
   onToggleSkill: (skillName: string, enabled: boolean) => void;
   onOpenConnection: () => void;
   onOpenShizuku: () => void;
+  onOpenCloudProviders: () => void;
 }) {
   const { colors, sizes, aurora } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
@@ -230,6 +305,9 @@ function PluginDetailCard({
   const skills = plugin.skills ?? [];
   const tools = plugin.tools ?? [];
   const oauthScopes = plugin.oauth_scopes ?? [];
+  const envRequirements = getEnvRequirements(plugin);
+  const missingEnvKeys = new Set(plugin.env_status?.missing_keys ?? envRequirements.map((r) => r.key));
+  const needsApiKeyConfig = pluginHasApiKeyRequirements(plugin) && pluginHasMissingApiKey(plugin);
   const bundledAgents = getBundleAgents(plugin);
   const missingScopes = new Set(plugin.grant_status?.missing_scopes ?? oauthScopes);
   const needsOAuthGrant = oauthScopes.length > 0 && !plugin.grant_status?.granted;
@@ -252,6 +330,7 @@ function PluginDetailCard({
             hasShizuku={hasShizuku}
             testIDPrefix="plugin-detail-shizuku-badge"
           />
+          <ApiKeyStatusBadge plugin={plugin} testIDPrefix="plugin-detail-apikey-badge" />
         </View>
         <Pressable onPress={onClose} hitSlop={10}>
           <Text style={{ color: colors.textMuted, fontSize: sizes.sub }}>Close</Text>
@@ -332,41 +411,122 @@ function PluginDetailCard({
         </>
       ) : null}
 
-      {tools.length > 0 ? (
+      {envRequirements.length > 0 ? (
         <>
-          <Label>{`Bundled Tools (${tools.length})`}</Label>
-          {tools.map((tool) => (
-            <View
-              key={tool.name}
-              style={[styles.agentRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
-            >
-              <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
-                {tool.name}
-              </Text>
-              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
-                {tool.description}
-              </Text>
-              {tool.capabilities?.needsShizuku ? (
+          <Label>{`Required API Keys (${envRequirements.length})`}</Label>
+          <View style={styles.scopeChipRow}>
+            {envRequirements.map((req) => {
+              const isMissing = missingEnvKeys.has(req.key);
+              return (
                 <View
-                  testID={`tool-capability-badge-${tool.name}`}
+                  key={`${req.key}-${req.tool}`}
+                  testID={`env-key-chip-${req.key}`}
                   style={[
                     styles.agentBadge,
-                    { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+                    {
+                      borderColor: isMissing ? colors.glassBorder : aurora.acc1,
+                      backgroundColor: isMissing ? colors.glass : aurora.acc1,
+                    },
                   ]}
                 >
                   <Text
                     style={{
-                      color: colors.textMuted,
+                      color: isMissing ? colors.text : aurora.onAccent,
                       fontSize: sizes.sub - 2,
                       fontWeight: '600',
                     }}
                   >
-                    needsShizuku
+                    {req.key}
                   </Text>
                 </View>
-              ) : null}
-            </View>
-          ))}
+              );
+            })}
+          </View>
+          {needsApiKeyConfig ? (
+            <Pressable
+              testID={`plugin-apikey-settings-${plugin.id}`}
+              accessibilityRole="link"
+              onPress={onOpenCloudProviders}
+              style={[
+                styles.connectLink,
+                { borderColor: aurora.acc1, backgroundColor: colors.card },
+              ]}
+            >
+              <Text style={{ color: aurora.acc1, fontSize: sizes.sub, fontWeight: '600' }}>
+                Configure API keys in Settings →
+              </Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
+
+      {tools.length > 0 ? (
+        <>
+          <Label>{`Bundled Tools (${tools.length})`}</Label>
+          {tools.map((tool) => {
+            const description = getTool(tool.name)?.description || tool.description;
+            const requiresKey = toolRequiresApiKey(tool, plugin);
+            const keyReady = isToolKeyReady(tool.name, plugin);
+            const fallback = plugin.env_status?.tools?.[tool.name]?.fallback;
+            return (
+              <View
+                key={tool.name}
+                style={[styles.agentRow, { borderColor: colors.glassBorder, backgroundColor: colors.card }]}
+              >
+                <Text style={{ color: colors.text, fontSize: sizes.text, fontWeight: '600' }}>
+                  {tool.name}
+                </Text>
+                <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginTop: 2 }}>
+                  {description}
+                </Text>
+                {tool.capabilities?.needsShizuku ? (
+                  <View
+                    testID={`tool-capability-badge-${tool.name}`}
+                    style={[
+                      styles.agentBadge,
+                      { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.textMuted,
+                        fontSize: sizes.sub - 2,
+                        fontWeight: '600',
+                      }}
+                    >
+                      needsShizuku
+                    </Text>
+                  </View>
+                ) : null}
+                {requiresKey ? (
+                  <View
+                    testID={`tool-apikey-badge-${tool.name}`}
+                    style={[
+                      styles.agentBadge,
+                      {
+                        borderColor: keyReady ? aurora.acc1 : colors.glassBorder,
+                        backgroundColor: keyReady ? aurora.acc1 : colors.glass,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: keyReady ? aurora.onAccent : colors.textMuted,
+                        fontSize: sizes.sub - 2,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {keyReady
+                        ? 'Key ready'
+                        : fallback
+                          ? `Key required · fallback: ${fallback}`
+                          : 'Key required'}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
         </>
       ) : null}
 
@@ -450,6 +610,7 @@ function PluginRow({
         </Text>
         <OAuthStatusBadge plugin={plugin} />
         <ShizukuStatusBadge plugin={plugin} hasShizuku={hasShizuku} />
+        <ApiKeyStatusBadge plugin={plugin} />
       </View>
       <Pressable
         testID={`plugin-action-${plugin.id}`}
@@ -751,6 +912,7 @@ export default function PluginsScreen() {
           onToggleSkill={(name, enabled) => void toggleSkill(name, enabled).catch(() => undefined)}
           onOpenConnection={() => router.push('/settings/connection')}
           onOpenShizuku={() => router.push('/settings/shizuku')}
+          onOpenCloudProviders={() => router.push('/settings/cloud-providers')}
         />
       ) : null}
 

@@ -48,7 +48,7 @@ const serverOnly = (name: string, description: string): ToolDefinition => ({
 })
 
 export const TOOL_REGISTRY: ToolDefinition[] = [
-  serverOnly('run_python_code', 'Executes Python in a sandboxed server environment.'),
+  { ...serverOnly('run_python_code', 'Executes Python in a sandboxed server environment.'), needsApiKey: true },
   {
     name: 'generate_image',
     description: 'Generates an image from a text prompt using on-device Stable Diffusion.',
