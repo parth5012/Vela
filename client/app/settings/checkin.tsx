@@ -127,6 +127,11 @@ export default function CheckinSettingsScreen() {
     };
   }, [serverConfigKey]);
 
+  const patchSettings = useCallback((patch: Partial<CheckinSettings>) => {
+    isDirtyRef.current = true;
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   const toggleWeekday = useCallback((day: number) => {
     if (!isPluginInstalled) return;
     isDirtyRef.current = true;
@@ -216,8 +221,8 @@ export default function CheckinSettingsScreen() {
       <Card style={styles.card}>
         <Text style={[styles.timePreview, { color: colors.text, fontSize: sizes.text + 10 }]}>{timeLabel}</Text>
         <View style={styles.stepperGroup}>
-          <Stepper disabled={!isPluginInstalled} label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, hour })); }} />
-          <Stepper disabled={!isPluginInstalled} label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, minute })); }} />
+          <Stepper disabled={!isPluginInstalled} label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => patchSettings({ hour })} />
+          <Stepper disabled={!isPluginInstalled} label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => patchSettings({ minute })} />
         </View>
       </Card>
 
@@ -264,7 +269,7 @@ export default function CheckinSettingsScreen() {
           <Switch
             disabled={!isPluginInstalled}
             value={settings.muted}
-            onValueChange={(muted) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, muted })); }}
+            onValueChange={(muted) => patchSettings({ muted })}
             accessibilityLabel="Mute check-in reminders"
           />
         </View>

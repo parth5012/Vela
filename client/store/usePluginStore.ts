@@ -612,13 +612,6 @@ async function runInstallPersonaPlugin(
           }
         : item
     );
-    mutationGeneration += 1;
-    set({
-      installed: nextInstalled,
-      catalog: nextCatalog,
-      busyPluginId: null,
-      error: null,
-    });
     if (pluginId === CHECKIN_PLUGIN_ID) {
       try {
         await applyCheckinSettings(installedEntry.install_config ?? DEFAULT_CHECKIN_SETTINGS);
@@ -626,6 +619,13 @@ async function runInstallPersonaPlugin(
         console.warn('[usePluginStore] Failed to schedule check-in reminder on install:', scheduleErr);
       }
     }
+    mutationGeneration += 1;
+    set({
+      installed: nextInstalled,
+      catalog: nextCatalog,
+      busyPluginId: null,
+      error: null,
+    });
   } catch (err) {
     mutationGeneration += 1;
     const message = err instanceof Error ? err.message : 'Failed to install plugin';
