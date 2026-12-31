@@ -6,7 +6,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ from plugins.registry import (
     BUNDLED_GWORKSPACE_PATH,
     BUNDLED_SHIZUKU_PATH,
     BUNDLED_SKILLS_PATH,
+    BUNDLED_UTILITIES_PATH,
     SHIZUKU_PLUGIN_ID,
     SHIZUKU_TOOL_SET,
     build_checkin_bundle,
@@ -42,6 +43,7 @@ from plugins.registry import (
     build_personas_bundle,
     build_shizuku_bundle,
     build_skills_bundle,
+    build_utilities_bundle,
     validate_plugin_manifest,
 )
 from plugins.store import (
@@ -49,6 +51,7 @@ from plugins.store import (
     PluginStoreUnavailableError,
     PluginVerificationError,
 )
+from utils import config
 from utils.auth_gate import resolve_oauth_grant_status
 from utils.logger import StructuredLogger
 
@@ -72,6 +75,74 @@ def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any
         "has_shizuku": granted,
         "required_capability": "needsShizuku",
     }
+
+
+def resolve_env_requirements(
+    manifest: PluginManifest,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Resolve per-key and per-tool availability for a plugin's env_requirements."""
+    missing_keys: list[str] = []
+    satisfied_keys: list[str] = []
+    seen_missing: set[str] = set()
+    seen_satisfied: set[str] = set()
+    grouped: dict[str, list[Any]] = {}
+
+    for req in manifest.env_requirements:
+        raw_value = env.get(req.key, "") if env is not None else config.get(req.key, "")
+        present = bool(str(raw_value or "").strip())
+        if present:
+            if req.key not in seen_satisfied:
+                satisfied_keys.append(req.key)
+                seen_satisfied.add(req.key)
+        elif req.key not in seen_missing:
+            missing_keys.append(req.key)
+            seen_missing.add(req.key)
+        grouped.setdefault(req.tool, []).append((req, present))
+
+    tools: dict[str, dict[str, Any]] = {}
+    for tool_name, items in grouped.items():
+        tool_missing = [req.key for req, present in items if not present]
+        tool_required = [req.key for req, _present in items]
+        fallbacks = [req.fallback for req, _present in items if req.fallback]
+        available = not tool_missing
+        tools[tool_name] = {
+            "available": available,
+            "enabled": available,
+            "missing_keys": tool_missing,
+            "required_keys": tool_required,
+            "fallback_available": bool(fallbacks),
+            "fallback": fallbacks[0] if fallbacks else None,
+        }
+
+    return {
+        "all_satisfied": not missing_keys,
+        "missing_keys": missing_keys,
+        "satisfied_keys": satisfied_keys,
+        "tools": tools,
+    }
+
+
+@lru_cache(maxsize=2)
+def _load_utilities_manifest_cached(
+    utilities_path_str: str,
+    utilities_mtime_ns: int | None,
+) -> PluginManifest:
+    if utilities_mtime_ns is not None:
+        raw = json.loads(Path(utilities_path_str).read_text(encoding="utf-8"))
+        return validate_plugin_manifest(raw)
+    return build_utilities_bundle()
+
+
+def resolve_tool_env_availability(
+    env: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Return resolved env availability keyed by tool name for bundled utility tools."""
+    manifest = _load_utilities_manifest_cached(
+        str(BUNDLED_UTILITIES_PATH),
+        _file_mtime_ns(BUNDLED_UTILITIES_PATH),
+    )
+    return resolve_env_requirements(manifest, env=env)["tools"]
 
 
 def manifest_requires_shizuku(manifest: PluginManifest) -> bool:
@@ -152,7 +223,7 @@ def _delete_install_config(session: Session, plugin_id: str) -> None:
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
-    for optional_key in ("skills", "tools", "oauth_scopes", "agent", "install_config"):
+    for optional_key in ("skills", "tools", "oauth_scopes", "agent", "install_config", "env_requirements"):
         if not payload.get(optional_key):
             payload.pop(optional_key, None)
     encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -167,6 +238,7 @@ def _serialize_plugin(
     grant_status: dict | None = None,
     capability_status: dict | None = None,
     install_config: dict[str, Any] | None = None,
+    env_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
     if installed_state is None:
@@ -187,6 +259,8 @@ def _serialize_plugin(
         data["grant_status"] = grant_status
     if capability_status is not None:
         data["capability_status"] = capability_status
+    if env_status is not None:
+        data["env_status"] = env_status
     enabled_map = skill_enabled_by_name or {}
     skills = data.get("skills")
     if isinstance(skills, list):
@@ -352,6 +426,8 @@ def _load_bundled_manifests_cached(
     shizuku_mtime_ns: int | None,
     checkin_path_str: str,
     checkin_mtime_ns: int | None,
+    utilities_path_str: str,
+    utilities_mtime_ns: int | None,
 ) -> tuple[PluginManifest, ...]:
     manifests: list[PluginManifest] = []
     if personas_mtime_ns is not None:
@@ -377,6 +453,11 @@ def _load_bundled_manifests_cached(
         manifests.append(validate_plugin_manifest(raw_checkin))
     else:
         manifests.append(build_checkin_bundle())
+    if utilities_mtime_ns is not None:
+        raw_utilities = json.loads(Path(utilities_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_utilities))
+    else:
+        manifests.append(build_utilities_bundle())
     return tuple(manifests)
 
 
@@ -439,6 +520,8 @@ class PluginCatalogService:
                 _file_mtime_ns(BUNDLED_SHIZUKU_PATH),
                 str(BUNDLED_CHECKIN_PATH),
                 _file_mtime_ns(BUNDLED_CHECKIN_PATH),
+                str(BUNDLED_UTILITIES_PATH),
+                _file_mtime_ns(BUNDLED_UTILITIES_PATH),
             )
         )
 
@@ -674,10 +757,24 @@ class PluginCatalogService:
                         install_configs_by_id.get(manifest.id)
                         or (manifest.install_config.model_dump() if manifest.install_config else None)
                     ),
+                    env_status=(
+                        resolve_env_requirements(manifest)
+                        if manifest.env_requirements
+                        else None
+                    ),
                 )
                 for manifest in manifests
             ],
         }
+
+    def get_env_status(self, session: Session, plugin_id: str) -> dict[str, Any] | None:
+        """Return live environment requirement status for a catalog plugin, or None if not found."""
+        manifests, source = self.get_catalog_manifests()
+        manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
+        manifest = next((item for item in manifests if item.id == plugin_id), None)
+        if manifest is None:
+            return None
+        return {"plugin_id": manifest.id, **resolve_env_requirements(manifest)}
 
     def get_grant_status(self, session: Session, plugin_id: str) -> dict | None:
         """Return live OAuth grant status for a catalog plugin, or None if not found."""

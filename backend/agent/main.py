@@ -668,6 +668,16 @@ def get_plugin_grant_status(plugin_id: str):
     return status_payload
 
 
+@app.get("/api/plugins/{plugin_id}/env-status", dependencies=[Depends(verify_api_key)])
+def get_plugin_env_status(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            status_payload = plugin_service.get_env_status(session, plugin_id)
+    if status_payload is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return status_payload
+
+
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
 def get_plugin_detail(plugin_id: str):
     with _plugin_lifecycle_lock:
