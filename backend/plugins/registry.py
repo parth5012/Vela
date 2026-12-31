@@ -11,17 +11,46 @@ from typing import Any
 
 from plugins.manifest import (
     AgentManifestEntry,
+    EnvRequirement,
     InstallConfig,
     PluginManifest,
     SkillManifestEntry,
     ToolManifestEntry,
 )
+from utils import env_keys
 
 BUNDLED_PERSONAS_PATH = Path(__file__).resolve().parent / "bundled_personas.json"
 BUNDLED_SKILLS_PATH = Path(__file__).resolve().parent / "bundled_skills.json"
 BUNDLED_GWORKSPACE_PATH = Path(__file__).resolve().parent / "bundled_gworkspace.json"
 BUNDLED_SHIZUKU_PATH = Path(__file__).resolve().parent / "bundled_shizuku.json"
 BUNDLED_CHECKIN_PATH = Path(__file__).resolve().parent / "bundled_checkin.json"
+BUNDLED_UTILITIES_PATH = Path(__file__).resolve().parent / "bundled_utilities.json"
+
+UTILITIES_PLUGIN_ID = "vela-utilities"
+UTILITIES_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "web_search": "Search the web for up-to-date information on a query.",
+    "run_python_code": "Executes Python in a sandboxed server environment.",
+}
+UTILITIES_TOOL_NAMES: tuple[str, ...] = tuple(UTILITIES_TOOL_DESCRIPTIONS)
+UTILITIES_TOOL_SET: frozenset[str] = frozenset(UTILITIES_TOOL_NAMES)
+UTILITIES_ENV_REQUIREMENTS: tuple[dict[str, Any], ...] = (
+    {
+        "key": env_keys.TAVILY_API_KEY,
+        "tool": "web_search",
+        "description": "Required for Tavily web search; falls back to DuckDuckGo when missing.",
+        "fallback": "duckduckgo",
+        "optional": True,
+        "settings_route": "/settings/cloud-providers",
+    },
+    {
+        "key": env_keys.E2B_API_KEY,
+        "tool": "run_python_code",
+        "description": "Required for E2B Python sandbox execution; falls back to mock output when missing.",
+        "fallback": "mock",
+        "optional": True,
+        "settings_route": "/settings/cloud-providers",
+    },
+)
 
 CHECKIN_PLUGIN_ID = "vela-checkin"
 CHECKIN_AGENT_ID = "check-in"
@@ -177,6 +206,49 @@ def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[st
             raise ValueError(msg)
 
 
+def _validate_env_requirements(
+    manifest: PluginManifest,
+    allowed_tools: frozenset[str],
+    seen_tool_names: set[str],
+) -> None:
+    seen_env_pairs: set[tuple[str, str]] = set()
+    for req in manifest.env_requirements:
+        pair = (req.key, req.tool)
+        if pair in seen_env_pairs:
+            msg = (
+                f"Manifest contains duplicate env requirement ({req.key}, {req.tool}) "
+                f"in plugin '{manifest.id}'"
+            )
+            raise ValueError(msg)
+        seen_env_pairs.add(pair)
+        _validate_tool_name(req.tool, allowed_tools, f"plugin '{manifest.id}' env_requirements")
+        if seen_tool_names and req.tool not in seen_tool_names:
+            msg = (
+                f"Env requirement '{req.key}' references undeclared tool '{req.tool}' "
+                f"in plugin '{manifest.id}'"
+            )
+            raise ValueError(msg)
+    if manifest.id != UTILITIES_PLUGIN_ID:
+        return
+    if seen_tool_names != UTILITIES_TOOL_SET:
+        msg = (
+            f"Plugin '{UTILITIES_PLUGIN_ID}' must declare exact tools "
+            f"{sorted(UTILITIES_TOOL_SET)} (got {sorted(seen_tool_names)})"
+        )
+        raise ValueError(msg)
+    for tool in manifest.tools:
+        if tool.capabilities.get("needsApiKey") is not True:
+            msg = f"Utility tool '{tool.name}' must declare capabilities.needsApiKey=true"
+            raise ValueError(msg)
+    declared_env_tools = {req.tool for req in manifest.env_requirements}
+    if declared_env_tools != UTILITIES_TOOL_SET:
+        msg = (
+            f"Plugin '{UTILITIES_PLUGIN_ID}' must declare env_requirements for "
+            f"{sorted(UTILITIES_TOOL_SET)} (got {sorted(declared_env_tools)})"
+        )
+        raise ValueError(msg)
+
+
 def validate_plugin_manifest(
     raw: dict[str, Any] | PluginManifest,
     allowed_tools: frozenset[str] = ALLOWED_PLUGIN_TOOLS,
@@ -246,6 +318,7 @@ def validate_plugin_manifest(
                     f"{sorted(CHECKIN_TOOL_SET)} (got {sorted(agent.tool_names)})"
                 )
                 raise ValueError(msg)
+    _validate_env_requirements(manifest, allowed_tools, seen_tool_names)
     return manifest
 
 
@@ -303,6 +376,50 @@ def build_skills_bundle(
             permissions=[],
             minAppVersion="1.0.0",
             skills=entries,
+        )
+    )
+
+
+def build_utilities_bundle(
+    version: str = "1.0.0",
+    tool_instances: Iterable[Any] | None = None,
+) -> PluginManifest:
+    """Build the bundled web + code utilities plugin manifest from snapshot or live core tools."""
+    if tool_instances is None:
+        raw = json.loads(BUNDLED_UTILITIES_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    by_name = {tool.name: tool for tool in tool_instances}
+    tool_entries: list[ToolManifestEntry] = []
+    for tool_name in UTILITIES_TOOL_NAMES:
+        if tool_name not in by_name:
+            msg = f"Utility tool '{tool_name}' is missing from registered tools_list"
+            raise ValueError(msg)
+        description = UTILITIES_TOOL_DESCRIPTIONS.get(tool_name) or (
+            str(getattr(by_name[tool_name], "description", "")).strip()
+        )
+        tool_entries.append(
+            ToolManifestEntry(
+                name=tool_name,
+                description=description,
+                capabilities={"needsApiKey": True},
+            )
+        )
+
+    return validate_plugin_manifest(
+        PluginManifest(
+            id=UTILITIES_PLUGIN_ID,
+            version=version,
+            name="Web + Code Utilities",
+            description="Web search and sandboxed Python code execution tools gated by API keys.",
+            author="Vela",
+            capabilities=["tools", "env_requirements"],
+            permissions=[],
+            minAppVersion="1.0.0",
+            tools=tool_entries,
+            env_requirements=[EnvRequirement.model_validate(item) for item in UTILITIES_ENV_REQUIREMENTS],
         )
     )
 

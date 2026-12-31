@@ -1,0 +1,53 @@
+{
+  "id": "vela-utilities",
+  "version": "1.0.0",
+  "name": "Web + Code Utilities",
+  "description": "Web search and sandboxed Python code execution tools gated by API keys.",
+  "author": "Vela",
+  "capabilities": [
+    "tools",
+    "env_requirements"
+  ],
+  "permissions": [],
+  "minAppVersion": "1.0.0",
+  "agents": [],
+  "skills": [],
+  "tools": [
+    {
+      "name": "web_search",
+      "description": "Search the web for up-to-date information on a query.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsApiKey": true
+      }
+    },
+    {
+      "name": "run_python_code",
+      "description": "Executes Python in a sandboxed server environment.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "needsApiKey": true
+      }
+    }
+  ],
+  "oauth_scopes": [],
+  "agent": null,
+  "env_requirements": [
+    {
+      "key": "TAVILY_API_KEY",
+      "tool": "web_search",
+      "description": "Required for Tavily web search; falls back to DuckDuckGo when missing.",
+      "fallback": "duckduckgo",
+      "optional": true,
+      "settings_route": "/settings/cloud-providers"
+    },
+    {
+      "key": "E2B_API_KEY",
+      "tool": "run_python_code",
+      "description": "Required for E2B Python sandbox execution; falls back to mock output when missing.",
+      "fallback": "mock",
+      "optional": true,
+      "settings_route": "/settings/cloud-providers"
+    }
+  ]
+}

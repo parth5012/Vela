@@ -122,6 +122,28 @@ class InstallConfig(BaseModel):
         return values
 
 
+class EnvRequirement(BaseModel):
+    """Declarative environment variable requirement for a plugin tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(..., max_length=120)
+    tool: str = Field(..., max_length=120)
+    description: str = Field(default="", max_length=500)
+    fallback: str | None = Field(default=None, max_length=200)
+    optional: StrictBool = True
+    settings_route: str = Field(default="/settings/cloud-providers", max_length=200)
+
+    @field_validator("key", "tool")
+    @classmethod
+    def _require_non_empty_env_field(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            msg = "Env requirement key and tool must be non-empty"
+            raise ValueError(msg)
+        return stripped
+
+
 class PluginManifest(BaseModel):
     """Validated declarative plugin manifest for personas, skills, and tools."""
 
@@ -141,6 +163,7 @@ class PluginManifest(BaseModel):
     oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
     agent: AgentManifestEntry | None = None
     install_config: InstallConfig | None = None
+    env_requirements: list[EnvRequirement] = Field(default_factory=list, max_length=32)
 
     @field_validator("id", "version", "name")
     @classmethod
@@ -161,6 +184,8 @@ class PluginManifest(BaseModel):
         data: dict[str, Any] = handler(self)
         if data.get("install_config") is None:
             data.pop("install_config", None)
+        if not data.get("env_requirements"):
+            data.pop("env_requirements", None)
         return data
 
 
