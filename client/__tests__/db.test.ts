@@ -21,6 +21,9 @@ import db, {
   initializeDatabase,
   sanitizeMigrationSql,
   getSanitizedMigrations,
+  getLatestMigrationStamp,
+  isEmptySqliteDatabase,
+  tryBootstrapEmptyDatabase,
   _resetInitPromiseForTest,
 } from '../db/client';
 import migrations from '../db/migrations/migrations';
@@ -285,6 +288,179 @@ describe('migrations apply to a real SQLite database (#299)', () => {
 
     sqlite.prepare('DELETE FROM threads WHERE id = ?').run('t1');
     expect(sqlite.prepare('SELECT * FROM message_metrics').all()).toHaveLength(0);
+  });
+});
+
+describe('empty-database bootstrap (W17-1)', () => {
+  const DRIZZLE_TABLE_SQL =
+    'CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)';
+
+  function makeFakeRawDb(sqlite: any): any {
+    return {
+      execSync: (sql: string) => sqlite.exec(sql),
+      runSync: (sql: string, params?: unknown[]) => sqlite.prepare(sql).run(...((params ?? []) as [])),
+      getFirstSync: (sql: string) => sqlite.prepare(sql).get() ?? null,
+    };
+  }
+
+  function readBootstrapSql(): string {
+    const fs = require('fs');
+    const path = require('path');
+    return fs.readFileSync(path.join(__dirname, '../db/migrations/bootstrap.sql'), 'utf8');
+  }
+
+  function journalEntries(): { idx: number; when: number }[] {
+    return (migrations.journal as { entries: { idx: number; when: number }[] }).entries;
+  }
+
+  function schemaSnapshot(sqlite: any): unknown {
+    const objects = sqlite
+      .prepare('SELECT type, name, tbl_name FROM sqlite_master ORDER BY type, name')
+      .all();
+    const normalizeSql = (sql: unknown) =>
+      typeof sql === 'string' ? sql.replace(/`/g, '"').replace(/\s+/g, ' ').trim() : null;
+    const triggers = sqlite
+      .prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+      .all()
+      .map((row: any) => ({ name: row.name, tbl_name: row.tbl_name, sql: normalizeSql(row.sql) }));
+    const tables: Record<string, unknown> = {};
+    for (const obj of objects.filter((o: any) => o.type === 'table')) {
+      const table = obj.name as string;
+      tables[table] = {
+        cols: sqlite.prepare(`PRAGMA table_info("${table}")`).all(),
+        fk: sqlite
+          .prepare(`PRAGMA foreign_key_list("${table}")`)
+          .all()
+          .map((fk: any) => ({
+            table: fk.table,
+            from: fk.from,
+            to: fk.to,
+            on_update: fk.on_update,
+            on_delete: fk.on_delete,
+            match: fk.match,
+          })),
+        idx: sqlite
+          .prepare(`PRAGMA index_list("${table}")`)
+          .all()
+          .map((idx: any) => ({
+            name: idx.name,
+            unique: idx.unique,
+            origin: idx.origin,
+            partial: idx.partial,
+            xinfo: sqlite
+              .prepare(`PRAGMA index_xinfo("${idx.name}")`)
+              .all()
+              .map((x: any) => ({
+                seqno: x.seqno,
+                cid: x.cid,
+                name: x.name,
+                desc: x.desc,
+                coll: x.coll,
+                key: x.key,
+              })),
+          })),
+      };
+    }
+    return { objects, triggers, tables };
+  }
+
+  function migratedDatabase(): any {
+    const { DatabaseSync } = require('node:sqlite');
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('PRAGMA foreign_keys = ON');
+    applyMigrations(sqlite);
+    sqlite.exec(DRIZZLE_TABLE_SQL);
+    for (const entry of journalEntries()) {
+      sqlite.prepare('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)').run('', entry.when);
+    }
+    return sqlite;
+  }
+
+  function emptyDatabase(): any {
+    const { DatabaseSync } = require('node:sqlite');
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('PRAGMA foreign_keys = ON');
+    return sqlite;
+  }
+
+  it('derives the stamp from the highest journal idx and rejects malformed journals', () => {
+    const entries = journalEntries();
+    expect(getLatestMigrationStamp({ entries })).toBe(entries[entries.length - 1].when);
+    expect(getLatestMigrationStamp(null)).toBeNull();
+    expect(getLatestMigrationStamp({ entries: [] })).toBeNull();
+    expect(getLatestMigrationStamp({ entries: [{ idx: 0, when: 'now' }] })).toBeNull();
+    expect(getLatestMigrationStamp({ entries: [{ idx: -1, when: 1 }] })).toBeNull();
+  });
+
+  it('creates a schema identical to the fully migrated database, with the latest stamp', () => {
+    const migrated = migratedDatabase();
+    const bootstrappedDb = emptyDatabase();
+    const stamp = getLatestMigrationStamp(migrations.journal);
+
+    expect(tryBootstrapEmptyDatabase(makeFakeRawDb(bootstrappedDb), stamp, readBootstrapSql())).toBe(true);
+    expect(schemaSnapshot(bootstrappedDb)).toEqual(schemaSnapshot(migrated));
+
+    const bootStamps = bootstrappedDb.prepare('SELECT hash, created_at FROM "__drizzle_migrations"').all();
+    expect(bootStamps).toEqual([{ hash: '', created_at: stamp }]);
+    const migratedMax = migrated
+      .prepare('SELECT MAX(created_at) AS created_at FROM "__drizzle_migrations"')
+      .get() as { created_at: number };
+    expect(migratedMax.created_at).toBe(stamp);
+    expect(
+      migrated.prepare('SELECT COUNT(*) AS n FROM "__drizzle_migrations"').get()
+    ).toEqual({ n: journalEntries().length });
+  });
+
+  it('refuses to bootstrap a non-empty database and leaves its objects untouched', () => {
+    const sqlite = emptyDatabase();
+    sqlite.exec('CREATE TABLE user_data (id text PRIMARY KEY, note text)');
+    sqlite.prepare('INSERT INTO user_data VALUES (?, ?)').run('keep-me', 'precious');
+
+    expect(isEmptySqliteDatabase(makeFakeRawDb(sqlite))).toBe(false);
+    expect(
+      tryBootstrapEmptyDatabase(makeFakeRawDb(sqlite), getLatestMigrationStamp(migrations.journal), readBootstrapSql())
+    ).toBe(false);
+    expect(sqlite.prepare('SELECT * FROM user_data').all()).toEqual([{ id: 'keep-me', note: 'precious' }]);
+    expect(
+      sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'threads'").all()
+    ).toHaveLength(0);
+  });
+
+  it('refuses to bootstrap a partially migrated database', () => {
+    const sqlite = emptyDatabase();
+    applyMigrations(sqlite, { from: 0, to: 0 });
+    const before = schemaSnapshot(sqlite);
+
+    expect(
+      tryBootstrapEmptyDatabase(makeFakeRawDb(sqlite), getLatestMigrationStamp(migrations.journal), readBootstrapSql())
+    ).toBe(false);
+    expect(schemaSnapshot(sqlite)).toEqual(before);
+  });
+
+  it('rolls back to a still-empty database when bootstrap SQL fails, so incremental migrate can run', () => {
+    const sqlite = emptyDatabase();
+    const brokenSql = 'CREATE TABLE `threads` (id text);\nTHIS IS NOT SQL;';
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(tryBootstrapEmptyDatabase(makeFakeRawDb(sqlite), 123, brokenSql)).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+    expect(sqlite.prepare('SELECT name FROM sqlite_master').all()).toHaveLength(0);
+    expect(isEmptySqliteDatabase(makeFakeRawDb(sqlite))).toBe(true);
+  });
+
+  it('treats a failing emptiness probe as non-empty (fail-safe to incremental migrate)', () => {
+    const throwingDb = {
+      execSync: jest.fn(),
+      runSync: jest.fn(),
+      getFirstSync: jest.fn(() => {
+        throw new Error('probe unavailable');
+      }),
+    };
+    expect(isEmptySqliteDatabase(throwingDb)).toBe(false);
+    expect(tryBootstrapEmptyDatabase(throwingDb, 123, readBootstrapSql())).toBe(false);
+    expect(throwingDb.execSync).not.toHaveBeenCalledWith('BEGIN');
   });
 });
 

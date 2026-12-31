@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { openDatabaseSync } from 'expo-sqlite';
 import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
 import migrations from './migrations/migrations';
+import bootstrapSql from './migrations/bootstrap.sql';
 import * as schema from './schema';
 import {
   isE2E,
@@ -75,6 +76,85 @@ export function getSanitizedMigrations(rawMigrations: typeof migrations): typeof
   return result;
 }
 
+const EMPTY_DATABASE_PROBE_SQL =
+  "SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger', 'view') AND name NOT LIKE 'sqlite_%' LIMIT 1";
+const DRIZZLE_MIGRATIONS_TABLE_SQL =
+  'CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)';
+
+export function getLatestMigrationStamp(journal: unknown): number | null {
+  if (!journal || typeof journal !== 'object') return null;
+  const entries = (journal as { entries?: unknown }).entries;
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  let latestIdx = -1;
+  let latestWhen: number | null = null;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') return null;
+    const { idx, when } = entry as { idx?: unknown; when?: unknown };
+    if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0) return null;
+    if (typeof when !== 'number' || !Number.isSafeInteger(when) || when <= 0) return null;
+    if (idx > latestIdx) {
+      latestIdx = idx;
+      latestWhen = when;
+    }
+  }
+  return latestWhen;
+}
+
+export function isEmptySqliteDatabase(sqliteDb: any): boolean {
+  try {
+    if (!sqliteDb) return false;
+    if (typeof sqliteDb.getFirstSync === 'function') {
+      return sqliteDb.getFirstSync(EMPTY_DATABASE_PROBE_SQL) == null;
+    }
+    if (typeof sqliteDb.prepareSync === 'function') {
+      const stmt = sqliteDb.prepareSync(EMPTY_DATABASE_PROBE_SQL);
+      try {
+        return stmt.executeSync().getFirstSync() == null;
+      } finally {
+        if (typeof stmt.finalizeSync === 'function') stmt.finalizeSync();
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function tryBootstrapEmptyDatabase(
+  sqliteDb: any,
+  latestMigrationStamp: number | null,
+  bootstrapSqlText: string = bootstrapSql
+): boolean {
+  if (!sqliteDb || latestMigrationStamp == null) return false;
+  if (typeof sqliteDb.execSync !== 'function' || typeof sqliteDb.runSync !== 'function') return false;
+  if (typeof bootstrapSqlText !== 'string' || bootstrapSqlText.trim().length === 0) return false;
+  if (!isEmptySqliteDatabase(sqliteDb)) return false;
+  let inTransaction = false;
+  try {
+    sqliteDb.execSync('BEGIN');
+    inTransaction = true;
+    sqliteDb.execSync(bootstrapSqlText);
+    sqliteDb.execSync(DRIZZLE_MIGRATIONS_TABLE_SQL);
+    sqliteDb.runSync('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)', [
+      '',
+      latestMigrationStamp,
+    ]);
+    sqliteDb.execSync('COMMIT');
+    inTransaction = false;
+    return true;
+  } catch (error) {
+    if (inTransaction) {
+      try {
+        sqliteDb.execSync('ROLLBACK');
+      } catch (rollbackError) {
+        console.warn('[Database] Bootstrap rollback failed.', rollbackError);
+      }
+    }
+    console.warn('[Database] Empty-database bootstrap failed; falling back to incremental migrations.', error);
+    return false;
+  }
+}
+
 let initPromise: Promise<void> | null = null;
 
 export function _resetInitPromiseForTest(): void {
@@ -112,7 +192,13 @@ export function initializeDatabase(): Promise<void> {
     const startAt = nowMs();
     try {
       const sanitized = getSanitizedMigrations(migrations);
-      await migrate(dbInstance, sanitized);
+      const bootstrapped = tryBootstrapEmptyDatabase(
+        expoDbInstance,
+        getLatestMigrationStamp(sanitized.journal)
+      );
+      if (!bootstrapped) {
+        await migrate(dbInstance, sanitized);
+      }
       record(METRIC_NAMES.STORAGE_MIGRATION_DURATION_MS, Math.max(0, nowMs() - startAt));
       console.log('[Database] Migrations applied successfully.');
     } catch (error) {
