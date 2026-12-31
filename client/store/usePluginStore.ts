@@ -7,6 +7,8 @@ import { normalizeBaseUrl } from '../utils/url';
 import { readHasShizuku } from '../utils/shizukuReadiness';
 import {
   CHECKIN_PLUGIN_ID,
+  DEFAULT_CHECKIN_SETTINGS,
+  applyCheckinSettings,
   clearLocalCheckinSchedule,
   normalizeCheckinConfig,
   type CheckinSettings,
@@ -617,6 +619,13 @@ async function runInstallPersonaPlugin(
       busyPluginId: null,
       error: null,
     });
+    if (pluginId === CHECKIN_PLUGIN_ID) {
+      try {
+        await applyCheckinSettings(installedEntry.install_config ?? DEFAULT_CHECKIN_SETTINGS);
+      } catch (scheduleErr) {
+        console.warn('[usePluginStore] Failed to schedule check-in reminder on install:', scheduleErr);
+      }
+    }
   } catch (err) {
     mutationGeneration += 1;
     const message = err instanceof Error ? err.message : 'Failed to install plugin';
@@ -668,7 +677,11 @@ async function runUninstallPersonaPlugin(
       (localRecord ? parseInstalledManifestPayload(localRecord.manifest_json).agents.length > 0 : false);
     await removeInstalledPlugin(pluginId);
     if (pluginId === CHECKIN_PLUGIN_ID) {
-      await clearLocalCheckinSchedule();
+      try {
+        await clearLocalCheckinSchedule();
+      } catch (cleanupErr) {
+        console.warn('[usePluginStore] Failed to clear local check-in schedule on uninstall:', cleanupErr);
+      }
     }
     if (hasAgents || ownedAgentIds.length > 0) {
       await restoreAgentsAfterPluginUninstall(ownedAgentIds, protectedAgentIds);
@@ -689,6 +702,9 @@ async function runUninstallPersonaPlugin(
             installed: false,
             installed_version: null,
             skills: item.skills?.map((skill) => ({ ...skill, enabled: false })),
+            ...(pluginId === CHECKIN_PLUGIN_ID
+              ? { install_config: { ...DEFAULT_CHECKIN_SETTINGS, weekdays: [] } }
+              : { install_config: null }),
           }
         : item
     );

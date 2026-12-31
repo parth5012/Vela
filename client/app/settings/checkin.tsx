@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, Switch, ActivityIndicator, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -90,6 +90,10 @@ export default function CheckinSettingsScreen() {
   );
   const isPluginInstalled = Boolean(installedCheckin);
   const isPluginBusy = busyPluginId === CHECKIN_PLUGIN_ID;
+  const serverConfigKey = installedCheckin?.install_config
+    ? JSON.stringify(installedCheckin.install_config)
+    : null;
+  const isDirtyRef = useRef(false);
   const [settings, setSettings] = useState<CheckinSettings>({ ...DEFAULT_CHECKIN_SETTINGS });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -102,17 +106,17 @@ export default function CheckinSettingsScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    if (installedCheckin?.install_config) {
-      setSettings({
-        ...installedCheckin.install_config,
-        weekdays: [...installedCheckin.install_config.weekdays],
-      });
+    if (serverConfigKey) {
+      if (!isDirtyRef.current) {
+        const parsed = JSON.parse(serverConfigKey) as CheckinSettings;
+        setSettings({ ...parsed, weekdays: [...parsed.weekdays] });
+      }
       setLoading(false);
       return;
     }
     loadCheckinSettings()
       .then((loaded) => {
-        if (!cancelled) setSettings(loaded);
+        if (!cancelled && !isDirtyRef.current) setSettings(loaded);
       })
       .catch(() => {})
       .finally(() => {
@@ -121,10 +125,11 @@ export default function CheckinSettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [installedCheckin?.install_config]);
+  }, [serverConfigKey]);
 
   const toggleWeekday = useCallback((day: number) => {
     if (!isPluginInstalled) return;
+    isDirtyRef.current = true;
     setSettings((prev) => ({
       ...prev,
       weekdays: prev.weekdays.includes(day)
@@ -146,6 +151,7 @@ export default function CheckinSettingsScreen() {
         .getState()
         .installed.some((item) => item.plugin_id === CHECKIN_PLUGIN_ID && item.enabled);
       if (!stillInstalled) return;
+      isDirtyRef.current = false;
       await applyCheckinSettings(saved);
       Alert.alert('Saved', 'Your daily check-in reminder is scheduled.');
     } catch {
@@ -156,6 +162,7 @@ export default function CheckinSettingsScreen() {
   }, [isPluginBusy, isPluginInstalled, settings, updateInstallConfig]);
 
   const handleStopLegacyReminders = useCallback(async () => {
+    isDirtyRef.current = false;
     await clearLocalCheckinSchedule();
     setSettings({ ...DEFAULT_CHECKIN_SETTINGS });
     Alert.alert('Stopped', 'Local check-in reminders have been cleared.');
@@ -209,8 +216,8 @@ export default function CheckinSettingsScreen() {
       <Card style={styles.card}>
         <Text style={[styles.timePreview, { color: colors.text, fontSize: sizes.text + 10 }]}>{timeLabel}</Text>
         <View style={styles.stepperGroup}>
-          <Stepper disabled={!isPluginInstalled} label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => setSettings((p) => ({ ...p, hour }))} />
-          <Stepper disabled={!isPluginInstalled} label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => setSettings((p) => ({ ...p, minute }))} />
+          <Stepper disabled={!isPluginInstalled} label="Hour" value={settings.hour} display={String(settings.hour).padStart(2, '0')} min={0} max={23} onChange={(hour) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, hour })); }} />
+          <Stepper disabled={!isPluginInstalled} label="Minute" value={settings.minute} display={String(settings.minute).padStart(2, '0')} min={0} max={59} onChange={(minute) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, minute })); }} />
         </View>
       </Card>
 
@@ -257,7 +264,7 @@ export default function CheckinSettingsScreen() {
           <Switch
             disabled={!isPluginInstalled}
             value={settings.muted}
-            onValueChange={(muted) => setSettings((p) => ({ ...p, muted }))}
+            onValueChange={(muted) => { isDirtyRef.current = true; setSettings((p) => ({ ...p, muted })); }}
             accessibilityLabel="Mute check-in reminders"
           />
         </View>

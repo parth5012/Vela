@@ -165,6 +165,10 @@ describe('PLG-05 Daily Check-in plugin client contract', () => {
     expect((installedEntry as unknown as { install_config?: CheckinSettings }).install_config).toEqual(
       DEFAULT_CHECKIN_SETTINGS
     );
+    expect(mockNotifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem(CHECKIN_SETTINGS_KEY)).toBe(
+      JSON.stringify(DEFAULT_CHECKIN_SETTINGS)
+    );
   });
 
   it('uninstall clears local check-in schedule state without throwing', async () => {
