@@ -203,3 +203,7 @@ Known edge cases, gotchas, non-obvious behaviors discovered during work.
 
 ## 2026-12-29 — Shizuku Privileged Ops Plugin (Map #747)
 - **Async-only `StructuredTool` invocation in `/api/tools/invoke` (`backend/agent/main.py`)**: Calling `run_in_threadpool(ctx.run, t.invoke, invoke_args)` fails with `TypeError: StructuredTool does not support sync invocation.` on async-only LangChain `@tool` functions (including all 8 Shizuku tools). Checking `getattr(t, "func", None) is None and getattr(t, "coroutine", None) is not None` and awaiting `t.ainvoke(invoke_args)` fixes proxy execution cleanly without affecting sync tools.
+
+## 2026-12-30 — Check-in Plugin (Map #753)
+- **Omit null optional manifest fields via `@model_serializer(mode="wrap")` (`backend/plugins/manifest.py`)**: Adding `install_config: InstallConfig | None = None` to `PluginManifest` caused `model_dump()` and `model_dump_json()` to emit `"install_config": null`, breaking byte-for-byte parity tests against legacy bundled JSON snapshots. A `mode="wrap"` `@model_serializer` pops `install_config` whenever it is `None` for both dict and JSON serialization without regenerating unrelated snapshots.
+- **SQLite `isolated_db` omits Postgres-only `memory_vectors` (`backend/tests/test_checkin_plugin_blackbox.py`)**: `db/session.py` excludes `memory_vectors` from SQLite DDL because it uses pgvector. Blackbox tests verifying `MemoryVector` survival on uninstall must create `MemoryVector.__table__` explicitly on the SQLite test bind and flush FK parent `Conversation` rows first.

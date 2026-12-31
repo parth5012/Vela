@@ -168,7 +168,7 @@ Rows from `docs/e2e-coverage-backlog.md` that now have executable Playwright cov
 
 | Area | Spec Path | What is Asserted |
 |---|---|---|
-| Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Reminder hour/minute, weekday, and mute settings persist across a reload after Save. |
+| Daily check-in | `client/e2e/ui/specs/checkin.spec.ts` | A check-in submitted through the check-in API renders every detail field in Journal (date, win, carrying, note, summary pattern cards) and survives a page reopen via the backend merge. Settings disables editing until `vela-checkin` is installed; after install, reminder hour/minute, weekday, and mute persist in both `localStorage` and `GET /api/plugins/installed/vela-checkin/install-config` across reload, and uninstall removes `install-config` (404). |
 | Message share | `client/e2e/ui/specs/share-message.spec.ts` | Share on an assistant reply hands the exact full reply text (markdown included) to the web share sheet; user messages do not offer Share. |
 | Raw markdown view | `client/e2e/ui/specs/raw-markdown.spec.ts` | Show Raw Markdown replaces the rendered reply with its verbatim source, Show Rendered Markdown restores it, and the toggle only affects the message it was opened on. |
 ## E2E coverage swarm (2026-12-23): overlay, feed primitives, sync badges

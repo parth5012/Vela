@@ -101,7 +101,10 @@ test.describe('Daily check-in', () => {
     await expect(page.getByText('Felt steady after the walk.', { exact: true })).toBeVisible();
   });
 
-  test('reminder time, weekday, and mute persist after save and reopen', async ({ page }) => {
+  test('reminder time, weekday, and mute persist across install, config, reload, and uninstall', async ({
+    page,
+    request,
+  }) => {
     await page.goto(appUrl());
     await waitForControlHook(page);
 
@@ -110,6 +113,20 @@ test.describe('Daily check-in', () => {
 
     await goTo(page, '/settings/checkin');
     await expect(page.getByText('Daily Check-in').first()).toBeVisible();
+    await expect(page.getByText('Daily Check-in plugin is not installed')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save schedule' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    const installRes = await request.post(`${BACKEND_URL}/api/plugins/installed`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+      data: { plugin_id: 'vela-checkin' },
+    });
+    expect(installRes.ok(), await installRes.text()).toBe(true);
+
+    await page.reload();
+    await waitForControlHook(page);
     await expect(page.getByText('21:00')).toBeVisible();
 
     // 21:00 -> 23:00, then five minute steps -> 23:05.
@@ -136,6 +153,18 @@ test.describe('Daily check-in', () => {
       .poll(() => page.evaluate((key) => localStorage.getItem(key), CHECKIN_SETTINGS_KEY))
       .toContain('"muted":true');
 
+    const configRes = await request.get(
+      `${BACKEND_URL}/api/plugins/installed/vela-checkin/install-config`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } },
+    );
+    expect(configRes.ok(), await configRes.text()).toBe(true);
+    expect((await configRes.json()).install_config).toEqual({
+      hour: 23,
+      minute: 5,
+      weekdays: [2],
+      muted: true,
+    });
+
     await page.reload();
     await waitForControlHook(page);
 
@@ -143,5 +172,16 @@ test.describe('Daily check-in', () => {
     await expect(page.getByRole('switch', { name: 'Mute check-in reminders' })).toBeChecked();
     const stored = await page.evaluate((key) => localStorage.getItem(key), CHECKIN_SETTINGS_KEY);
     expect(stored).toContain('"weekdays":[2]');
+
+    const uninstallRes = await request.delete(
+      `${BACKEND_URL}/api/plugins/installed/vela-checkin`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } },
+    );
+    expect(uninstallRes.ok(), await uninstallRes.text()).toBe(true);
+    const afterUninstall = await request.get(
+      `${BACKEND_URL}/api/plugins/installed/vela-checkin/install-config`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } },
+    );
+    expect(afterUninstall.status()).toBe(404);
   });
 });
