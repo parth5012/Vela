@@ -19,11 +19,12 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
     await expect(page.getByText('Vela Personas Pack').first()).toBeVisible();
     await expect(page.getByText('Vela Skills Pack').first()).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-google-workspace')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-shizuku')).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-checkin')).toBeVisible();
     await expect(page.getByText('Installed (0)').first()).toBeVisible();
 
     await page.getByTestId('plugin-row-vela-personas').click();
@@ -59,7 +60,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
     await page.getByTestId('plugin-row-vela-skills').click();
     await expect(page.getByText(/Bundled Skills \(\d+\)/)).toBeVisible();
     await expect(page.getByTestId('skill-prompt-preview-BrainstormingSkill')).toContainText(
@@ -117,7 +118,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-oauth-badge-vela-google-workspace')).toContainText(
       'OAuth required'
     );
@@ -173,7 +174,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (4)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-shizuku-badge-vela-shizuku')).toContainText(
       'Shizuku required'
     );

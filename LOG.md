@@ -328,3 +328,19 @@ Each entry:
   - `npm run design:lint`: 0 errors (98 pre-existing warnings).
   - Pre-existing boilerplate sub-issues `#1099`–`#1106` (mojibake titles, mirroring `#1107`–`#1114` on `#735`) were left untouched.
   - `ocr review`: stalled locally against `openai/gpt-oss-20b` endpoint during PLG-03-02 diff; manual diff review performed cleanly across all tickets.
+
+## 2026-12-30 — Wayfinder Map #753: Check-in Plugin (PLG-05: #754–#758)
+- Status: `Review` (Single-PR mode on `t3/wf-753-checkin`, NOT merged).
+- Commits:
+  - PLG-05-01 (`#754`, `5a757b64`): Blackbox tests (`backend/tests/test_checkin_plugin_blackbox.py`, `backend/tests/fixtures/checkin_manifest.json`, `client/__tests__/pluginCheckin.test.ts`, `FakeCheckinSchedule`). Intentional RED verified.
+  - PLG-05-02 (`#755`, `0d6e776d`): `InstallConfig` schema on `PluginManifest`, exact 2-tool binding validation (`save_user_memory`, `send_status_message`), `build_checkin_bundle()`, and `backend/plugins/bundled_checkin.json`.
+  - PLG-05-03 (`#756`, `19cd98e4`): `SystemSetting` (`plugin.{plugin_id}.schedule`) schedule lifecycle in `backend/plugins/service.py`, `GET/PUT /api/plugins/installed/{plugin_id}/install-config` and optional `install_config` on `POST /api/plugins/installed`, `@model_serializer(mode="wrap")` omitting null `install_config`, uninstall removing only the plugin's own schedule key while preserving `MemoryVector`, `CheckIn`, and unrelated settings.
+  - PLG-05-04 (`#757`, `628320fb`): Client `normalizeCheckinConfig()` / `clearLocalCheckinSchedule()`, `usePluginStore` `install_config` + `updateInstallConfig()` + local cleanup on uninstall, and `client/app/settings/checkin.tsx` install-state gating + `PUT` writeback.
+  - PLG-05-05 (`#758`): Updated `client/e2e/ui/specs/plugins.spec.ts` (`Catalog (5)`, `plugin-row-vela-checkin`), `client/e2e/ui/specs/checkin.spec.ts` (disabled-when-uninstalled + install → config → reload → uninstall flow), `client/e2e/ui/COVERAGE.md`, `LEARNINGS.md`, `FACTORY_LEDGER.md`, `LOG.md`.
+- Verification:
+  - `backend/pytest`: 895/896 passed (82.38% cov); only pre-existing `test_no_comments.py` drift failed (0 new comments in our diff). PLG-05 + plugin + boundary + checkin suites: 88/88 passed.
+  - `backend/scripts-tests`: ok (1.0s). `backend/ruff` (diff-scoped): ok (0.2s). `corpus`: 14/14 passed (3.18s).
+  - `client/arch`: ok (0 violations, 371 modules, 1581 deps). `client/eslint`: ok. `client/design`: ok (0 errors, 222 pre-existing warnings). `client/tsc`: ok. `e2e-coverage`: ok (20/20).
+  - `client/jest`: 7/7 targeted plugin/check-in suites (43/43 tests) passed. Full run: 240/243 passed; pre-existing on `origin/main`: `permissionGate.test.ts`, `parse-memoization.test.tsx`, `standaloneSync.test.ts` (mock missing `isLocalDbAvailable`).
+  - Playwright E2E: `plugins.spec.ts` 4/4 passed, `settings-sweep.spec.ts` passed, `checkin.spec.ts` 2/2 passed on re-run after transient SQLite `database is locked` startup race.
+  - `ocr review`: timed out after 120s on local `freellmapi` (`openai/gpt-oss-20b`) during PLG-05-02; manual self-review completed across all tickets.
