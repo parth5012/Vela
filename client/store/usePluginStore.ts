@@ -72,6 +72,31 @@ export interface PluginGrantStatus {
   missing_scopes: string[];
 }
 
+export interface PluginEnvRequirement {
+  key: string;
+  tool: string;
+  description?: string;
+  fallback?: string | null;
+  optional?: boolean;
+  settings_route?: string;
+}
+
+export interface PluginToolEnvStatus {
+  available: boolean;
+  enabled: boolean;
+  missing_keys: string[];
+  required_keys: string[];
+  fallback_available: boolean;
+  fallback?: string | null;
+}
+
+export interface PluginEnvStatus {
+  all_satisfied: boolean;
+  missing_keys: string[];
+  satisfied_keys: string[];
+  tools: Record<string, PluginToolEnvStatus>;
+}
+
 export interface CatalogPlugin {
   id: string;
   version: string;
@@ -91,6 +116,8 @@ export interface CatalogPlugin {
   grant_status?: PluginGrantStatus | null;
   capability_status?: PluginCapabilityStatus | null;
   install_config?: CheckinSettings | null;
+  env_requirements?: PluginEnvRequirement[];
+  env_status?: PluginEnvStatus | null;
 }
 
 export interface InstalledPluginSummary {
@@ -256,6 +283,12 @@ function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
         ? (entry.capability_status as unknown as PluginCapabilityStatus)
         : null,
       install_config: normalizeCheckinConfig(entry.install_config),
+      env_requirements: Array.isArray(entry.env_requirements)
+        ? (entry.env_requirements as PluginEnvRequirement[])
+        : [],
+      env_status: isObjectRecord(entry.env_status)
+        ? (entry.env_status as unknown as PluginEnvStatus)
+        : null,
     });
   }
   return plugins;
