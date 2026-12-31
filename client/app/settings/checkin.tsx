@@ -11,6 +11,7 @@ import {
 } from '../../components/ui/settingsKit';
 import {
   CHECKIN_PLUGIN_ID,
+  clearLocalCheckinSchedule,
   loadCheckinSettings,
   applyCheckinSettings,
   DEFAULT_CHECKIN_SETTINGS,
@@ -81,12 +82,14 @@ export default function CheckinSettingsScreen() {
   const { colors, sizes, aurora } = useAurora();
   const installedPlugins = usePluginStore((s) => s.installed);
   const catalogPlugins = usePluginStore((s) => s.catalog);
+  const busyPluginId = usePluginStore((s) => s.busyPluginId);
   const loadCatalog = usePluginStore((s) => s.loadCatalog);
   const updateInstallConfig = usePluginStore((s) => s.updateInstallConfig);
   const installedCheckin = installedPlugins.find(
     (item) => item.plugin_id === CHECKIN_PLUGIN_ID && item.enabled
   );
   const isPluginInstalled = Boolean(installedCheckin);
+  const isPluginBusy = busyPluginId === CHECKIN_PLUGIN_ID;
   const [settings, setSettings] = useState<CheckinSettings>({ ...DEFAULT_CHECKIN_SETTINGS });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -98,6 +101,7 @@ export default function CheckinSettingsScreen() {
   }, [catalogPlugins.length, installedPlugins.length, loadCatalog]);
 
   useEffect(() => {
+    let cancelled = false;
     if (installedCheckin?.install_config) {
       setSettings({
         ...installedCheckin.install_config,
@@ -107,9 +111,16 @@ export default function CheckinSettingsScreen() {
       return;
     }
     loadCheckinSettings()
-      .then(setSettings)
+      .then((loaded) => {
+        if (!cancelled) setSettings(loaded);
+      })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [installedCheckin?.install_config]);
 
   const toggleWeekday = useCallback((day: number) => {
@@ -123,7 +134,7 @@ export default function CheckinSettingsScreen() {
   }, [isPluginInstalled]);
 
   const handleSave = useCallback(async () => {
-    if (!isPluginInstalled) return;
+    if (!isPluginInstalled || isPluginBusy) return;
     setSaving(true);
     try {
       const saved = await updateInstallConfig(CHECKIN_PLUGIN_ID, settings);
@@ -131,6 +142,10 @@ export default function CheckinSettingsScreen() {
         Alert.alert('Error', 'Could not save check-in schedule to the server.');
         return;
       }
+      const stillInstalled = usePluginStore
+        .getState()
+        .installed.some((item) => item.plugin_id === CHECKIN_PLUGIN_ID && item.enabled);
+      if (!stillInstalled) return;
       await applyCheckinSettings(saved);
       Alert.alert('Saved', 'Your daily check-in reminder is scheduled.');
     } catch {
@@ -138,7 +153,13 @@ export default function CheckinSettingsScreen() {
     } finally {
       setSaving(false);
     }
-  }, [isPluginInstalled, settings, updateInstallConfig]);
+  }, [isPluginBusy, isPluginInstalled, settings, updateInstallConfig]);
+
+  const handleStopLegacyReminders = useCallback(async () => {
+    await clearLocalCheckinSchedule();
+    setSettings({ ...DEFAULT_CHECKIN_SETTINGS });
+    Alert.alert('Stopped', 'Local check-in reminders have been cleared.');
+  }, []);
 
   if (loading) {
     return (
@@ -164,6 +185,23 @@ export default function CheckinSettingsScreen() {
             label="Open Plugins"
             onPress={() => router.push('/settings/plugins')}
           />
+          <Pressable
+            onPress={handleStopLegacyReminders}
+            accessibilityRole="button"
+            accessibilityLabel="Stop local reminders"
+            style={({ pressed }) => [
+              styles.stepBtn,
+              {
+                width: '100%',
+                borderColor: colors.glassBorder,
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.textMuted, fontSize: sizes.sub, fontWeight: '600' }}>
+              Stop local reminders
+            </Text>
+          </Pressable>
         </Card>
       )}
       <SectionTitle>Reminder time</SectionTitle>
@@ -229,7 +267,7 @@ export default function CheckinSettingsScreen() {
         label={saving ? 'Saving…' : 'Save schedule'}
         onPress={handleSave}
         loading={saving}
-        disabled={!isPluginInstalled || saving}
+        disabled={!isPluginInstalled || isPluginBusy || saving}
       />
     </AuroraScreen>
   );

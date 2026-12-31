@@ -839,6 +839,7 @@ async function runUpdateInstallConfig(
   pluginId: string,
   config: CheckinSettings
 ): Promise<CheckinSettings | null> {
+  if (get().busyPluginId || get().busySkillName) return null;
   const creds = getServerCredentials();
   if (!creds) {
     set({ error: 'Server connection required to update plugin config' });
@@ -855,8 +856,30 @@ async function runUpdateInstallConfig(
         body: JSON.stringify(config),
       }
     );
+    const currentInstalled = get().installed.find((item) => item.plugin_id === pluginId);
+    if (!currentInstalled || !currentInstalled.enabled) {
+      mutationGeneration += 1;
+      set({ busyPluginId: null });
+      return null;
+    }
     const saved =
       (isObjectRecord(raw) ? normalizeCheckinConfig(raw.install_config) : null) ?? config;
+    const localRows = await listInstalledPlugins();
+    const localRow = localRows.find((row) => row.plugin_id === pluginId);
+    if (localRow) {
+      let manifestPayload: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(localRow.manifest_json);
+        if (isObjectRecord(parsed)) manifestPayload = parsed;
+      } catch {
+        manifestPayload = {};
+      }
+      await upsertInstalledPlugin({
+        ...localRow,
+        manifest_json: JSON.stringify({ ...manifestPayload, install_config: saved }),
+        updated_at: new Date().toISOString(),
+      });
+    }
     const nextInstalled = get().installed.map((item) =>
       item.plugin_id === pluginId ? { ...item, install_config: saved } : item
     );
