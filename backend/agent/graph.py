@@ -247,10 +247,21 @@ def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
             allowed_tool_names.append("device_screenshot")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
+    from plugins.service import resolve_tool_env_availability
     from tools import tools_list
 
     if not has_shizuku:
         allowed_tool_names = [name for name in allowed_tool_names if name not in SHIZUKU_TOOL_SET]
+    env_availability = resolve_tool_env_availability()
+    allowed_tool_names = [
+        name
+        for name in allowed_tool_names
+        if (
+            (env_info := env_availability.get(name)) is None
+            or env_info["enabled"]
+            or env_info["fallback_available"]
+        )
+    ]
     allowed_tool_names = _filter_gworkspace_tools(allowed_tool_names, GWORKSPACE_TOOL_SCOPES)
     return [t for t in tools_list if t.name in allowed_tool_names]
 
