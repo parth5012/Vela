@@ -344,3 +344,20 @@ Each entry:
   - `client/jest`: 7/7 targeted plugin/check-in suites (43/43 tests) passed. Full run: 240/243 passed; pre-existing on `origin/main`: `permissionGate.test.ts`, `parse-memoization.test.tsx`, `standaloneSync.test.ts` (mock missing `isLocalDbAvailable`).
   - Playwright E2E: `plugins.spec.ts` 4/4 passed, `settings-sweep.spec.ts` passed, `checkin.spec.ts` 2/2 passed on re-run after transient SQLite `database is locked` startup race.
   - `ocr review`: timed out after 120s on local `freellmapi` (`openai/gpt-oss-20b`) during PLG-05-02; manual self-review completed across all tickets.
+
+## 2026-12-31 — Wayfinder Map #759: Web + Code Utilities Plugin (PLG-06: #760–#764)
+- Status: `Review` (Single-PR mode on `t3/wf-759-web-code`, NOT merged).
+- Commits:
+  - PLG-06-01 (`#760`, `2a585c01`): Blackbox tests (`backend/tests/fixtures/utilities_manifest.json`, `backend/tests/test_utilities_plugin_blackbox.py` with `FakeEnv`, `client/__tests__/pluginUtilities.test.ts`). Intentional RED verified (`ImportError` for `build_utilities_bundle`; client Jest 3/3 failed).
+  - PLG-06-02 (`#761`, `997caed4`): `EnvRequirement` schema on `PluginManifest` (empty `env_requirements` omitted via wrap serializer), `_validate_env_requirements()` helper, `build_utilities_bundle()`, and `backend/plugins/bundled_utilities.json` (`web_search`/`TAVILY_API_KEY`/`duckduckgo`, `run_python_code`/`E2B_API_KEY`/`mock`).
+  - PLG-06-03 (`#762`, `242354a2`): `resolve_env_requirements()`, mtime-cached `resolve_tool_env_availability()`, `env_status` on `GET /api/plugins`, `GET /api/plugins/{plugin_id}/env-status`, and fallback-preserving resolution inside `backend/agent/graph.py`.
+  - PLG-06-04 (`#763`, `3a940f59`): `needsApiKey: true` on `run_python_code` in `client/utils/toolRegistry.ts`, `env_requirements`/`env_status` normalization in `client/store/usePluginStore.ts`, `ApiKeyStatusBadge`, key chips, `/settings/cloud-providers` link, per-tool badges with fallback hint, and `toolRegistry.ts` description sourcing in `client/app/settings/plugins.tsx`.
+  - PLG-06-05 (`#764`): Updated `client/e2e/ui/specs/plugins.spec.ts` (`Catalog (6)`, `plugin-row-vela-utilities`, install → key badge → `/settings/cloud-providers` flow), `client/e2e/ui/COVERAGE.md`, `LEARNINGS.md`, `FACTORY_LEDGER.md`, `LOG.md`.
+- Verification:
+  - `backend/pytest`: 901/903 passed (82.55% cov vs 60% floor); only pre-existing `test_no_comments.py` drift (`admin/bootstrap.py`, `admin/render_api.py`, `agent/graph.py`; 0 new comments in our diff) and unrelated timing flake `test_pending_tasks.py::test_wait_for_client_event_no_approval_push_when_responded_early`. Plugin/boundary suites: 94/94 passed; tools/env/graph suites: 25/25 passed.
+  - `backend/scripts-tests`: ok (1.3s). `backend/ruff` (diff-scoped): ok (0.5s, 75 pre-existing findings ignored). `corpus`: ok (9.7s). `bugs`: ok (0.1s).
+  - `client/arch`: ok (0 violations, 371 modules, 1582 deps). `client/design`: ok (0 errors, 222 pre-existing warnings). `client/tsc`: ok. `e2e:coverage`: ok (20/20 specs).
+  - `client/eslint`: 1 pre-existing error in `client/app/settings/checkin.tsx:111` (0 errors in our files).
+  - `client/jest`: 8/8 targeted plugin/toolRegistry suites (47/47 tests) passed. Full run: 241/244 suites passed (2666/2671 tests); same 3 pre-existing failures on `origin/main` (`permissionGate.test.ts`, `standaloneSync.test.ts`, `parse-memoization.test.tsx`).
+  - Playwright E2E: `client/e2e/ui/specs/plugins.spec.ts` 5/5 passed (50.9s) against real FastAPI backend + Expo web client.
+  - `ocr review`: timed out after 90s on local `freellmapi` (`openai/gpt-oss-20b`) during PLG-06-02; manual self-review completed across all tickets (extracted `_validate_env_requirements()`, added mtime-keyed `lru_cache`).
