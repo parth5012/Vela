@@ -19,7 +19,7 @@ test.describe('Task Progress Surface', () => {
 
     await expect(page.getByText('No active task').first()).toBeVisible();
     await expect(page.getByText(/There is no task currently running/i).first()).toBeVisible();
-    await expect(page.getByText('Go to Tasks').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Go to Tasks' })).toBeVisible();
   });
 
   test('renders active execution states and task details from SQLite', async ({ page }) => {

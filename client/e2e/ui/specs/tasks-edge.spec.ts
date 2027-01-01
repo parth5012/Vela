@@ -25,13 +25,17 @@ test.describe('Tasks edge cases', () => {
       ],
       true,
     );
+
     await goTo(page, '/tasks');
-    await expect(page.getByText('Toggle me')).toBeVisible();
+    await expect(page.getByText('Task Scheduler').first()).toBeVisible();
+    await expect(page.getByText('Toggle me').first()).toBeVisible();
+    await expect.poll(async () => (await tasksState(page)).count).toBe(1);
+    await expect.poll(async () => (await tasksState(page)).tasks[0]?.status ?? null).toBe('active');
 
     await page.getByRole('switch').first().click();
 
     await expect
-      .poll(async () => (await tasksState(page)).tasks[0].status as string)
+      .poll(async () => (await tasksState(page)).tasks[0]?.status ?? null)
       .toBe('paused');
   });
 });
