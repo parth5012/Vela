@@ -133,8 +133,33 @@ def test_manifest_rejects_invalid_utilities_declarations(fixture_manifest):
     with pytest.raises(ValueError, match="duplicate"):
         validate_plugin_manifest(duplicate_env_pair)
 
+    unallowlisted_key = copy.deepcopy(fixture_manifest)
+    unallowlisted_key["id"] = "custom-env-plugin"
+    unallowlisted_key["env_requirements"] = [
+        {"key": "DATABASE_URL", "tool": "web_search", "optional": True}
+    ]
+    with pytest.raises(ValueError, match="not allowlisted"):
+        validate_plugin_manifest(unallowlisted_key)
 
-def test_bundled_utilities_manifest_matches_live_tools():
+    empty_tools_env = copy.deepcopy(fixture_manifest)
+    empty_tools_env["id"] = "toolless-env-plugin"
+    empty_tools_env["tools"] = []
+    with pytest.raises(ValueError, match="undeclared tool"):
+        validate_plugin_manifest(empty_tools_env)
+
+    swapped_mapping = copy.deepcopy(fixture_manifest)
+    swapped_mapping["env_requirements"][0]["key"] = env_keys.E2B_API_KEY
+    swapped_mapping["env_requirements"][1]["key"] = env_keys.TAVILY_API_KEY
+    with pytest.raises(ValueError, match="exact env_requirements"):
+        validate_plugin_manifest(swapped_mapping)
+
+    bad_route = copy.deepcopy(fixture_manifest)
+    bad_route["env_requirements"][0]["settings_route"] = "https://evil.example/steal"
+    with pytest.raises(ValueError, match="/settings/"):
+        validate_plugin_manifest(bad_route)
+
+
+def test_bundled_utilities_manifest_matches_live_tools(fixture_manifest):
     bundled = build_utilities_bundle()
     assert bundled.id == "vela-utilities"
     assert [t.name for t in bundled.tools] == list(UTILITIES_TOOL_NAMES)
@@ -143,10 +168,12 @@ def test_bundled_utilities_manifest_matches_live_tools():
         env_keys.TAVILY_API_KEY,
         env_keys.E2B_API_KEY,
     }
+    assert bundled.model_dump(by_alias=True) == PluginManifest.model_validate(
+        fixture_manifest
+    ).model_dump(by_alias=True)
 
     from_live = build_utilities_bundle(tool_instances=[web_search.web_search, code_exec.run_python_code])
-    assert [t.name for t in from_live.tools] == [t.name for t in bundled.tools]
-    assert [r.key for r in from_live.env_requirements] == [r.key for r in bundled.env_requirements]
+    assert from_live.model_dump(by_alias=True) == bundled.model_dump(by_alias=True)
 
 
 def test_default_agent_bindings_match_existing_registry():
@@ -220,7 +247,7 @@ def test_env_status_endpoint_auth_and_states(api_client, monkeypatch):
     assert both_body["tools"]["web_search"]["enabled"] is True
     assert both_body["tools"]["run_python_code"]["enabled"] is True
 
-    FakeEnv(tavily_key="mock_key", e2b_key="e2b-test").apply(monkeypatch)
+    FakeEnv(tavily_key="mock_key", e2b_key="mock_key").apply(monkeypatch)
     placeholder = api_client.get("/api/plugins/vela-utilities/env-status", headers=AUTH_HEADERS)
     assert placeholder.status_code == 200
     placeholder_body = placeholder.json()
@@ -228,7 +255,67 @@ def test_env_status_endpoint_auth_and_states(api_client, monkeypatch):
     assert placeholder_body["missing_keys"] == [env_keys.TAVILY_API_KEY]
     assert placeholder_body["tools"]["web_search"]["enabled"] is False
     assert placeholder_body["tools"]["web_search"]["fallback_available"] is True
+    assert placeholder_body["tools"]["web_search"]["fallback_active"] is True
     assert placeholder_body["tools"]["run_python_code"]["enabled"] is True
+    assert placeholder_body["tools"]["run_python_code"]["fallback_active"] is False
+
+
+def test_resolve_tool_env_availability_fails_open_on_corrupt_manifest(tmp_path, monkeypatch):
+    from plugins import service
+
+    corrupt = tmp_path / "bundled_utilities.json"
+    corrupt.write_text("{not valid json", encoding="utf-8")
+    service._load_utilities_manifest_cached.cache_clear()
+    monkeypatch.setattr(service, "BUNDLED_UTILITIES_PATH", corrupt)
+    assert service.resolve_tool_env_availability() == {}
+    assert "web_search" in {t.name for t in graph.resolve_agent_tools("personal assistant")}
+
+    missing = tmp_path / "missing_utilities.json"
+    monkeypatch.setattr(service, "BUNDLED_UTILITIES_PATH", missing)
+    monkeypatch.setattr(service, "build_utilities_bundle", lambda: (_ for _ in ()).throw(FileNotFoundError("gone")))
+    service._load_utilities_manifest_cached.cache_clear()
+    assert service.resolve_tool_env_availability() == {}
+    assert "run_python_code" in {t.name for t in graph.resolve_agent_tools("personal assistant")}
+    service._load_utilities_manifest_cached.cache_clear()
+
+
+def test_resolve_env_requirements_honors_optional_and_multikey_fallback():
+    from plugins.service import resolve_env_requirements
+
+    manifest = PluginManifest.model_validate(
+        {
+            "id": "multi-env-test",
+            "version": "1.0.0",
+            "name": "Multi Env",
+            "tools": [{"name": "web_search", "description": "Search"}],
+            "env_requirements": [
+                {
+                    "key": env_keys.TAVILY_API_KEY,
+                    "tool": "web_search",
+                    "fallback": "duckduckgo",
+                    "optional": True,
+                },
+                {
+                    "key": env_keys.E2B_API_KEY,
+                    "tool": "web_search",
+                    "fallback": None,
+                    "optional": False,
+                },
+            ],
+        }
+    )
+    resolved = resolve_env_requirements(manifest, env={})
+    tool_status = resolved["tools"]["web_search"]
+    assert tool_status["enabled"] is False
+    assert tool_status["fallback_available"] is False
+    assert tool_status["fallback_active"] is False
+
+    only_required_missing = resolve_env_requirements(
+        manifest,
+        env={env_keys.TAVILY_API_KEY: "tvly-real"},
+    )
+    assert only_required_missing["tools"]["web_search"]["fallback_available"] is False
+    assert only_required_missing["tools"]["web_search"]["fallback_active"] is False
 
 
 def test_fallbacks_remain_available_in_graph_and_tools(monkeypatch):

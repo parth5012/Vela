@@ -87,6 +87,7 @@ export interface PluginToolEnvStatus {
   missing_keys: string[];
   required_keys: string[];
   fallback_available: boolean;
+  fallback_active?: boolean;
   fallback?: string | null;
 }
 
