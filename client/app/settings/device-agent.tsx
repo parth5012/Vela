@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useConfigStore, DeviceAgentPermissions } from '../../store/useConfigStore';
 import { useDeviceSessionStore } from '../../store/useDeviceSessionStore';
+import { usePluginStore } from '../../store/usePluginStore';
 import { openSettings, canOpenSettingsAction } from '../../utils/permissionManager';
+import { TOOL_REGISTRY } from '../../utils/toolRegistry';
+import { classifyAction } from '../../utils/safetyManager';
 import {
   AuroraScreen,
   Card,
@@ -56,9 +59,21 @@ const OPTIONS = [
   { value: 'deny', label: 'Blocked' },
 ];
 
+const DEVICE_AGENT_PLUGIN_ID = 'vela-device-agent';
+
+const PLAIN_DEVICE_TOOLS = TOOL_REGISTRY.filter(
+  (tool) => tool.name.startsWith('device_') && !tool.needsShizuku
+);
+
 export default function DeviceAgentPermissionsScreen() {
   const permissions = useConfigStore((s) => s.deviceAgentPermissions);
   const setPermission = useConfigStore((s) => s.setDeviceAgentPermission);
+  const catalog = usePluginStore((s) => s.catalog);
+  const installedPlugins = usePluginStore((s) => s.installed);
+  const busyPluginId = usePluginStore((s) => s.busyPluginId);
+  const loadCatalog = usePluginStore((s) => s.loadCatalog);
+  const installPlugin = usePluginStore((s) => s.installPlugin);
+  const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
   const setAccessibilityModalVisible = useDeviceSessionStore((s) => s.setAccessibilityModalVisible);
   const setMirrorVisible = useDeviceSessionStore((s) => s.setMirrorVisible);
   const setHistoryVisible = useDeviceSessionStore((s) => s.setHistoryVisible);
@@ -72,6 +87,21 @@ export default function DeviceAgentPermissionsScreen() {
   const { colors, sizes } = useAurora();
   const router = useRouter();
   const hasOverlayNativeAction = canOpenSettingsAction();
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const pluginEntry = catalog.find((item) => item.id === DEVICE_AGENT_PLUGIN_ID);
+  const isPluginInstalled = Boolean(
+    pluginEntry?.installed ||
+      installedPlugins.some((item) => item.plugin_id === DEVICE_AGENT_PLUGIN_ID)
+  );
+  const isPluginBusy = busyPluginId === DEVICE_AGENT_PLUGIN_ID;
+  const pluginTier =
+    pluginEntry?.permission_status?.permission_tier ??
+    pluginEntry?.permission_tier ??
+    'low';
 
   const renderSection = (title: string, subtitle: string, items: PermissionItem[]) => {
     return (
@@ -109,6 +139,85 @@ export default function DeviceAgentPermissionsScreen() {
       title="Device Agent Permissions"
       subtitle="Configure how Vela acts on your phone automatically, prompts for authorization, or stands blocked."
     >
+      {/* Device Agent Plugin Status */}
+      <View testID="device-agent-plugin-card">
+        <Card style={styles.card}>
+          <View style={styles.pluginHeaderRow}>
+            <Label>Device Agent Plugin</Label>
+            <View style={styles.badgeRow}>
+              <View
+                testID="device-agent-plugin-tier-badge"
+                style={[styles.badge, { borderColor: colors.glassBorder, backgroundColor: colors.glass }]}
+              >
+                <Text style={[styles.badgeText, { color: colors.text, fontSize: sizes.sub - 2 }]}>
+                  Tier: {pluginTier}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.badge,
+                  {
+                    borderColor: isPluginInstalled ? '#10b981' : colors.glassBorder,
+                    backgroundColor: isPluginInstalled ? 'rgba(16, 185, 129, 0.14)' : colors.glass,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: isPluginInstalled ? '#10b981' : colors.textMuted, fontSize: sizes.sub - 2 },
+                  ]}
+                >
+                  {isPluginInstalled ? 'Installed' : 'Not installed'}
+                </Text>
+              </View>
+            </View>
+          </View>
+          <Text style={[styles.description, { color: colors.textMuted, fontSize: sizes.sub }]}>
+            Declarative bundle for non-Shizuku device automation tools routed through core pending_tasks. Privileged Shizuku tools remain linked under Shizuku Setup (PLG-04).
+          </Text>
+          <Pressable
+            testID="device-agent-plugin-action"
+            disabled={isPluginBusy}
+            accessibilityState={{ disabled: isPluginBusy }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isPluginInstalled ? 'Uninstall Device Agent plugin' : 'Install Device Agent plugin'
+            }
+            onPress={() => {
+              if (isPluginInstalled) {
+                void uninstallPlugin(DEVICE_AGENT_PLUGIN_ID);
+              } else {
+                void installPlugin(DEVICE_AGENT_PLUGIN_ID);
+              }
+            }}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              {
+                borderColor: isPluginInstalled ? '#f43f5e' : '#3b82f6',
+                backgroundColor: isPluginInstalled
+                  ? 'rgba(244, 63, 94, 0.12)'
+                  : 'rgba(59, 130, 246, 0.14)',
+                opacity: pressed || isPluginBusy ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.actionBtnText,
+                { color: isPluginInstalled ? '#f43f5e' : colors.text, fontSize: sizes.sub },
+              ]}
+            >
+              {isPluginBusy
+                ? 'Updating...'
+                : isPluginInstalled
+                ? 'Uninstall Plugin'
+                : 'Install Plugin'}
+            </Text>
+          </Pressable>
+        </Card>
+      </View>
+
       {/* Safety, Onboarding & Diagnostics */}
       <View style={styles.section}>
         <Text style={[styles.sectionTitle, { color: colors.text, fontSize: sizes.sub + 2 }]}>
@@ -245,6 +354,46 @@ export default function DeviceAgentPermissionsScreen() {
       {renderSection('Low Risk Actions', 'Actions allowed to run with minimal intervention by default.', LOW_RISK_ACTIONS)}
       {renderSection('Medium Risk Actions', 'Actions generally requiring confirm prompts by default.', MEDIUM_RISK_ACTIONS)}
       {renderSection('High Risk Actions', 'Actions completely blocked by default for system security.', HIGH_RISK_ACTIONS)}
+
+      {/* Plain Device Automation Tool Cards (16 entries from toolRegistry.ts) */}
+      <View style={styles.section}>
+        <Text style={[styles.sectionTitle, { color: colors.text, fontSize: sizes.sub + 2 }]}>
+          Device Automation Tools ({PLAIN_DEVICE_TOOLS.length})
+        </Text>
+        <Text style={[styles.sectionSubtitle, { color: colors.textMuted, fontSize: sizes.sub - 1 }]}>
+          Non-Shizuku device() capabilities sourced from toolRegistry.ts. Privileged Shizuku tools remain linked to Shizuku Setup.
+        </Text>
+        {PLAIN_DEVICE_TOOLS.map((tool) => {
+          const category = classifyAction(tool.name);
+          const policy = permissions[category] || 'auto';
+          const modes: string[] = [];
+          if (tool.availableInLocal) modes.push('local');
+          if (tool.availableInCloud) modes.push('cloud');
+          return (
+            <View key={tool.name} testID={`device-tool-card-${tool.name}`}>
+              <Card style={styles.card}>
+                <View style={styles.pluginHeaderRow}>
+                  <Label>{tool.name}</Label>
+                  <View
+                    testID={`device-tool-badge-${tool.name}`}
+                    style={[
+                      styles.badge,
+                      { borderColor: colors.glassBorder, backgroundColor: colors.glass },
+                    ]}
+                  >
+                    <Text style={[styles.badgeText, { color: colors.textMuted, fontSize: sizes.sub - 2 }]}>
+                      {modes.join(' + ')} · {policy}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[styles.description, { color: colors.textMuted, fontSize: sizes.sub }]}>
+                  {tool.description}
+                </Text>
+              </Card>
+            </View>
+          );
+        })}
+      </View>
 
       {/* Sideload & Restricted Settings Guidance */}
       <View style={styles.section}>
@@ -387,5 +536,26 @@ const styles = StyleSheet.create({
   },
   guidanceText: {
     lineHeight: 18,
+  },
+  pluginHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  badge: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  badgeText: {
+    fontWeight: '600',
   },
 });
