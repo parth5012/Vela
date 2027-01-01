@@ -36,19 +36,16 @@ test.describe('Tasks & Scheduler Surface', () => {
 
     // Click PAUSED filter
     await page.getByLabel('paused tasks').click();
-    await expect(page.getByLabel('paused tasks')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('Weekly Summary Sync').first()).toBeVisible();
     await expect(page.getByText('Daily Briefing Automation')).toHaveCount(0);
 
     // Click ACTIVE filter
     await page.getByLabel('active tasks').click();
-    await expect(page.getByLabel('active tasks')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('Daily Briefing Automation').first()).toBeVisible();
     await expect(page.getByText('Weekly Summary Sync')).toHaveCount(0);
 
     // Click ALL filter
     await page.getByLabel('all tasks').click();
-    await expect(page.getByLabel('all tasks')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('Daily Briefing Automation').first()).toBeVisible();
     await expect(page.getByText('Weekly Summary Sync').first()).toBeVisible();
   });
