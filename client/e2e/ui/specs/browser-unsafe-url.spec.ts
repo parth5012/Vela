@@ -14,11 +14,14 @@ test.describe('Browser URL hardening', () => {
     await waitForControlHook(page);
     await goTo(page, '/browser');
 
-    await page.getByPlaceholder('Enter URL...').fill('javascript:alert(1)');
-    await page.getByText('Go', { exact: true }).click();
+    const urlInput = page.getByPlaceholder('Enter URL...');
+    await urlInput.fill('javascript:alert(1)');
+    await page.getByLabel('Go', { exact: true }).click();
 
-    await expect
-      .poll(async () => (await browserState(page)).url as string)
-      .not.toMatch(/^javascript:/i);
+    // Go must have been processed: input is normalized, never kept as a javascript: scheme.
+    await expect(urlInput).toHaveValue('https://javascript:alert(1)');
+    const state = await browserState(page);
+    expect(state.url).toBe('https://javascript:alert(1)');
+    expect(state.url).not.toMatch(/^javascript:/i);
   });
 });
