@@ -3,7 +3,7 @@
  * render and react.
  */
 import { test, expect } from '@playwright/test';
-import { goTo, waitForControlHook, resetWorld } from '../e2e';
+import { goTo, notificationState, waitForControlHook, resetWorld } from '../e2e';
 
 test.describe('Notification settings', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -22,11 +22,22 @@ test.describe('Notification settings', () => {
     await page.getByLabel('Toggle quiet hours').click();
     await expect(page.getByText('Start Time')).toBeVisible();
     await expect(page.getByText('End Time')).toBeVisible();
+    await expect
+      .poll(async () => (await notificationState(page)).quietHours.enabled)
+      .toBe(true);
 
-    const channelSwitch = page.getByRole('switch').nth(1);
+    // Target a named channel switch (stable label) instead of positional nth().
+    const channelSwitch = page.getByLabel('Toggle Task Updates');
     await expect(channelSwitch).toBeVisible();
-    const before = await channelSwitch.getAttribute('aria-checked');
+    const beforeState = await notificationState(page);
+    const beforeEnabled = beforeState.channels.task_completion;
+    expect(typeof beforeEnabled).toBe('boolean');
+
     await channelSwitch.click();
-    await expect(channelSwitch).not.toHaveAttribute('aria-checked', before ?? '');
+
+    await expect
+      .poll(async () => (await notificationState(page)).channels.task_completion)
+      .toBe(!beforeEnabled);
+    await expect(channelSwitch).toHaveAttribute('aria-checked', String(!beforeEnabled));
   });
 });
