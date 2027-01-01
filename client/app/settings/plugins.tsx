@@ -443,19 +443,24 @@ function PluginDetailCard({
             })}
           </View>
           {needsApiKeyConfig ? (
-            <Pressable
-              testID={`plugin-apikey-settings-${plugin.id}`}
-              accessibilityRole="link"
-              onPress={onOpenCloudProviders}
-              style={[
-                styles.connectLink,
-                { borderColor: aurora.acc1, backgroundColor: colors.card },
-              ]}
-            >
-              <Text style={{ color: aurora.acc1, fontSize: sizes.sub, fontWeight: '600' }}>
-                Configure API keys in Settings →
+            <>
+              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginBottom: 8 }}>
+                {`Set ${Array.from(missingEnvKeys).join(', ')} in your Vela backend server environment (.env or host env vars) and restart the server. Fallback modes remain active until configured.`}
               </Text>
-            </Pressable>
+              <Pressable
+                testID={`plugin-apikey-settings-${plugin.id}`}
+                accessibilityRole="link"
+                onPress={onOpenCloudProviders}
+                style={[
+                  styles.connectLink,
+                  { borderColor: aurora.acc1, backgroundColor: colors.card },
+                ]}
+              >
+                <Text style={{ color: aurora.acc1, fontSize: sizes.sub, fontWeight: '600' }}>
+                  Configure API keys in Settings →
+                </Text>
+              </Pressable>
+            </>
           ) : null}
         </>
       ) : null}

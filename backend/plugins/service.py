@@ -77,6 +77,9 @@ def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any
     }
 
 
+_SYNTHETIC_ENV_PLACEHOLDERS = frozenset({"mock_key"})
+
+
 def resolve_env_requirements(
     manifest: PluginManifest,
     env: Mapping[str, str] | None = None,
@@ -90,7 +93,8 @@ def resolve_env_requirements(
 
     for req in manifest.env_requirements:
         raw_value = env.get(req.key, "") if env is not None else config.get(req.key, "")
-        present = bool(str(raw_value or "").strip())
+        cleaned = str(raw_value or "").strip()
+        present = bool(cleaned) and cleaned not in _SYNTHETIC_ENV_PLACEHOLDERS
         if present:
             if req.key not in seen_satisfied:
                 satisfied_keys.append(req.key)
