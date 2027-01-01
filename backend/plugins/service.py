@@ -51,7 +51,7 @@ from plugins.store import (
     PluginStoreUnavailableError,
     PluginVerificationError,
 )
-from utils import config
+from utils import config, env_keys
 from utils.auth_gate import resolve_oauth_grant_status
 from utils.logger import StructuredLogger
 
@@ -77,7 +77,9 @@ def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any
     }
 
 
-_SYNTHETIC_ENV_PLACEHOLDERS = frozenset({"mock_key"})
+_SYNTHETIC_ENV_PLACEHOLDERS: dict[str, frozenset[str]] = {
+    env_keys.TAVILY_API_KEY: frozenset({"mock_key"}),
+}
 
 
 def resolve_env_requirements(
@@ -94,7 +96,8 @@ def resolve_env_requirements(
     for req in manifest.env_requirements:
         raw_value = env.get(req.key, "") if env is not None else config.get(req.key, "")
         cleaned = str(raw_value or "").strip()
-        present = bool(cleaned) and cleaned not in _SYNTHETIC_ENV_PLACEHOLDERS
+        placeholders = _SYNTHETIC_ENV_PLACEHOLDERS.get(req.key, frozenset())
+        present = bool(cleaned) and cleaned not in placeholders
         if present:
             if req.key not in seen_satisfied:
                 satisfied_keys.append(req.key)
@@ -108,14 +111,19 @@ def resolve_env_requirements(
     for tool_name, items in grouped.items():
         tool_missing = [req.key for req, present in items if not present]
         tool_required = [req.key for req, _present in items]
-        fallbacks = [req.fallback for req, _present in items if req.fallback]
+        fallbacks = [req.fallback for req, _present in items if req.optional and req.fallback]
         available = not tool_missing
+        relevant_items = items if available else [(req, present) for req, present in items if not present]
+        fallback_available = bool(relevant_items) and all(
+            req.optional and bool(req.fallback) for req, _present in relevant_items
+        )
         tools[tool_name] = {
             "available": available,
             "enabled": available,
             "missing_keys": tool_missing,
             "required_keys": tool_required,
-            "fallback_available": bool(fallbacks),
+            "fallback_available": fallback_available,
+            "fallback_active": (not available) and fallback_available,
             "fallback": fallbacks[0] if fallbacks else None,
         }
 
@@ -142,11 +150,18 @@ def resolve_tool_env_availability(
     env: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return resolved env availability keyed by tool name for bundled utility tools."""
-    manifest = _load_utilities_manifest_cached(
-        str(BUNDLED_UTILITIES_PATH),
-        _file_mtime_ns(BUNDLED_UTILITIES_PATH),
-    )
-    return resolve_env_requirements(manifest, env=env)["tools"]
+    try:
+        manifest = _load_utilities_manifest_cached(
+            str(BUNDLED_UTILITIES_PATH),
+            _file_mtime_ns(BUNDLED_UTILITIES_PATH),
+        )
+        return resolve_env_requirements(manifest, env=env)["tools"]
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning(
+            "Unable to resolve utility tool env availability; failing open",
+            error=str(exc),
+        )
+        return {}
 
 
 def manifest_requires_shizuku(manifest: PluginManifest) -> bool:

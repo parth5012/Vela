@@ -205,6 +205,7 @@ describe('PLG-06 Web + Code Utilities plugin client contract', () => {
 
     const webBadge = tree!.root.findByProps({ testID: 'tool-apikey-badge-web_search' });
     expect(collectText(webBadge)).toMatch(/key required/i);
+    expect(collectText(webBadge)).toMatch(/fallback: duckduckgo/i);
 
     const codeBadge = tree!.root.findByProps({ testID: 'tool-apikey-badge-run_python_code' });
     expect(collectText(codeBadge)).toMatch(/key ready/i);
@@ -212,6 +213,7 @@ describe('PLG-06 Web + Code Utilities plugin client contract', () => {
     const fullText = collectText(tree!.root);
     expect(fullText).toContain(getTool('web_search')!.description);
     expect(fullText).toContain(getTool('run_python_code')!.description);
+    expect(fullText).toContain('TAVILY_API_KEY in your Vela backend server environment');
     expect(fullText).not.toContain('backend web search placeholder');
     expect(fullText).not.toContain('backend code exec placeholder');
 

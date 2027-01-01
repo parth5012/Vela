@@ -257,6 +257,8 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
 
     if (!envBody.all_satisfied) {
       await expect(page.getByTestId('plugin-apikey-settings-vela-utilities')).toBeVisible();
+      await page.getByText('Uninstall Plugin', { exact: true }).click();
+      await expect(page.getByText('Installed (0)').first()).toBeVisible();
       await page.getByTestId('plugin-apikey-settings-vela-utilities').click();
       await expect(page).toHaveURL(/\/settings\/cloud-providers/);
     } else {

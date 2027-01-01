@@ -64,7 +64,19 @@ function isToolKeyReady(toolName: string, plugin: CatalogPlugin): boolean {
   if (toolStatus != null) {
     return Boolean(toolStatus.enabled);
   }
-  return Boolean(plugin.env_status?.all_satisfied);
+  return false;
+}
+
+function resolveEnvSettingsRoute(plugin: CatalogPlugin): '/settings/cloud-providers' | string {
+  const missingSet = new Set(plugin.env_status?.missing_keys ?? []);
+  const reqs = getEnvRequirements(plugin);
+  const candidate =
+    reqs.find((req) => missingSet.has(req.key) && req.settings_route)?.settings_route ??
+    reqs.find((req) => req.settings_route)?.settings_route;
+  if (candidate && candidate.startsWith('/settings/')) {
+    return candidate;
+  }
+  return '/settings/cloud-providers';
 }
 
 function formatScopeLabel(scope: string): string {
@@ -283,7 +295,7 @@ function PluginDetailCard({
   onToggleSkill,
   onOpenConnection,
   onOpenShizuku,
-  onOpenCloudProviders,
+  onOpenEnvSettings,
 }: {
   plugin: CatalogPlugin;
   loading: boolean;
@@ -295,7 +307,7 @@ function PluginDetailCard({
   onToggleSkill: (skillName: string, enabled: boolean) => void;
   onOpenConnection: () => void;
   onOpenShizuku: () => void;
-  onOpenCloudProviders: () => void;
+  onOpenEnvSettings: (route: string) => void;
 }) {
   const { colors, sizes, aurora } = useAurora();
   const actionLabel = plugin.installed ? 'Uninstall Plugin' : 'Install Plugin';
@@ -306,8 +318,13 @@ function PluginDetailCard({
   const tools = plugin.tools ?? [];
   const oauthScopes = plugin.oauth_scopes ?? [];
   const envRequirements = getEnvRequirements(plugin);
-  const missingEnvKeys = new Set(plugin.env_status?.missing_keys ?? envRequirements.map((r) => r.key));
+  const uniqueEnvKeys = Array.from(new Set(envRequirements.map((r) => r.key)));
+  const missingEnvKeys = new Set(plugin.env_status?.missing_keys ?? uniqueEnvKeys);
   const needsApiKeyConfig = pluginHasApiKeyRequirements(plugin) && pluginHasMissingApiKey(plugin);
+  const missingHasFallback = envRequirements.some(
+    (req) => missingEnvKeys.has(req.key) && Boolean(req.fallback)
+  );
+  const envSettingsRoute = resolveEnvSettingsRoute(plugin);
   const bundledAgents = getBundleAgents(plugin);
   const missingScopes = new Set(plugin.grant_status?.missing_scopes ?? oauthScopes);
   const needsOAuthGrant = oauthScopes.length > 0 && !plugin.grant_status?.granted;
@@ -411,46 +428,52 @@ function PluginDetailCard({
         </>
       ) : null}
 
-      {envRequirements.length > 0 ? (
+      {uniqueEnvKeys.length > 0 || needsApiKeyConfig ? (
         <>
-          <Label>{`Required API Keys (${envRequirements.length})`}</Label>
-          <View style={styles.scopeChipRow}>
-            {envRequirements.map((req) => {
-              const isMissing = missingEnvKeys.has(req.key);
-              return (
-                <View
-                  key={`${req.key}-${req.tool}`}
-                  testID={`env-key-chip-${req.key}`}
-                  style={[
-                    styles.agentBadge,
-                    {
-                      borderColor: isMissing ? colors.glassBorder : aurora.acc1,
-                      backgroundColor: isMissing ? colors.glass : aurora.acc1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: isMissing ? colors.text : aurora.onAccent,
-                      fontSize: sizes.sub - 2,
-                      fontWeight: '600',
-                    }}
-                  >
-                    {req.key}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
+          {uniqueEnvKeys.length > 0 ? (
+            <>
+              <Label>{`Required API Keys (${uniqueEnvKeys.length})`}</Label>
+              <View style={styles.scopeChipRow}>
+                {uniqueEnvKeys.map((keyName) => {
+                  const isMissing = missingEnvKeys.has(keyName);
+                  return (
+                    <View
+                      key={keyName}
+                      testID={`env-key-chip-${keyName}`}
+                      style={[
+                        styles.agentBadge,
+                        {
+                          borderColor: isMissing ? colors.glassBorder : aurora.acc1,
+                          backgroundColor: isMissing ? colors.glass : aurora.acc1,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: isMissing ? colors.text : aurora.onAccent,
+                          fontSize: sizes.sub - 2,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {keyName}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
           {needsApiKeyConfig ? (
             <>
               <Text style={{ color: colors.textMuted, fontSize: sizes.sub, marginBottom: 8 }}>
-                {`Set ${Array.from(missingEnvKeys).join(', ')} in your Vela backend server environment (.env or host env vars) and restart the server. Fallback modes remain active until configured.`}
+                {missingEnvKeys.size > 0
+                  ? `Set ${Array.from(missingEnvKeys).join(', ')} in your Vela backend server environment (.env or host env vars) and restart the server.${missingHasFallback ? ' Fallback modes remain active until configured.' : ''}`
+                  : 'Configure the required API key(s) in your Vela backend server environment (.env or host env vars) and restart the server.'}
               </Text>
               <Pressable
                 testID={`plugin-apikey-settings-${plugin.id}`}
                 accessibilityRole="link"
-                onPress={onOpenCloudProviders}
+                onPress={() => onOpenEnvSettings(envSettingsRoute)}
                 style={[
                   styles.connectLink,
                   { borderColor: aurora.acc1, backgroundColor: colors.card },
@@ -472,7 +495,9 @@ function PluginDetailCard({
             const description = getTool(tool.name)?.description || tool.description;
             const requiresKey = toolRequiresApiKey(tool, plugin);
             const keyReady = isToolKeyReady(tool.name, plugin);
-            const fallback = plugin.env_status?.tools?.[tool.name]?.fallback;
+            const fallback =
+              plugin.env_status?.tools?.[tool.name]?.fallback ??
+              envRequirements.find((r) => r.tool === tool.name)?.fallback;
             return (
               <View
                 key={tool.name}
@@ -917,7 +942,7 @@ export default function PluginsScreen() {
           onToggleSkill={(name, enabled) => void toggleSkill(name, enabled).catch(() => undefined)}
           onOpenConnection={() => router.push('/settings/connection')}
           onOpenShizuku={() => router.push('/settings/shizuku')}
-          onOpenCloudProviders={() => router.push('/settings/cloud-providers')}
+          onOpenEnvSettings={(route) => router.push(route as '/settings/cloud-providers')}
         />
       ) : null}
 

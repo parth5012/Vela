@@ -51,6 +51,12 @@ UTILITIES_ENV_REQUIREMENTS: tuple[dict[str, Any], ...] = (
         "settings_route": "/settings/cloud-providers",
     },
 )
+ALLOWED_PLUGIN_ENV_KEYS: frozenset[str] = frozenset(
+    {env_keys.TAVILY_API_KEY, env_keys.E2B_API_KEY}
+)
+_EXPECTED_UTILITIES_ENV_TUPLES: frozenset[tuple[str, str, str | None]] = frozenset(
+    (item["tool"], item["key"], item["fallback"]) for item in UTILITIES_ENV_REQUIREMENTS
+)
 
 CHECKIN_PLUGIN_ID = "vela-checkin"
 CHECKIN_AGENT_ID = "check-in"
@@ -213,6 +219,18 @@ def _validate_env_requirements(
 ) -> None:
     seen_env_pairs: set[tuple[str, str]] = set()
     for req in manifest.env_requirements:
+        if req.key not in ALLOWED_PLUGIN_ENV_KEYS:
+            msg = (
+                f"Env requirement key '{req.key}' is not allowlisted "
+                f"in plugin '{manifest.id}'"
+            )
+            raise ValueError(msg)
+        if not req.settings_route.startswith("/settings/"):
+            msg = (
+                f"Env requirement settings_route '{req.settings_route}' must start with "
+                f"'/settings/' in plugin '{manifest.id}'"
+            )
+            raise ValueError(msg)
         pair = (req.key, req.tool)
         if pair in seen_env_pairs:
             msg = (
@@ -222,7 +240,7 @@ def _validate_env_requirements(
             raise ValueError(msg)
         seen_env_pairs.add(pair)
         _validate_tool_name(req.tool, allowed_tools, f"plugin '{manifest.id}' env_requirements")
-        if seen_tool_names and req.tool not in seen_tool_names:
+        if req.tool not in seen_tool_names:
             msg = (
                 f"Env requirement '{req.key}' references undeclared tool '{req.tool}' "
                 f"in plugin '{manifest.id}'"
@@ -240,11 +258,11 @@ def _validate_env_requirements(
         if tool.capabilities.get("needsApiKey") is not True:
             msg = f"Utility tool '{tool.name}' must declare capabilities.needsApiKey=true"
             raise ValueError(msg)
-    declared_env_tools = {req.tool for req in manifest.env_requirements}
-    if declared_env_tools != UTILITIES_TOOL_SET:
+    actual_tuples = {(req.tool, req.key, req.fallback) for req in manifest.env_requirements}
+    if actual_tuples != _EXPECTED_UTILITIES_ENV_TUPLES:
         msg = (
-            f"Plugin '{UTILITIES_PLUGIN_ID}' must declare env_requirements for "
-            f"{sorted(UTILITIES_TOOL_SET)} (got {sorted(declared_env_tools)})"
+            f"Plugin '{UTILITIES_PLUGIN_ID}' must declare exact env_requirements "
+            f"{sorted(_EXPECTED_UTILITIES_ENV_TUPLES)} (got {sorted(actual_tuples)})"
         )
         raise ValueError(msg)
 
