@@ -16,8 +16,10 @@ test.describe('Shizuku setup screen', () => {
     await goTo(page, '/settings/shizuku');
 
     await expect(page.getByText('Shizuku Setup').first()).toBeVisible();
-    await expect(page.getByText('Status unavailable').first()).toBeVisible();
-    // Web E2E has no native Shizuku module; unknown state exposes Recheck status.
-    await expect(page.getByText('Recheck status').first()).toBeVisible();
+    // Web E2E has no native Shizuku module: screen shows unavailable state, no action button.
+    await expect(
+      page.getByText('The device agent native module is not available in this build', { exact: false }).first(),
+    ).toBeVisible();
+    await expect(page.getByText('Recheck status')).toHaveCount(0);
   });
 });
