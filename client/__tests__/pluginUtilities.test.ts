@@ -124,6 +124,7 @@ function makeUtilitiesCatalog(missingKeys: string[]) {
               missing_keys: tavilyOk ? [] : ['TAVILY_API_KEY'],
               required_keys: ['TAVILY_API_KEY'],
               fallback_available: true,
+              fallback_active: !tavilyOk,
               fallback: 'duckduckgo',
             },
             run_python_code: {
@@ -132,6 +133,7 @@ function makeUtilitiesCatalog(missingKeys: string[]) {
               missing_keys: e2bOk ? [] : ['E2B_API_KEY'],
               required_keys: ['E2B_API_KEY'],
               fallback_available: true,
+              fallback_active: !e2bOk,
               fallback: 'mock',
             },
           },

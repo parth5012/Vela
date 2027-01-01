@@ -67,7 +67,7 @@ function isToolKeyReady(toolName: string, plugin: CatalogPlugin): boolean {
   return false;
 }
 
-function resolveEnvSettingsRoute(plugin: CatalogPlugin): '/settings/cloud-providers' | string {
+function resolveEnvSettingsRoute(plugin: CatalogPlugin): string {
   const missingSet = new Set(plugin.env_status?.missing_keys ?? []);
   const reqs = getEnvRequirements(plugin);
   const candidate =
@@ -495,9 +495,13 @@ function PluginDetailCard({
             const description = getTool(tool.name)?.description || tool.description;
             const requiresKey = toolRequiresApiKey(tool, plugin);
             const keyReady = isToolKeyReady(tool.name, plugin);
-            const fallback =
-              plugin.env_status?.tools?.[tool.name]?.fallback ??
-              envRequirements.find((r) => r.tool === tool.name)?.fallback;
+            const toolStatus = plugin.env_status?.tools?.[tool.name];
+            const fallback = toolStatus
+              ? (toolStatus.fallback_active ?? toolStatus.fallback_available) && toolStatus.fallback
+                ? toolStatus.fallback
+                : null
+              : envRequirements.find((r) => r.tool === tool.name && r.optional !== false)?.fallback ??
+                null;
             return (
               <View
                 key={tool.name}

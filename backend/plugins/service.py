@@ -111,11 +111,15 @@ def resolve_env_requirements(
     for tool_name, items in grouped.items():
         tool_missing = [req.key for req, present in items if not present]
         tool_required = [req.key for req, _present in items]
-        fallbacks = [req.fallback for req, _present in items if req.optional and req.fallback]
         available = not tool_missing
         relevant_items = items if available else [(req, present) for req, present in items if not present]
         fallback_available = bool(relevant_items) and all(
             req.optional and bool(req.fallback) for req, _present in relevant_items
+        )
+        fallback = (
+            next((req.fallback for req, _present in relevant_items if req.fallback), None)
+            if fallback_available
+            else None
         )
         tools[tool_name] = {
             "available": available,
@@ -124,7 +128,7 @@ def resolve_env_requirements(
             "required_keys": tool_required,
             "fallback_available": fallback_available,
             "fallback_active": (not available) and fallback_available,
-            "fallback": fallbacks[0] if fallbacks else None,
+            "fallback": fallback,
         }
 
     return {
