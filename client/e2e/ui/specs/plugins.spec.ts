@@ -19,12 +19,13 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
     await expect(page.getByText('Vela Personas Pack').first()).toBeVisible();
     await expect(page.getByText('Vela Skills Pack').first()).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-google-workspace')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-shizuku')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-checkin')).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-utilities')).toBeVisible();
     await expect(page.getByText('Installed (0)').first()).toBeVisible();
 
     await page.getByTestId('plugin-row-vela-personas').click();
@@ -60,7 +61,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
     await page.getByTestId('plugin-row-vela-skills').click();
     await expect(page.getByText(/Bundled Skills \(\d+\)/)).toBeVisible();
     await expect(page.getByTestId('skill-prompt-preview-BrainstormingSkill')).toContainText(
@@ -118,7 +119,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-oauth-badge-vela-google-workspace')).toContainText(
       'OAuth required'
     );
@@ -174,7 +175,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (5)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-shizuku-badge-vela-shizuku')).toContainText(
       'Shizuku required'
     );
@@ -215,5 +216,52 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
 
     await page.getByTestId('plugin-shizuku-setup-vela-shizuku').click();
     await expect(page).toHaveURL(/\/settings\/shizuku/);
+  });
+
+  test('utilities plugin shows API key badges, stays installable, exposes env-status, and links to cloud-providers', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    await goTo(page, '/settings');
+    await page.getByText('Plugins', { exact: true }).first().click();
+
+    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-utilities')).toBeVisible();
+    await expect(page.getByTestId('plugin-apikey-badge-vela-utilities')).toBeVisible();
+
+    await page.getByTestId('plugin-row-vela-utilities').click();
+    await expect(page.getByText('Bundled Tools (2)')).toBeVisible();
+    await expect(page.getByTestId('tool-apikey-badge-web_search')).toBeVisible();
+    await expect(page.getByTestId('tool-apikey-badge-run_python_code')).toBeVisible();
+    await expect(page.getByTestId('env-key-chip-TAVILY_API_KEY')).toBeVisible();
+    await expect(page.getByTestId('env-key-chip-E2B_API_KEY')).toBeVisible();
+
+    const envRes = await request.get(`${BACKEND_URL}/api/plugins/vela-utilities/env-status`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+    });
+    expect(envRes.ok()).toBe(true);
+    const envBody = (await envRes.json()) as {
+      plugin_id: string;
+      all_satisfied: boolean;
+      tools: Record<string, { fallback_available: boolean }>;
+    };
+    expect(envBody.plugin_id).toBe('vela-utilities');
+    expect(envBody.tools.web_search.fallback_available).toBe(true);
+    expect(envBody.tools.run_python_code.fallback_available).toBe(true);
+
+    await page.getByText('Install Plugin', { exact: true }).click();
+    await expect(page.getByText('Installed (1)').first()).toBeVisible();
+
+    if (!envBody.all_satisfied) {
+      await expect(page.getByTestId('plugin-apikey-settings-vela-utilities')).toBeVisible();
+      await page.getByTestId('plugin-apikey-settings-vela-utilities').click();
+      await expect(page).toHaveURL(/\/settings\/cloud-providers/);
+    } else {
+      await page.getByText('Uninstall Plugin', { exact: true }).click();
+      await expect(page.getByText('Installed (0)').first()).toBeVisible();
+    }
   });
 });
