@@ -3,11 +3,21 @@ import {
   BACKEND_URL,
   BACKEND_API_KEY,
   COMPOSER,
+  appUrl,
   configState,
   goTo,
   waitForControlHook,
   resetWorld,
 } from '../e2e';
+
+function unconfiguredUrl(): string {
+  const params = new URLSearchParams({
+    e2e_unconfigured: '1',
+    e2e_api_url: BACKEND_URL,
+    e2e_api_key: BACKEND_API_KEY,
+  });
+  return `/?${params.toString()}`;
+}
 
 test.describe('Server Setup & Onboarding Flow', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -15,7 +25,7 @@ test.describe('Server Setup & Onboarding Flow', () => {
   });
 
   test('redirects unconfigured client to onboarding welcome step', async ({ page }) => {
-    await page.goto('/?e2e_unconfigured=1');
+    await page.goto(unconfiguredUrl());
     await waitForControlHook(page);
 
     await expect(page.getByText('VELA').first()).toBeVisible();
@@ -28,7 +38,7 @@ test.describe('Server Setup & Onboarding Flow', () => {
   });
 
   test('validates required fields on server setup', async ({ page }) => {
-    await page.goto('/?e2e_unconfigured=1');
+    await page.goto(unconfiguredUrl());
     await waitForControlHook(page);
 
     await page.getByText('Get started').click();
@@ -40,7 +50,7 @@ test.describe('Server Setup & Onboarding Flow', () => {
   });
 
   test('connects successfully to backend server', async ({ page }) => {
-    await page.goto('/?e2e_unconfigured=1');
+    await page.goto(unconfiguredUrl());
     await waitForControlHook(page);
 
     await page.getByText('Get started').click();
@@ -56,7 +66,7 @@ test.describe('Server Setup & Onboarding Flow', () => {
   });
 
   test('seeded-config deep link bypasses setup wizard to main chat', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     const composer = page.getByPlaceholder(COMPOSER);
@@ -69,7 +79,7 @@ test.describe('Server Setup & Onboarding Flow', () => {
   });
 
   test('replays onboarding from Settings without clearing saved config', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
