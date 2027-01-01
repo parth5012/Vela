@@ -3,7 +3,7 @@
  * render and react.
  */
 import { test, expect } from '@playwright/test';
-import { goTo, notificationState, waitForControlHook, resetWorld } from '../e2e';
+import { appUrl, goTo, notificationState, resetWorld, waitForControlHook } from '../e2e';
 
 test.describe('Notification settings', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -11,7 +11,7 @@ test.describe('Notification settings', () => {
   });
 
   test('renders quiet hours and channel controls, and toggles a channel', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
     await goTo(page, '/settings/notifications');
 
@@ -38,6 +38,10 @@ test.describe('Notification settings', () => {
     await expect
       .poll(async () => (await notificationState(page)).channels.task_completion)
       .toBe(!beforeEnabled);
-    await expect(channelSwitch).toHaveAttribute('aria-checked', String(!beforeEnabled));
+    if (beforeEnabled) {
+      await expect(channelSwitch).not.toBeChecked();
+    } else {
+      await expect(channelSwitch).toBeChecked();
+    }
   });
 });
