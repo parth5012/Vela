@@ -220,6 +220,16 @@ def test_env_status_endpoint_auth_and_states(api_client, monkeypatch):
     assert both_body["tools"]["web_search"]["enabled"] is True
     assert both_body["tools"]["run_python_code"]["enabled"] is True
 
+    FakeEnv(tavily_key="mock_key", e2b_key="e2b-test").apply(monkeypatch)
+    placeholder = api_client.get("/api/plugins/vela-utilities/env-status", headers=AUTH_HEADERS)
+    assert placeholder.status_code == 200
+    placeholder_body = placeholder.json()
+    assert placeholder_body["all_satisfied"] is False
+    assert placeholder_body["missing_keys"] == [env_keys.TAVILY_API_KEY]
+    assert placeholder_body["tools"]["web_search"]["enabled"] is False
+    assert placeholder_body["tools"]["web_search"]["fallback_available"] is True
+    assert placeholder_body["tools"]["run_python_code"]["enabled"] is True
+
 
 def test_fallbacks_remain_available_in_graph_and_tools(monkeypatch):
     FakeEnv(tavily_key="", e2b_key="").apply(monkeypatch)
