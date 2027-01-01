@@ -25,6 +25,61 @@ BUNDLED_GWORKSPACE_PATH = Path(__file__).resolve().parent / "bundled_gworkspace.
 BUNDLED_SHIZUKU_PATH = Path(__file__).resolve().parent / "bundled_shizuku.json"
 BUNDLED_CHECKIN_PATH = Path(__file__).resolve().parent / "bundled_checkin.json"
 BUNDLED_UTILITIES_PATH = Path(__file__).resolve().parent / "bundled_utilities.json"
+BUNDLED_DEVICE_AGENT_PATH = Path(__file__).resolve().parent / "bundled_device_agent.json"
+
+DEVICE_AGENT_PLUGIN_ID = "vela-device-agent"
+DEVICE_AGENT_ID = "device_agent"
+DEVICE_AGENT_TRANSPORT = "pending_tasks"
+DEVICE_AGENT_PERMISSION_TIER_RANK: dict[str, int] = {
+    "low": 0,
+    "medium": 1,
+    "high": 2,
+}
+DEVICE_AGENT_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "device_screen_read": "Reads the current screen hierarchy and visible text.",
+    "device_tap": "Taps an element or coordinate.",
+    "device_type": "Types text into a focused field.",
+    "device_scroll": "Scrolls in a direction.",
+    "device_swipe": "Swipes in a direction.",
+    "device_press_key": "Presses a system key (BACK/HOME/ENTER).",
+    "device_open_app": "Opens an app by name or package.",
+    "device_set_volume": "Sets volume level 0-100.",
+    "device_screenshot": "Takes a screenshot.",
+    "device_info": "Battery, screen, OS info.",
+}
+DEVICE_AGENT_TOOL_NAMES: tuple[str, ...] = tuple(DEVICE_AGENT_TOOL_DESCRIPTIONS)
+DEVICE_AGENT_TOOL_SET: frozenset[str] = frozenset(DEVICE_AGENT_TOOL_NAMES)
+DEVICE_TOOL_RISK_TIERS: dict[str, str] = {
+    **{name: "low" for name in DEVICE_AGENT_TOOL_NAMES},
+    "device_setting_put": "medium",
+    "device_app_clear_data": "medium",
+    "device_app_permission_grant": "high",
+    "device_app_permission_revoke": "high",
+    "device_app_force_stop": "high",
+    "device_app_set_state": "high",
+    "device_app_install": "high",
+    "device_app_uninstall": "high",
+}
+DEVICE_AGENT_AGENT_TOOL_NAMES: tuple[str, ...] = (
+    "device_screen_read",
+    "device_tap",
+    "device_type",
+    "device_scroll",
+    "device_swipe",
+    "device_press_key",
+    "device_open_app",
+    "device_set_volume",
+    "device_info",
+    "device_app_permission_grant",
+    "device_app_permission_revoke",
+    "device_setting_put",
+    "device_app_force_stop",
+    "device_app_set_state",
+    "device_app_clear_data",
+    "device_app_install",
+    "device_app_uninstall",
+)
+DEVICE_AGENT_AGENT_TOOL_SET: frozenset[str] = frozenset(DEVICE_AGENT_AGENT_TOOL_NAMES)
 
 UTILITIES_PLUGIN_ID = "vela-utilities"
 UTILITIES_TOOL_DESCRIPTIONS: dict[str, str] = {
@@ -212,6 +267,45 @@ def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[st
             raise ValueError(msg)
 
 
+def _validate_device_agent_manifest(
+    manifest: PluginManifest,
+    seen_tool_names: set[str],
+) -> None:
+    if manifest.id != DEVICE_AGENT_PLUGIN_ID:
+        return
+    if manifest.permission_tier is None:
+        msg = f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' must declare permission_tier"
+        raise ValueError(msg)
+    if seen_tool_names != DEVICE_AGENT_TOOL_SET:
+        msg = (
+            f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' must declare exact 10 non-Shizuku device tools "
+            f"(got {len(seen_tool_names)})"
+        )
+        raise ValueError(msg)
+    for tool in manifest.tools:
+        if tool.permission_tier != DEVICE_TOOL_RISK_TIERS[tool.name]:
+            msg = (
+                f"Device tool '{tool.name}' must declare "
+                f"permission_tier='{DEVICE_TOOL_RISK_TIERS[tool.name]}'"
+            )
+            raise ValueError(msg)
+        if tool.capabilities.get("deviceAction") is not True:
+            msg = f"Device tool '{tool.name}' must declare capabilities.deviceAction=true"
+            raise ValueError(msg)
+    if manifest.agent is None or manifest.agent.id != DEVICE_AGENT_ID:
+        msg = f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' must declare agent with id '{DEVICE_AGENT_ID}'"
+        raise ValueError(msg)
+    if (
+        len(manifest.agent.tool_names) != len(DEVICE_AGENT_AGENT_TOOL_NAMES)
+        or set(manifest.agent.tool_names) != DEVICE_AGENT_AGENT_TOOL_SET
+    ):
+        msg = (
+            f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' agent '{DEVICE_AGENT_ID}' must bind exact "
+            f"17-tool registry parity (got {len(manifest.agent.tool_names)})"
+        )
+        raise ValueError(msg)
+
+
 def _validate_env_requirements(
     manifest: PluginManifest,
     allowed_tools: frozenset[str],
@@ -336,6 +430,7 @@ def validate_plugin_manifest(
                     f"{sorted(CHECKIN_TOOL_SET)} (got {sorted(agent.tool_names)})"
                 )
                 raise ValueError(msg)
+    _validate_device_agent_manifest(manifest, seen_tool_names)
     _validate_env_requirements(manifest, allowed_tools, seen_tool_names)
     return manifest
 
@@ -438,6 +533,72 @@ def build_utilities_bundle(
             minAppVersion="1.0.0",
             tools=tool_entries,
             env_requirements=[EnvRequirement.model_validate(item) for item in UTILITIES_ENV_REQUIREMENTS],
+        )
+    )
+
+
+def build_device_agent_bundle(
+    version: str = "1.0.0",
+    tool_instances: Iterable[Any] | None = None,
+    agent_config: Any | None = None,
+    prompts: dict[str, str] | None = None,
+) -> PluginManifest:
+    """Build the bundled device agent plugin manifest from snapshot or live core objects."""
+    if tool_instances is None and agent_config is None:
+        raw = json.loads(BUNDLED_DEVICE_AGENT_PATH.read_text(encoding="utf-8"))
+        if version != raw.get("version"):
+            raw["version"] = version
+        return validate_plugin_manifest(raw)
+
+    if tool_instances is None or agent_config is None:
+        msg = "Both tool_instances and agent_config are required when building from live objects"
+        raise ValueError(msg)
+
+    by_name = {tool.name: tool for tool in tool_instances}
+    tool_entries: list[ToolManifestEntry] = []
+    for tool_name in DEVICE_AGENT_TOOL_NAMES:
+        if tool_name not in by_name:
+            msg = f"Device agent tool '{tool_name}' is missing from registered tools_list"
+            raise ValueError(msg)
+        description = DEVICE_AGENT_TOOL_DESCRIPTIONS.get(tool_name) or (
+            str(getattr(by_name[tool_name], "description", "")).strip()
+        )
+        tool_entries.append(
+            ToolManifestEntry(
+                name=tool_name,
+                description=description,
+                capabilities={"deviceAction": True},
+                permission_tier="low",
+            )
+        )
+
+    prompt_map = prompts or {}
+    agent_entry = AgentManifestEntry(
+        id=agent_config.identifier,
+        name=agent_config.display_name,
+        description=agent_config.description,
+        icon=PRESET_AGENT_ICONS.get(agent_config.identifier, "📱"),
+        system_prompt=prompt_map.get(agent_config.identifier, agent_config.prompt_instructions),
+        compact_prompt_instructions=agent_config.compact_prompt_instructions,
+        tool_names=[name for name in agent_config.tool_names if name not in EXCLUDED_PLUGIN_TOOLS],
+    )
+
+    return validate_plugin_manifest(
+        PluginManifest(
+            id=DEVICE_AGENT_PLUGIN_ID,
+            version=version,
+            name="Device Agent",
+            description=(
+                "On-device Android automation tools and persona routed through "
+                "the core pending_tasks mailbox."
+            ),
+            author="Vela",
+            capabilities=["tools", "personas", "permission_tier"],
+            permissions=["device:automation"],
+            minAppVersion="1.0.0",
+            permission_tier="low",
+            tools=tool_entries,
+            agent=agent_entry,
         )
     )
 
