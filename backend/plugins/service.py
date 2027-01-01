@@ -32,13 +32,19 @@ from plugins.manifest import (
 )
 from plugins.registry import (
     BUNDLED_CHECKIN_PATH,
+    BUNDLED_DEVICE_AGENT_PATH,
     BUNDLED_GWORKSPACE_PATH,
     BUNDLED_SHIZUKU_PATH,
     BUNDLED_SKILLS_PATH,
     BUNDLED_UTILITIES_PATH,
+    DEVICE_AGENT_PERMISSION_TIER_RANK,
+    DEVICE_AGENT_PLUGIN_ID,
+    DEVICE_AGENT_TRANSPORT,
+    DEVICE_TOOL_RISK_TIERS,
     SHIZUKU_PLUGIN_ID,
     SHIZUKU_TOOL_SET,
     build_checkin_bundle,
+    build_device_agent_bundle,
     build_gworkspace_bundle,
     build_personas_bundle,
     build_shizuku_bundle,
@@ -65,6 +71,58 @@ class PluginNotFoundError(LookupError):
 
 class PluginCapabilityError(PermissionError):
     """Raised when a plugin requires a device capability that is not granted."""
+
+
+def validate_permission_tier(permission_tier: str | None) -> str | None:
+    """Validate an optional device permission tier ('low', 'medium', or 'high')."""
+    if permission_tier is None:
+        return None
+    normalized = permission_tier.strip().lower()
+    if normalized not in DEVICE_AGENT_PERMISSION_TIER_RANK:
+        allowed = ", ".join(DEVICE_AGENT_PERMISSION_TIER_RANK)
+        msg = f"Invalid permission_tier '{permission_tier}' (expected one of: {allowed})"
+        raise ValueError(msg)
+    return normalized
+
+
+def filter_tools_by_permission_tier(
+    tool_names: list[str],
+    permission_tier: str | None,
+) -> list[str]:
+    """Filter device tools whose risk tier exceeds permission_tier."""
+    normalized = validate_permission_tier(permission_tier)
+    if normalized is None:
+        return tool_names
+    max_rank = DEVICE_AGENT_PERMISSION_TIER_RANK[normalized]
+    return [
+        name
+        for name in tool_names
+        if (
+            (risk_tier := DEVICE_TOOL_RISK_TIERS.get(name)) is None
+            or DEVICE_AGENT_PERMISSION_TIER_RANK[risk_tier] <= max_rank
+        )
+    ]
+
+
+def resolve_device_agent_permission_status(
+    manifest: PluginManifest,
+    max_tier: str | None = None,
+) -> dict[str, Any]:
+    """Build normalized permission tier and core transport status for vela-device-agent."""
+    effective_tier = validate_permission_tier(max_tier) or manifest.permission_tier or "low"
+    max_rank = DEVICE_AGENT_PERMISSION_TIER_RANK[effective_tier]
+    allowed_tools = [
+        name
+        for name, tier in DEVICE_TOOL_RISK_TIERS.items()
+        if DEVICE_AGENT_PERMISSION_TIER_RANK[tier] <= max_rank
+    ]
+    return {
+        "permission_tier": effective_tier,
+        "transport": DEVICE_AGENT_TRANSPORT,
+        "shizuku_plugin_id": SHIZUKU_PLUGIN_ID,
+        "allowed_tools": allowed_tools,
+        "tool_tiers": dict(DEVICE_TOOL_RISK_TIERS),
+    }
 
 
 def resolve_shizuku_capability_status(has_shizuku: bool | None) -> dict[str, Any]:
@@ -184,7 +242,7 @@ def manifest_requires_shizuku(manifest: PluginManifest) -> bool:
 
 
 def _requires_shizuku_for_install(manifest: PluginManifest, trusted_bundled: bool) -> bool:
-    if trusted_bundled and manifest.id == "vela-personas":
+    if trusted_bundled and manifest.id in {"vela-personas", DEVICE_AGENT_PLUGIN_ID}:
         return False
     return manifest_requires_shizuku(manifest)
 
@@ -246,7 +304,15 @@ def _delete_install_config(session: Session, plugin_id: str) -> None:
 
 def _manifest_sha256(manifest: PluginManifest) -> str:
     payload = manifest.model_dump(by_alias=True)
-    for optional_key in ("skills", "tools", "oauth_scopes", "agent", "install_config", "env_requirements"):
+    for optional_key in (
+        "skills",
+        "tools",
+        "oauth_scopes",
+        "agent",
+        "install_config",
+        "env_requirements",
+        "permission_tier",
+    ):
         if not payload.get(optional_key):
             payload.pop(optional_key, None)
     encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -262,6 +328,7 @@ def _serialize_plugin(
     capability_status: dict | None = None,
     install_config: dict[str, Any] | None = None,
     env_status: dict[str, Any] | None = None,
+    permission_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = dict(template) if template is not None else manifest.model_dump(by_alias=True)
     if installed_state is None:
@@ -284,6 +351,8 @@ def _serialize_plugin(
         data["capability_status"] = capability_status
     if env_status is not None:
         data["env_status"] = env_status
+    if permission_status is not None:
+        data["permission_status"] = permission_status
     enabled_map = skill_enabled_by_name or {}
     skills = data.get("skills")
     if isinstance(skills, list):
@@ -451,6 +520,8 @@ def _load_bundled_manifests_cached(
     checkin_mtime_ns: int | None,
     utilities_path_str: str,
     utilities_mtime_ns: int | None,
+    device_agent_path_str: str,
+    device_agent_mtime_ns: int | None,
 ) -> tuple[PluginManifest, ...]:
     manifests: list[PluginManifest] = []
     if personas_mtime_ns is not None:
@@ -481,6 +552,11 @@ def _load_bundled_manifests_cached(
         manifests.append(validate_plugin_manifest(raw_utilities))
     else:
         manifests.append(build_utilities_bundle())
+    if device_agent_mtime_ns is not None:
+        raw_device_agent = json.loads(Path(device_agent_path_str).read_text(encoding="utf-8"))
+        manifests.append(validate_plugin_manifest(raw_device_agent))
+    else:
+        manifests.append(build_device_agent_bundle())
     return tuple(manifests)
 
 
@@ -545,6 +621,8 @@ class PluginCatalogService:
                 _file_mtime_ns(BUNDLED_CHECKIN_PATH),
                 str(BUNDLED_UTILITIES_PATH),
                 _file_mtime_ns(BUNDLED_UTILITIES_PATH),
+                str(BUNDLED_DEVICE_AGENT_PATH),
+                _file_mtime_ns(BUNDLED_DEVICE_AGENT_PATH),
             )
         )
 
@@ -785,10 +863,24 @@ class PluginCatalogService:
                         if manifest.env_requirements
                         else None
                     ),
+                    permission_status=(
+                        resolve_device_agent_permission_status(manifest)
+                        if manifest.id == DEVICE_AGENT_PLUGIN_ID
+                        else None
+                    ),
                 )
                 for manifest in manifests
             ],
         }
+
+    def get_permission_status(self, session: Session, plugin_id: str) -> dict[str, Any] | None:
+        """Return permission tier and core transport metadata for a catalog plugin."""
+        manifests, source = self.get_catalog_manifests()
+        manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
+        manifest = next((item for item in manifests if item.id == plugin_id), None)
+        if manifest is None:
+            return None
+        return {"plugin_id": manifest.id, **resolve_device_agent_permission_status(manifest)}
 
     def get_env_status(self, session: Session, plugin_id: str) -> dict[str, Any] | None:
         """Return live environment requirement status for a catalog plugin, or None if not found."""

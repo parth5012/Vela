@@ -228,8 +228,12 @@ def _filter_gworkspace_tools(allowed_tool_names: list[str], scopes_map: dict[str
     return filtered
 
 
-def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
-    """Resolve an agent's active tools at runtime, filtering OAuth and capability-gated tools."""
+def resolve_agent_tools(
+    agent_id: str,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> list:
+    """Resolve an agent's active tools at runtime, filtering OAuth, tier, and capability gates."""
     agent_config = AGENT_REGISTRY.get(agent_id)
     allowed_tool_names = list(agent_config.tool_names) if agent_config else []
 
@@ -247,11 +251,13 @@ def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
             allowed_tool_names.append("device_screenshot")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
-    from plugins.service import resolve_tool_env_availability
+    from plugins.service import filter_tools_by_permission_tier, resolve_tool_env_availability
     from tools import tools_list
 
     if not has_shizuku:
         allowed_tool_names = [name for name in allowed_tool_names if name not in SHIZUKU_TOOL_SET]
+    if permission_tier is not None:
+        allowed_tool_names = filter_tools_by_permission_tier(allowed_tool_names, permission_tier)
     env_availability = resolve_tool_env_availability()
     allowed_tool_names = [
         name

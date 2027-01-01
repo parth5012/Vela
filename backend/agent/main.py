@@ -678,6 +678,16 @@ def get_plugin_env_status(plugin_id: str):
     return status_payload
 
 
+@app.get("/api/plugins/{plugin_id}/permission-status", dependencies=[Depends(verify_api_key)])
+def get_plugin_permission_status(plugin_id: str):
+    with _plugin_lifecycle_lock:
+        with get_db_session() as session:
+            status_payload = plugin_service.get_permission_status(session, plugin_id)
+    if status_payload is None:
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return status_payload
+
+
 @app.get("/api/plugins/{plugin_id}", dependencies=[Depends(verify_api_key)])
 def get_plugin_detail(plugin_id: str):
     with _plugin_lifecycle_lock:
@@ -2396,6 +2406,10 @@ def get_tools_manifest(
     agent_id: str = Query(..., description="The ID of the Agent"),
     conversation_id: Optional[str] = Query(None, description="Optional conversation UUID"),
     has_shizuku: bool = Query(False, description="Whether Shizuku capability is granted on client"),
+    permission_tier: Optional[str] = Query(
+        None,
+        description="Optional device permission tier cap: low, medium, or high",
+    ),
 ):
     from plugins.registry import (
         GWORKSPACE_AGENT_ID,
@@ -2403,6 +2417,7 @@ def get_tools_manifest(
         SHIZUKU_AGENT_ID,
         SHIZUKU_TOOL_SET,
     )
+    from plugins.service import filter_tools_by_permission_tier
     from utils.auth_gate import resolve_oauth_grant_status
 
     agent_config = AGENT_REGISTRY.get(agent_id)
@@ -2426,6 +2441,12 @@ def get_tools_manifest(
             if not grant_cache[required_scopes]:
                 continue
         eligible_names.append(name)
+
+    try:
+        eligible_names = filter_tools_by_permission_tier(eligible_names, permission_tier)
+        eligible_shizuku = filter_tools_by_permission_tier(eligible_shizuku, permission_tier)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if agent_id == GWORKSPACE_AGENT_ID:
         tool_names = eligible_names

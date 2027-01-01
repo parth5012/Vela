@@ -278,7 +278,7 @@ def test_http_catalog_install_permission_status_and_manifest_tier_filter(api_cli
     assert len(entry["tools"]) == 10
     assert entry["agent"]["id"] == "device_agent"
     assert len(entry["agent"]["tool_names"]) == 17
-    assert entry["capability_status"] is None
+    assert entry.get("capability_status") is None
     assert entry["permission_status"]["transport"] == "pending_tasks"
     assert entry["permission_status"]["shizuku_plugin_id"] == "vela-shizuku"
 
