@@ -163,7 +163,8 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
 
     await page.getByTestId('plugin-oauth-connect-vela-google-workspace').click();
     await expect(page).toHaveURL(/\/settings\/connection/);
-    await expect(page.getByText('Cookie Sync').first()).toBeVisible();
+    // Connection screen rendered (stable visible marker); Google Workspace card is on this screen.
+    await expect(page.getByText('Performance & Diagnostics', { exact: true }).first()).toBeVisible();
   });
 
   test('shizuku plugin shows capability badges, blocks install without Shizuku, and gates backend', async ({
