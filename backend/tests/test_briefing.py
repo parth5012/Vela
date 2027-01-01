@@ -1,4 +1,7 @@
 import pytest
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
@@ -35,6 +38,47 @@ def db_session():
     session = Session()
     yield session
     session.close()
+
+
+@pytest.fixture
+def briefing_api_client(monkeypatch):
+    """Isolated TestClient: in-memory DB + fixed API key, no shared test DB state."""
+    monkeypatch.setenv("VELA_API_KEY", "test-briefing-api-key")
+    from sqlalchemy.pool import StaticPool
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    tables = [
+        Base.metadata.tables["system_settings"],
+        Base.metadata.tables["briefings"],
+    ]
+    Base.metadata.create_all(bind=engine, tables=tables)
+    Session = sessionmaker(bind=engine)
+
+    @contextmanager
+    def _test_db_session():
+        session = Session()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    monkeypatch.setattr("agent.main.get_db_session", _test_db_session)
+    return TestClient(app)
 
 
 def test_briefing_config_defaults_and_update(db_session):
@@ -93,10 +137,9 @@ def test_briefing_watch_items_crud(db_session):
 def test_save_and_get_briefing_history(db_session):
     client = DBClient(db_session)
 
-    from datetime import datetime, timedelta
-
-    today_str = datetime.utcnow().strftime("%Y-%m-%d")
-    yesterday_str = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
+    base = datetime.now(timezone.utc)
+    today_str = base.strftime("%Y-%m-%d")
+    yesterday_str = (base - timedelta(days=1)).strftime("%Y-%m-%d")
 
     b1 = client.save_briefing(
         date=today_str,
@@ -122,9 +165,6 @@ def test_save_and_get_briefing_history(db_session):
 
 
 def test_assistant_tool_save_briefing_watch_item(db_session, monkeypatch):
-    from db.session import get_db_session
-    from contextlib import contextmanager
-
     @contextmanager
     def mock_get_db_session():
         yield db_session
@@ -141,19 +181,18 @@ def test_assistant_tool_save_briefing_watch_item(db_session, monkeypatch):
     assert items[0]["date_hint"] == "2026-09-01"
 
 
-def test_briefing_api_endpoints(monkeypatch):
-    monkeypatch.setenv("VELA_API_KEY", "test-briefing-api-key")
-    client = TestClient(app)
+def test_briefing_api_endpoints(briefing_api_client):
+    client = briefing_api_client
     headers = {"Authorization": "Bearer test-briefing-api-key"}
 
     # 1. GET /api/briefing/config
     res = client.get("/api/briefing/config", headers=headers)
     assert res.status_code == 200
     data = res.json()
-    assert "enabled" in data
-    assert "time" in data
-    assert "weekdays" in data
-    assert "sections" in data
+    assert data["enabled"] is True
+    assert data["time"] == "07:00"
+    assert data["weekdays"] == ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    assert data["sections"] == {"today": True, "inbox": True, "radar": True}
 
     # 2. PUT /api/briefing/config
     update_payload = {
@@ -168,6 +207,7 @@ def test_briefing_api_endpoints(monkeypatch):
     assert data["enabled"] is False
     assert data["time"] == "09:15"
     assert data["weekdays"] == ["tue", "thu"]
+    assert data["sections"] == {"today": True, "inbox": True, "radar": False}
 
     # Verify GET reflects update
     res = client.get("/api/briefing/config", headers=headers)
@@ -191,8 +231,56 @@ def test_briefing_api_endpoints(monkeypatch):
     # 5. DELETE /api/briefings/watch/{item_id}
     res = client.delete(f"/api/briefings/watch/{item_id}", headers=headers)
     assert res.status_code == 200
-    assert res.json()["deleted_id"] == item_id
+    assert res.json() == {"status": "ok", "deleted_id": item_id}
 
     # DELETE non-existent item returns 404
     res = client.delete("/api/briefings/watch/non-existent-id", headers=headers)
     assert res.status_code == 404
+
+
+def test_briefing_api_requires_auth(briefing_api_client):
+    client = briefing_api_client
+
+    assert client.get("/api/briefing/config").status_code in (401, 403)
+    assert client.put("/api/briefing/config", json={"enabled": True}).status_code in (401, 403)
+    assert client.post("/api/briefings/watch", json={"text": "x"}).status_code in (401, 403)
+    assert client.get("/api/briefings").status_code in (401, 403)
+    assert client.delete("/api/briefings/watch/nope").status_code in (401, 403)
+
+
+def test_briefing_api_rejects_missing_watch_text(briefing_api_client):
+    client = briefing_api_client
+    headers = {"Authorization": "Bearer test-briefing-api-key"}
+
+    res = client.post("/api/briefings/watch", json={"date_hint": "tomorrow"}, headers=headers)
+    assert res.status_code == 422
+
+
+def test_briefing_api_returns_history_shape(briefing_api_client, monkeypatch):
+    """Seed a briefing via the same DB session layer used by the API, then read it back."""
+    client = briefing_api_client
+    headers = {"Authorization": "Bearer test-briefing-api-key"}
+
+    # Use the app's patched DB session to seed deterministically.
+    from agent.main import get_db_session as patched_get_db_session
+
+    with patched_get_db_session() as session:
+        db = DBClient(session)
+        db.save_briefing(
+            date="2026-09-01",
+            summary_text="Seeded summary",
+            sections_json={"today": ["A"], "inbox": []},
+            user_id="u1",
+        )
+
+    res = client.get("/api/briefings?days=3650", headers=headers)
+    assert res.status_code == 200
+    items = res.json()
+    assert len(items) == 1
+    item = items[0]
+    assert item["date"] == "2026-09-01"
+    assert item["summary_text"] == "Seeded summary"
+    assert item["sections_json"] == {"today": ["A"], "inbox": []}
+    assert item["user_id"] == "u1"
+    assert "id" in item
+    assert "created_at" in item
