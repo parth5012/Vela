@@ -3,7 +3,7 @@
  * Native-boundary caveat: actual Shizuku binding is verified in the ADB harness.
  */
 import { test, expect } from '@playwright/test';
-import { goTo, waitForControlHook, resetWorld } from '../e2e';
+import { appUrl, goTo, resetWorld, waitForControlHook } from '../e2e';
 
 test.describe('Shizuku setup screen', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -11,13 +11,13 @@ test.describe('Shizuku setup screen', () => {
   });
 
   test('renders the Shizuku guide with a status and an action', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
     await goTo(page, '/settings/shizuku');
 
-    await expect(page.getByText(/Shizuku/).first()).toBeVisible();
-    await expect(
-      page.getByText(/Install Shizuku|Request permission|Recheck/).first(),
-    ).toBeVisible();
+    await expect(page.getByText('Shizuku Setup').first()).toBeVisible();
+    await expect(page.getByText('Status unavailable').first()).toBeVisible();
+    // Web E2E has no native Shizuku module; unknown state exposes Recheck status.
+    await expect(page.getByText('Recheck status').first()).toBeVisible();
   });
 });
