@@ -7,6 +7,7 @@ import { usePluginStore } from '../../store/usePluginStore';
 import { openSettings, canOpenSettingsAction } from '../../utils/permissionManager';
 import { TOOL_REGISTRY } from '../../utils/toolRegistry';
 import { classifyAction } from '../../utils/safetyManager';
+import { getStatusTones, isDarkTheme } from '../../utils/theme';
 import {
   AuroraScreen,
   Card,
@@ -71,6 +72,8 @@ export default function DeviceAgentPermissionsScreen() {
   const catalog = usePluginStore((s) => s.catalog);
   const installedPlugins = usePluginStore((s) => s.installed);
   const busyPluginId = usePluginStore((s) => s.busyPluginId);
+  const busySkillName = usePluginStore((s) => s.busySkillName);
+  const pluginError = usePluginStore((s) => s.error);
   const loadCatalog = usePluginStore((s) => s.loadCatalog);
   const installPlugin = usePluginStore((s) => s.installPlugin);
   const uninstallPlugin = usePluginStore((s) => s.uninstallPlugin);
@@ -84,7 +87,8 @@ export default function DeviceAgentPermissionsScreen() {
   const triggerKillSwitch = useDeviceSessionStore((s) => s.triggerKillSwitch);
   const resetKillSwitch = useDeviceSessionStore((s) => s.resetKillSwitch);
   const killSwitchTriggered = useDeviceSessionStore((s) => s.killSwitchTriggered);
-  const { colors, sizes } = useAurora();
+  const { colors, sizes, theme } = useAurora();
+  const statusTones = getStatusTones(isDarkTheme(theme));
   const router = useRouter();
   const hasOverlayNativeAction = canOpenSettingsAction();
 
@@ -98,6 +102,7 @@ export default function DeviceAgentPermissionsScreen() {
       installedPlugins.some((item) => item.plugin_id === DEVICE_AGENT_PLUGIN_ID)
   );
   const isPluginBusy = busyPluginId === DEVICE_AGENT_PLUGIN_ID;
+  const isAnyPluginBusy = Boolean(busyPluginId || busySkillName);
   const pluginTier =
     pluginEntry?.permission_status?.permission_tier ??
     pluginEntry?.permission_tier ??
@@ -157,15 +162,18 @@ export default function DeviceAgentPermissionsScreen() {
                 style={[
                   styles.badge,
                   {
-                    borderColor: isPluginInstalled ? '#10b981' : colors.glassBorder,
-                    backgroundColor: isPluginInstalled ? 'rgba(16, 185, 129, 0.14)' : colors.glass,
+                    borderColor: isPluginInstalled ? statusTones.success.fg : colors.glassBorder,
+                    backgroundColor: isPluginInstalled ? statusTones.success.bg : colors.glass,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.badgeText,
-                    { color: isPluginInstalled ? '#10b981' : colors.textMuted, fontSize: sizes.sub - 2 },
+                    {
+                      color: isPluginInstalled ? statusTones.success.fg : colors.textMuted,
+                      fontSize: sizes.sub - 2,
+                    },
                   ]}
                 >
                   {isPluginInstalled ? 'Installed' : 'Not installed'}
@@ -178,8 +186,8 @@ export default function DeviceAgentPermissionsScreen() {
           </Text>
           <Pressable
             testID="device-agent-plugin-action"
-            disabled={isPluginBusy}
-            accessibilityState={{ disabled: isPluginBusy }}
+            disabled={isAnyPluginBusy}
+            accessibilityState={{ disabled: isAnyPluginBusy, busy: isPluginBusy }}
             accessibilityRole="button"
             accessibilityLabel={
               isPluginInstalled ? 'Uninstall Device Agent plugin' : 'Install Device Agent plugin'
@@ -194,18 +202,21 @@ export default function DeviceAgentPermissionsScreen() {
             style={({ pressed }) => [
               styles.actionBtn,
               {
-                borderColor: isPluginInstalled ? '#f43f5e' : '#3b82f6',
+                borderColor: isPluginInstalled ? statusTones.danger.fg : '#3b82f6',
                 backgroundColor: isPluginInstalled
-                  ? 'rgba(244, 63, 94, 0.12)'
+                  ? statusTones.danger.bg
                   : 'rgba(59, 130, 246, 0.14)',
-                opacity: pressed || isPluginBusy ? 0.6 : 1,
+                opacity: isAnyPluginBusy ? 0.4 : pressed ? 0.7 : 1,
               },
             ]}
           >
             <Text
               style={[
                 styles.actionBtnText,
-                { color: isPluginInstalled ? '#f43f5e' : colors.text, fontSize: sizes.sub },
+                {
+                  color: isPluginInstalled ? statusTones.danger.fg : colors.text,
+                  fontSize: sizes.sub,
+                },
               ]}
             >
               {isPluginBusy
@@ -215,6 +226,17 @@ export default function DeviceAgentPermissionsScreen() {
                 : 'Install Plugin'}
             </Text>
           </Pressable>
+          {pluginError ? (
+            <Text
+              testID="device-agent-plugin-error"
+              style={[
+                styles.pluginErrorText,
+                { color: statusTones.danger.fg, fontSize: sizes.sub - 1 },
+              ]}
+            >
+              {pluginError}
+            </Text>
+          ) : null}
         </Card>
       </View>
 
@@ -557,5 +579,8 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontWeight: '600',
+  },
+  pluginErrorText: {
+    marginTop: 8,
   },
 });

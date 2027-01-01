@@ -301,6 +301,11 @@ def test_http_catalog_install_permission_status_and_manifest_tier_filter(api_cli
     missing_res = api_client.get("/api/plugins/does-not-exist/permission-status", headers=AUTH_HEADERS)
     assert missing_res.status_code == 404
 
+    unrelated_res = api_client.get(
+        "/api/plugins/vela-utilities/permission-status", headers=AUTH_HEADERS
+    )
+    assert unrelated_res.status_code == 404
+
     install_res = api_client.post(
         "/api/plugins/installed",
         headers=AUTH_HEADERS,
