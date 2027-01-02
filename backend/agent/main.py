@@ -497,6 +497,13 @@ class SkillToggleRequest(BaseModel):
     enabled: bool
 
 
+class PersonaToolsUpdateRequest(BaseModel):
+    selected_tools: list[str]
+    user_id: str = "owner"
+    has_shizuku: bool = False
+    permission_tier: Optional[str] = None
+
+
 def _publish_committed_plugins() -> None:
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -511,17 +518,77 @@ def _publish_committed_plugins() -> None:
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return JSONResponse(
-        content=[
-            {
-                "id": cfg.identifier,
-                "name": cfg.display_name,
-                "description": cfg.description,
-                "compact_prompt_instructions": cfg.compact_prompt_instructions,
-            }
-            for cfg in AGENT_REGISTRY.list_agents()
-        ]
-    )
+    from plugins.service import resolve_installed_persona_manifest_tools
+
+    with get_db_session() as session:
+        payload = []
+        for cfg in AGENT_REGISTRY.list_agents():
+            tool_meta = resolve_installed_persona_manifest_tools(
+                session,
+                cfg.identifier,
+                fallback_tool_names=list(cfg.tool_names),
+            )
+            payload.append(
+                {
+                    "id": cfg.identifier,
+                    "name": cfg.display_name,
+                    "description": cfg.description,
+                    "compact_prompt_instructions": cfg.compact_prompt_instructions,
+                    "allowed_tools": tool_meta["allowed_tools"],
+                    "default_tools": tool_meta["default_tools"],
+                }
+            )
+    return JSONResponse(content=payload)
+
+
+@app.get("/api/personas/{persona_id}/tools", dependencies=[Depends(verify_api_key)])
+def get_persona_tools_route(
+    persona_id: str,
+    user_id: str = Query("owner"),
+    has_shizuku: bool = Query(False),
+    permission_tier: Optional[str] = Query(None),
+):
+    from plugins.service import get_persona_tool_config
+
+    agent_config = AGENT_REGISTRY.get(persona_id)
+    if agent_config is None:
+        raise HTTPException(status_code=404, detail=f"Persona '{persona_id}' not found")
+    try:
+        with get_db_session() as session:
+            return get_persona_tool_config(
+                session,
+                persona_id,
+                fallback_tool_names=list(agent_config.tool_names),
+                user_id=user_id,
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/personas/{persona_id}/tools", dependencies=[Depends(verify_api_key)])
+def update_persona_tools_route(persona_id: str, payload: PersonaToolsUpdateRequest):
+    from plugins.service import PluginCapabilityError, save_persona_tool_overlay
+
+    agent_config = AGENT_REGISTRY.get(persona_id)
+    if agent_config is None:
+        raise HTTPException(status_code=404, detail=f"Persona '{persona_id}' not found")
+    try:
+        with get_db_session() as session:
+            return save_persona_tool_overlay(
+                session,
+                persona_id,
+                payload.selected_tools,
+                fallback_tool_names=list(agent_config.tool_names),
+                user_id=payload.user_id,
+                has_shizuku=payload.has_shizuku,
+                permission_tier=payload.permission_tier,
+            )
+    except PluginCapabilityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
