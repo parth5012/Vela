@@ -1,0 +1,40 @@
+{
+  "id": "vela-test-tool-config",
+  "version": "1.0.0",
+  "name": "Tool Configurator Test Plugin",
+  "description": "Test plugin fixture declaring allowed_tools and default_tools for PLG-09.",
+  "author": "Vela",
+  "capabilities": ["personas", "tools"],
+  "permissions": [],
+  "minAppVersion": "1.0.0",
+  "tools": [
+    {
+      "name": "save_user_memory",
+      "description": "Saves a permanent fact about the user into long-term memory.",
+      "capabilities": { "standaloneReady": true }
+    },
+    {
+      "name": "web_search",
+      "description": "Search the web for up-to-date information.",
+      "capabilities": { "needsApiKey": true }
+    },
+    {
+      "name": "run_python_code",
+      "description": "Executes Python in a sandboxed server environment.",
+      "capabilities": { "needsApiKey": true }
+    }
+  ],
+  "agents": [
+    {
+      "id": "configurable_tester",
+      "name": "Configurable Tester",
+      "description": "Persona used to test tool configurator contracts.",
+      "icon": "🧪",
+      "system_prompt": "You are a test persona with configurable tools.",
+      "compact_prompt_instructions": "<persona><role>Configurable Tester</role></persona>",
+      "tool_names": ["save_user_memory", "web_search"],
+      "allowed_tools": ["save_user_memory", "web_search", "run_python_code"],
+      "default_tools": ["save_user_memory", "web_search"]
+    }
+  ]
+}
