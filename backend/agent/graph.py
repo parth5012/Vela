@@ -81,65 +81,83 @@ Example response format:
 {{"intent": "activate", "skill_name": "BrainstormingSkill"}} \n \n
 """
 
-    # 3. Query the LLM
+    # 3. Heuristic-first fast path (saves 1 LLM round trip / TTFT on normal chat).
+    from langchain_core.messages import HumanMessage
+
     intent = "none"
     skill_name = None
     parsed = False
 
-    try:
-        from langchain_core.messages import SystemMessage
+    user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+    user_text = _normalize_content(user_msg.content).lower() if (user_msg and user_msg.content) else ""
 
-        llm = _get_llm()
-        response = llm.invoke([SystemMessage(content=supervisor_prompt)] + list(state["messages"]))
-        response_content = response.content.strip()
+    deactivate_hit = bool(active_skill and any(word in user_text for word in ["stop", "exit", "deactivate", "cancel", "quit"]))
+    matched_skill = None
+    for s in skills:
+        name_lower = s.name.lower()
+        keyword = s.name.replace("Skill", "").lower()
+        if keyword and (keyword in user_text or name_lower in user_text):
+            matched_skill = s.name
+            break
 
-        # 4. Parse the LLM's response robustly
-        json_match = re.search(r"\{.*?\}", response_content, re.DOTALL)
-        if json_match:
-            data = json.loads(json_match.group(0))
-            if "intent" in data:
-                intent = data.get("intent")
-                skill_name = data.get("skill_name")
-                parsed = True
-    except RuntimeError as e:
-        if (
-            "script exhausted" in str(e).lower()
-            or type(e).__name__ == "DeterministicE2EError"
-            or getattr(e, "is_deterministic_e2e_error", False)
-        ):
-            raise
-        logger.error("Failed to query or parse supervisor LLM classification, falling back to heuristics", error=str(e))
-    except Exception as e:
-        logger.error("Failed to query or parse supervisor LLM classification, falling back to heuristics", error=str(e))
+    ambiguous = False
+    if deactivate_hit:
+        intent, skill_name, parsed = "deactivate", None, True
+    elif matched_skill:
+        intent, skill_name, parsed = "activate", matched_skill, True
+    elif active_skill:
+        intent, skill_name, parsed = "continue", active_skill, True
+    else:
+        intent, skill_name, parsed = "none", None, True
 
-    # Fallback to heuristic checks if parsing fails or outputs are invalid
-    if not parsed or intent not in ["activate", "deactivate", "continue", "none"]:
-        from langchain_core.messages import HumanMessage
+    use_llm_supervisor = str(config.get("VELA_SUPERVISOR_LLM_CLASSIFY", "0")).lower() in {"1", "true", "yes"}
+    if (not parsed) or (ambiguous and use_llm_supervisor):
+        try:
+            from langchain_core.messages import SystemMessage
 
-        user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
-        user_text = _normalize_content(user_msg.content).lower() if (user_msg and user_msg.content) else ""
-        
-        if active_skill and any(word in user_text for word in ["stop", "exit", "deactivate", "cancel", "quit"]):
-            intent = "deactivate"
-            skill_name = None
-        else:
-            matched_skill = None
-            for s in skills:
-                name_lower = s.name.lower()
-                keyword = s.name.replace("Skill", "").lower()
-                if keyword in user_text or name_lower in user_text:
-                    matched_skill = s.name
-                    break
-            
-            if matched_skill:
-                intent = "activate"
-                skill_name = matched_skill
-            elif active_skill:
-                intent = "continue"
-                skill_name = active_skill
-            else:
-                intent = "none"
+            llm = _get_llm()
+            response = llm.invoke([SystemMessage(content=supervisor_prompt)] + list(state["messages"]))
+            response_content = response.content.strip()
+
+            json_match = re.search(r"\{.*?\}", response_content, re.DOTALL)
+            if json_match:
+                data = json.loads(json_match.group(0))
+                if "intent" in data:
+                    intent = data.get("intent")
+                    skill_name = data.get("skill_name")
+                    parsed = True
+        except RuntimeError as e:
+            if (
+                "script exhausted" in str(e).lower()
+                or type(e).__name__ == "DeterministicE2EError"
+                or getattr(e, "is_deterministic_e2e_error", False)
+            ):
+                raise
+            logger.error("Failed to query or parse supervisor LLM classification, falling back to heuristics", error=str(e))
+        except Exception as e:
+            logger.error("Failed to query or parse supervisor LLM classification, falling back to heuristics", error=str(e))
+
+        if not parsed or intent not in ["activate", "deactivate", "continue", "none"]:
+            if active_skill and any(word in user_text for word in ["stop", "exit", "deactivate", "cancel", "quit"]):
+                intent = "deactivate"
                 skill_name = None
+            else:
+                matched_skill = None
+                for s in skills:
+                    name_lower = s.name.lower()
+                    keyword = s.name.replace("Skill", "").lower()
+                    if keyword in user_text or name_lower in user_text:
+                        matched_skill = s.name
+                        break
+                if matched_skill:
+                    intent = "activate"
+                    skill_name = matched_skill
+                elif active_skill:
+                    intent = "continue"
+                    skill_name = active_skill
+                else:
+                    intent = "none"
+                    skill_name = None
 
     # 5. Resolve new_active_skill
     new_active_skill = active_skill
