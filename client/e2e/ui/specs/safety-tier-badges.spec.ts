@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  appUrl,
   waitForControlHook,
   seedSafety,
   resetWorld,
@@ -11,7 +12,7 @@ test.describe('Safety Tier Badges & Safety Dialog', () => {
   });
 
   test('displays safety authorization dialog and resolves on Allow Once', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await seedSafety(page, {
@@ -38,7 +39,7 @@ test.describe('Safety Tier Badges & Safety Dialog', () => {
   });
 
   test('renders safety tier pills (Auto, Ask, Blocked) on tool calls', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await page.evaluate(() => {

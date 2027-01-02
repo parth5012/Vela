@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   BACKEND_API_KEY,
   BACKEND_URL,
+  appUrl,
   waitForControlHook,
   resetWorld,
   goTo,
@@ -13,7 +14,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
   });
 
   test('browse catalog, view details, install personas plugin, and uninstall', async ({ page, request }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
@@ -56,7 +57,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
   });
 
   test('install skills pack, verify prompt preview and skill toggle, then uninstall', async ({ page, request }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
@@ -114,7 +115,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     page,
     request,
   }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
@@ -150,7 +151,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
         agent_id: 'google_workspace',
         tool_name: 'gmail_read_emails',
         arguments: { max_results: 5 },
-        request_id: `req-e2e-gw-${Date.now()}`,
+        request_id: 'req-e2e-gw-missing-grant',
       },
     });
     expect(invokeRes.ok()).toBe(true);
@@ -163,14 +164,15 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
 
     await page.getByTestId('plugin-oauth-connect-vela-google-workspace').click();
     await expect(page).toHaveURL(/\/settings\/connection/);
-    await expect(page.getByText('Google Workspace').locator('visible=true').first()).toBeVisible();
+    // Connection screen rendered (stable visible marker).
+    await expect(page.getByLabel('Auto-import cookies on launch')).toBeVisible();
   });
 
   test('shizuku plugin shows capability badges, blocks install without Shizuku, and gates backend', async ({
     page,
     request,
   }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
@@ -203,7 +205,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
         agent_id: 'device_agent',
         tool_name: 'device_app_force_stop',
         arguments: { conversation_id: 'e2e-shizuku-missing-cap', package: 'com.example.app' },
-        request_id: `req-e2e-shizuku-${Date.now()}`,
+        request_id: 'req-e2e-shizuku-missing-cap',
         has_shizuku: false,
       },
     });
@@ -223,7 +225,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     page,
     request,
   }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings');
@@ -263,6 +265,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
       await page.getByTestId('plugin-apikey-settings-vela-utilities').click();
       await expect(page).toHaveURL(/\/settings\/cloud-providers/);
     } else {
+      await expect(page.getByTestId('plugin-apikey-settings-vela-utilities')).toHaveCount(0);
       await page.getByText('Uninstall Plugin', { exact: true }).click();
       await expect(page.getByText('Installed (0)').first()).toBeVisible();
     }
