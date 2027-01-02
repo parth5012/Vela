@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { createThrottledPersistStorage } from '../utils/throttledPersistStorage';
 import { useConfigStore } from './useConfigStore';
 import { clearAllTurnMetrics, clearTurnMetricsForThread } from './useTurnMetricsStore';
@@ -15,6 +15,7 @@ import {
   saveMessages,
   deleteThreadLocal,
   deleteMessageLocal,
+  deleteMessagesFrom,
   replaceThreadMessages,
   hydrateChatFromLocalDb,
   clearChatLocal,
@@ -109,7 +110,47 @@ const guardedAsyncStorage: StateStorage = {
 interface ChatPersistedState {
   threads: Thread[];
   activeThreadId: string | null;
-  messages: Record<string, Message[]>;
+  messages?: Record<string, Message[]>;
+}
+
+const WEB_FALLBACK_MAX_MESSAGES = 20;
+
+export interface ThreadPaginationMeta {
+  hasMore: boolean;
+  oldestId?: string;
+}
+
+function mergeIncomingMessages(
+  existing: Message[],
+  incoming: Message[],
+  prepend: boolean,
+  keepOlder = false
+): Message[] {
+  const existingById = new Map(existing.map((m) => [m.id, m]));
+  const preserveUnfolded = (msg: Message): Message => {
+    const prev = existingById.get(msg.id);
+    if (prev && !prev.folded && msg.folded) {
+      return prev;
+    }
+    return msg;
+  };
+
+  if (prepend) {
+    const seenIds = new Set(existing.map((m) => m.id));
+    const older = incoming.filter((m) => !seenIds.has(m.id)).map(preserveUnfolded);
+    return [...older, ...existing];
+  }
+
+  const nextIncoming = incoming.map(preserveUnfolded);
+  if (keepOlder && existing.length > 0 && incoming.length > 0) {
+    const incomingIds = new Set(incoming.map((m) => m.id));
+    const firstOverlapIdx = existing.findIndex((m) => incomingIds.has(m.id));
+    if (firstOverlapIdx > 0) {
+      const olderPrefix = existing.slice(0, firstOverlapIdx);
+      return [...olderPrefix, ...nextIncoming];
+    }
+  }
+  return nextIncoming;
 }
 
 const chatPersistStorage = createThrottledPersistStorage<ChatPersistedState>(
@@ -149,6 +190,8 @@ interface ChatState {
   threads: Thread[];
   activeThreadId: string | null;
   messages: Record<string, Message[]>;
+  threadMeta: Record<string, ThreadPaginationMeta>;
+  threadListMeta: ThreadPaginationMeta;
   hasHydrated: boolean;
   createThread: (title: string, id: string, agent?: string) => void;
   selectThread: (id: string | null) => void;
@@ -160,9 +203,24 @@ interface ChatState {
   addMessage: (threadId: string, message: Message) => void;
   appendToken: (threadId: string, token: string) => void;
   updateLastMessageContent: (threadId: string, content: string) => void;
+  replaceMessageContent: (
+    threadId: string,
+    messageId: string,
+    content: string,
+    patch?: Partial<Message>
+  ) => void;
   removeLastEmptyAssistant: (threadId: string) => void;
   setThreads: (threads: Thread[]) => void;
+  mergeThreadListPage: (
+    threads: Thread[],
+    options?: { append?: boolean; hasMore?: boolean; oldestId?: string }
+  ) => void;
   setHistory: (threadId: string, history: Message[]) => void;
+  mergeHistoryPage: (
+    threadId: string,
+    history: Message[],
+    options?: { prepend?: boolean; hasMore?: boolean; oldestId?: string }
+  ) => void;
   setStreamingThread: (threadId: string, isStreaming: boolean) => void;
   isThreadStreaming: (threadId: string) => boolean;
   clearStore: () => void;
@@ -179,6 +237,8 @@ export const useChatStore = create<ChatState>()(
       threads: [],
       activeThreadId: null,
       messages: {},
+      threadMeta: {},
+      threadListMeta: { hasMore: false },
       hasHydrated: false,
       pendingPrompt: null,
       setPendingPrompt: (pendingPrompt) => set({ pendingPrompt }),
@@ -444,12 +504,110 @@ export const useChatStore = create<ChatState>()(
         set({ threads });
         saveThreads(threads).catch(() => {});
       },
+      mergeThreadListPage: (incomingThreads, options = {}) => {
+        const append = options.append === true;
+        set((state) => {
+          const incomingIds = new Set(incomingThreads.map((t) => t.id));
+          let nextThreads: Thread[];
+          if (append) {
+            const seen = new Set(state.threads.map((t) => t.id));
+            nextThreads = [
+              ...state.threads,
+              ...incomingThreads.filter((t) => !seen.has(t.id)),
+            ];
+          } else {
+            const preservedOlder = state.threads.filter((t) => !incomingIds.has(t.id));
+            nextThreads = [...incomingThreads, ...preservedOlder];
+          }
+          const nextOldestId = append
+            ? (options.oldestId ?? incomingThreads[incomingThreads.length - 1]?.id ?? state.threadListMeta.oldestId)
+            : (options.oldestId ?? state.threadListMeta.oldestId ?? incomingThreads[incomingThreads.length - 1]?.id);
+          return {
+            threads: nextThreads,
+            threadListMeta: {
+              hasMore:
+                options.hasMore !== undefined
+                  ? options.hasMore
+                  : state.threadListMeta.hasMore,
+              oldestId: nextOldestId,
+            },
+          };
+        });
+        if (incomingThreads.length > 0) {
+          saveThreads(incomingThreads).catch(() => {});
+        }
+      },
       setHistory: (threadId, history) => {
         if (get().isThreadStreaming(threadId)) return;
+        const existing = get().messages[threadId] || [];
+        const merged = mergeIncomingMessages(existing, history, false);
         set((state) => ({
-          messages: { ...state.messages, [threadId]: history },
+          messages: { ...state.messages, [threadId]: merged },
         }));
-        saveMessages(threadId, history).catch(() => {});
+        const existingById = new Map(existing.map((e) => [e.id, e]));
+        const toPersist = history.filter((incoming) => {
+          const prev = existingById.get(incoming.id);
+          return !(prev && !prev.folded && incoming.folded);
+        });
+        if (toPersist.length > 0) {
+          saveMessages(threadId, toPersist).catch(() => {});
+        }
+      },
+      mergeHistoryPage: (threadId, history, options = {}) => {
+        if (get().isThreadStreaming(threadId)) return;
+        const prepend = options.prepend === true;
+        const existing = get().messages[threadId] || [];
+        const keepOlder = !prepend && options.hasMore === true;
+        const merged = mergeIncomingMessages(existing, history, prepend, keepOlder);
+        const keptOlderPrefix = !prepend && merged.length > history.length;
+        set((state) => ({
+          messages: { ...state.messages, [threadId]: merged },
+          threadMeta: {
+            ...state.threadMeta,
+            [threadId]: {
+              hasMore:
+                options.hasMore !== undefined
+                  ? options.hasMore
+                  : (state.threadMeta[threadId]?.hasMore ?? false),
+              oldestId: keptOlderPrefix
+                ? (state.threadMeta[threadId]?.oldestId ?? merged[0]?.id)
+                : (options.oldestId ?? merged[0]?.id),
+            },
+          },
+        }));
+        const existingById = new Map(existing.map((e) => [e.id, e]));
+        const toPersist = history.filter((incoming) => {
+          const prev = existingById.get(incoming.id);
+          return !(prev && !prev.folded && incoming.folded);
+        });
+        if (toPersist.length > 0) {
+          saveMessages(threadId, toPersist).catch(() => {});
+        }
+      },
+      replaceMessageContent: (threadId, messageId, content, patch = {}) => {
+        let updatedMessage: Message | null = null;
+        set((state) => {
+          const current = state.messages[threadId] || [];
+          const idx = current.findIndex((m) => m.id === messageId);
+          if (idx === -1) return {};
+          const nextMsg: Message = {
+            ...current[idx],
+            ...patch,
+            content,
+          };
+          updatedMessage = nextMsg;
+          const nextList = [...current];
+          nextList[idx] = nextMsg;
+          return {
+            messages: {
+              ...state.messages,
+              [threadId]: nextList,
+            },
+          };
+        });
+        if (updatedMessage) {
+          saveMessage(threadId, updatedMessage).catch(() => {});
+        }
       },
       setStreamingThread: (threadId, isStreaming) => {
         const currentPhase = getSharedStreamPhase(threadId);
@@ -470,7 +628,7 @@ export const useChatStore = create<ChatState>()(
           clearTimeout(persistDebounceTimers[id]);
           delete persistDebounceTimers[id];
         });
-        set({ threads: [], activeThreadId: null, messages: {} });
+        set({ threads: [], activeThreadId: null, messages: {}, threadMeta: {}, threadListMeta: { hasMore: false } });
         clearAllTurnMetrics();
         flushChatPersist().catch(() => {});
         clearChatLocal().catch(() => {});
@@ -515,6 +673,7 @@ export const useChatStore = create<ChatState>()(
             active_skill: parentThread?.active_skill ?? null,
           };
 
+          const parentHasMore = Boolean(state.threadMeta[parentThreadId]?.hasMore);
           return {
             threads: [newThread, ...state.threads],
             activeThreadId: newThreadId,
@@ -522,6 +681,15 @@ export const useChatStore = create<ChatState>()(
               ...state.messages,
               [newThreadId]: branchedMessages,
             },
+            threadMeta: parentHasMore
+              ? {
+                  ...state.threadMeta,
+                  [newThreadId]: {
+                    hasMore: true,
+                    oldestId: branchedMessages[0]?.id,
+                  },
+                }
+              : state.threadMeta,
           };
         });
 
@@ -554,6 +722,8 @@ export const useChatStore = create<ChatState>()(
           }
         }
 
+        const hadMore = Boolean(get().threadMeta[threadId]?.hasMore);
+        const hadUptoLocal = (get().messages[threadId] || []).some((m) => m.id === uptoMessageId);
         set((state) => {
           const current = state.messages[threadId] || [];
           const index = current.findIndex((m) => m.id === uptoMessageId);
@@ -569,13 +739,17 @@ export const useChatStore = create<ChatState>()(
 
         const truncated = useChatStore.getState().messages[threadId] || [];
         clearTurnMetricsForThread(threadId, new Set(truncated.map((m) => m.id)));
-        replaceThreadMessages(threadId, truncated).catch(() => {});
+        if (hadMore && hadUptoLocal) {
+          deleteMessagesFrom(threadId, uptoMessageId).catch(() => {});
+        } else if (!hadMore) {
+          replaceThreadMessages(threadId, truncated).catch(() => {});
+        }
       },
     }),
     {
       name: 'vela-chat-storage',
       storage: chatPersistStorage,
-      version: 2,
+      version: 3,
       migrate: (persistedState: any, version: number) => {
         if (persistedState && Array.isArray(persistedState.threads)) {
           persistedState.threads = persistedState.threads.map((thread: any) => {
@@ -589,13 +763,29 @@ export const useChatStore = create<ChatState>()(
         if (version < 2 && persistedState && 'streamingThreadIds' in persistedState) {
           delete persistedState.streamingThreadIds;
         }
+        if (version < 3 && persistedState && 'messages' in persistedState) {
+          delete persistedState.messages;
+        }
         return persistedState;
       },
-      partialize: (state) => ({
-        threads: state.threads,
-        activeThreadId: state.activeThreadId,
-        messages: state.messages,
-      }),
+      partialize: (state): ChatPersistedState => {
+        if (Platform.OS === 'web' && !isLocalDbAvailable() && state.activeThreadId) {
+          const activeList = state.messages[state.activeThreadId];
+          if (Array.isArray(activeList) && activeList.length > 0) {
+            return {
+              threads: state.threads,
+              activeThreadId: state.activeThreadId,
+              messages: {
+                [state.activeThreadId]: activeList.slice(-WEB_FALLBACK_MAX_MESSAGES),
+              },
+            };
+          }
+        }
+        return {
+          threads: state.threads,
+          activeThreadId: state.activeThreadId,
+        };
+      },
       onRehydrateStorage: (state) => () => {
         // Ensure migrations run before reading from SQLite, then hydrate the
         // store from the local database (source of truth) so the UI can render

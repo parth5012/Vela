@@ -1,0 +1,1 @@
+ALTER TABLE `messages` ADD `projection_meta` text;

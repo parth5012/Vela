@@ -56,11 +56,12 @@ describe('chat persist throttling', () => {
 
     expect(setItemMock).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(setItemMock.mock.calls[0][1] as string);
-    expect(payload.state.messages.t1[0].content).toContain('tok59');
+    expect(payload.state.messages).toBeUndefined();
     expect(payload.state.activeThreadId).toBe('t1');
+    expect(useChatStore.getState().messages.t1[0].content).toContain('tok59');
   });
 
-  it('still migrates a v1 persisted payload (persona -> agent)', async () => {
+  it('still migrates a v1 persisted payload (persona -> agent) and drops legacy messages', async () => {
     await flushChatPersist();
     await AsyncStorage.setItem(
       'vela-chat-storage',
@@ -70,7 +71,7 @@ describe('chat persist throttling', () => {
             { id: 'legacy', title: 'L', updated_at: new Date(0).toISOString(), persona: 'scout' },
           ],
           activeThreadId: 'legacy',
-          messages: {},
+          messages: { legacy: [{ id: 'old-m1', role: 'user', content: 'huge legacy blob' }] },
         },
         version: 1,
       })
@@ -79,5 +80,10 @@ describe('chat persist throttling', () => {
     await useChatStore.persist.rehydrate();
 
     expect(useChatStore.getState().threads.find((t) => t.id === 'legacy')?.agent).toBe('scout');
+    await flushChatPersist();
+    const calls = (AsyncStorage.setItem as jest.Mock).mock.calls;
+    const latest = JSON.parse(calls[calls.length - 1][1] as string);
+    expect(latest.version).toBe(3);
+    expect(latest.state.messages).toBeUndefined();
   });
 });

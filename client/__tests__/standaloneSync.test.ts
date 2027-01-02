@@ -53,6 +53,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('../db/chatRepository', () => ({
   markMessageSynced: jest.fn(async () => {}),
   hydrateChatFromLocalDb: jest.fn(async () => {}),
+  isLocalDbAvailable: jest.fn(() => false),
 }));
 
 import {

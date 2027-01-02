@@ -73,7 +73,12 @@ function areMessageRowPropsEqual(prev: MessageRowProps, next: MessageRowProps): 
     prevMsg.id !== nextMsg.id ||
     prevMsg.content !== nextMsg.content ||
     prevMsg.created_at !== nextMsg.created_at ||
-    prevMsg.attachments !== nextMsg.attachments
+    prevMsg.attachments !== nextMsg.attachments ||
+    prevMsg.folded !== nextMsg.folded ||
+    prevMsg.truncated !== nextMsg.truncated ||
+    prevMsg.full_bytes !== nextMsg.full_bytes ||
+    prevMsg.folded_summary?.omitted_bytes !== nextMsg.folded_summary?.omitted_bytes ||
+    prevMsg.folded_summary?.tool_count !== nextMsg.folded_summary?.tool_count
   ) {
     return false;
   }

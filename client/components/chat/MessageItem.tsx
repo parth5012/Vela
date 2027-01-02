@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import RichText from './RichText';
 import BubbleFooter from './BubbleFooter';
@@ -7,6 +7,8 @@ import ImageAttachmentView from './ImageAttachmentView';
 import { ImageGenerationCard } from './ImageGenerationCard';
 import type { Message } from '../../types/chat';
 import { useActiveStreamStore } from '../../store/useActiveStreamStore';
+import { useChatStore } from '../../store/useChatStore';
+import { fetchFullMessageContent } from '../../utils/history';
 import type { ThemeName } from '../../utils/theme';
 import { FONT_SIZES } from '../../utils/theme';
 import { DEFAULT_ELEVATION } from '../../utils/elevation';
@@ -70,6 +72,35 @@ function MessageItemBase({
     isStreaming && s.streamingMessageId === message.id ? s.streamingText : ''
   );
   const effectiveContent = isStreaming && streamingText ? streamingText : message.content;
+  const [loadingFull, setLoadingFull] = useState(false);
+  const [loadFullFailed, setLoadFullFailed] = useState(false);
+
+  useEffect(() => {
+    setLoadFullFailed(false);
+  }, [message.id]);
+
+  const handleLoadFull = async () => {
+    const activeThreadId = useChatStore.getState().activeThreadId;
+    if (!activeThreadId || loadingFull) return;
+    setLoadingFull(true);
+    setLoadFullFailed(false);
+    try {
+      const content = await fetchFullMessageContent(activeThreadId, message.id);
+      if (content === null) {
+        setLoadFullFailed(true);
+      }
+    } finally {
+      setLoadingFull(false);
+    }
+  };
+
+  const foldedBytes = message.folded_summary?.omitted_bytes ?? 0;
+  const foldedLabel =
+    foldedBytes >= 1024
+      ? `${(foldedBytes / 1024).toFixed(1)} KB`
+      : foldedBytes > 0
+        ? `${foldedBytes} B`
+        : '';
 
   return (
     <View
@@ -225,6 +256,38 @@ function MessageItemBase({
             </View>
           )}
 
+          {!isUser && !isStreaming && message.folded && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Load full message trace"
+              disabled={loadingFull}
+              onPress={handleLoadFull}
+              style={{
+                alignSelf: 'flex-start',
+                marginTop: 6,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: colors.glassBorder,
+                backgroundColor: colors.glass,
+                opacity: loadingFull ? 0.6 : 1,
+              }}
+            >
+              <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '600' }}>
+                {loadingFull
+                  ? 'Loading full trace…'
+                  : loadFullFailed
+                    ? "Couldn't load full trace · Retry"
+                    : message.truncated
+                      ? 'Load full response'
+                      : foldedLabel
+                        ? `Work folded · Load full (${foldedLabel})`
+                        : 'Work folded · Load full'}
+              </Text>
+            </Pressable>
+          )}
+
           <BubbleFooter
             messageId={message.id}
             createdAt={message.created_at}
@@ -303,7 +366,12 @@ function areMessageItemPropsEqual(prev: MessageItemProps, next: MessageItemProps
     prev.message.id !== next.message.id ||
     prev.message.content !== next.message.content ||
     prev.message.created_at !== next.message.created_at ||
-    prev.message.attachments !== next.message.attachments
+    prev.message.attachments !== next.message.attachments ||
+    prev.message.folded !== next.message.folded ||
+    prev.message.truncated !== next.message.truncated ||
+    prev.message.full_bytes !== next.message.full_bytes ||
+    prev.message.folded_summary?.omitted_bytes !== next.message.folded_summary?.omitted_bytes ||
+    prev.message.folded_summary?.tool_count !== next.message.folded_summary?.tool_count
   ) {
     return false;
   }

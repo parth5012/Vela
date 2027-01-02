@@ -34,6 +34,7 @@ export const messages = sqliteTable('messages', {
   created_at: integer('created_at').notNull(),
   pending: integer('pending', { mode: 'boolean' }).default(false).notNull(),
   server_id: text('server_id'),
+  projection_meta: text('projection_meta'),
 });
 
 export const operationLog = sqliteTable('operation_log', {

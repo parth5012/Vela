@@ -826,7 +826,7 @@ async function runLoadStartersFromServer(
   const sequence = starterMutationSequence;
   await enqueueStarterSync(async () => {
     const response = await fetchWithTimeout(
-      `${base}/api/plugins`,
+      `${base}/api/plugins?view=starters`,
       {
         method: 'GET',
         headers: starterRequestHeaders(apiKey),

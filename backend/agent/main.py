@@ -40,6 +40,13 @@ from pydantic import AliasChoices, BaseModel, Field, StrictBool
 from admin.bootstrap import bootstrap_render_key
 from admin.router import admin_api_router, admin_page_router
 from agent.graph import graph
+from agent.history_projection import (
+    MAX_COMPACT_FINAL_TEXT_BYTES,
+    MAX_COMPACT_THREAD_BYTES,
+    fold_agent_response,
+    normalize_experience_id,
+    truncate_text_utf8,
+)
 from agent.registry import AGENT_REGISTRY, AgentConfig
 from cron.consolidate import run_daily_briefing, run_self_improvement
 from db.client import DBClient
@@ -367,6 +374,33 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Vela Server", lifespan=lifespan)
 
+
+class _JsonGZipMiddleware:
+    """Apply gzip compression to JSON/non-streaming HTTP responses without buffering SSE or WS."""
+
+    def __init__(self, app: Any, minimum_size: int = 1024) -> None:
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self._raw_app = app
+        self._gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self._raw_app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path in ("/chat/message", "/chat/stream", "/ws/omni"):
+            await self._raw_app(scope, receive, send)
+            return
+        for key, value in scope.get("headers", ()):
+            if key == b"accept" and b"text/event-stream" in value.lower():
+                await self._raw_app(scope, receive, send)
+                return
+        await self._gzip_app(scope, receive, send)
+
+
+app.add_middleware(_JsonGZipMiddleware, minimum_size=1024)
+
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
@@ -421,10 +455,13 @@ def health_check(background_tasks: BackgroundTasks):
 
 
 @app.get("/chat/threads", dependencies=[Depends(verify_api_key)])
-def list_threads():
+def list_threads(
+    limit: int = Query(50, ge=1, le=500),
+    before_id: Optional[str] = Query(None),
+):
     try:
         with get_db_session() as session:
-            rows = (
+            query = (
                 session.query(
                     Conversation.id,
                     Conversation.title,
@@ -437,20 +474,46 @@ def list_threads():
                     Conversation.telegram_chat_id.is_(None),
                     Conversation.discord_channel_id.is_(None),
                 )
-                .order_by(Conversation.updated_at.desc())
+            )
+            if before_id:
+                anchor = (
+                    session.query(Conversation.updated_at, Conversation.id)
+                    .filter_by(id=before_id)
+                    .first()
+                )
+                if anchor and anchor[0] is not None:
+                    anchor_ts, anchor_id = anchor
+                    query = query.filter(
+                        (Conversation.updated_at < anchor_ts)
+                        | ((Conversation.updated_at == anchor_ts) & (Conversation.id < anchor_id))
+                    )
+            rows = (
+                query.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+                .limit(limit + 1)
                 .all()
             )
-            return JSONResponse([
-                {
-                    "id": conv_id,
-                    "title": title or "New Chat",
-                    "agent": agent,
-                    "is_pinned": is_pinned,
-                    "created_at": created_at.isoformat(),
-                    "updated_at": updated_at.isoformat(),
-                }
-                for conv_id, title, agent, is_pinned, created_at, updated_at in rows
-            ])
+            has_more = len(rows) > limit
+            if has_more:
+                rows = rows[:limit]
+            oldest_id = rows[-1][0] if rows else ""
+            headers = {
+                "X-Has-More": "true" if has_more else "false",
+                "X-Oldest-Id": oldest_id,
+            }
+            return JSONResponse(
+                [
+                    {
+                        "id": conv_id,
+                        "title": title or "New Chat",
+                        "agent": agent,
+                        "is_pinned": is_pinned,
+                        "created_at": created_at.isoformat(),
+                        "updated_at": updated_at.isoformat(),
+                    }
+                    for conv_id, title, agent, is_pinned, created_at, updated_at in rows
+                ],
+                headers=headers,
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -510,7 +573,18 @@ def _publish_committed_plugins() -> None:
 
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
-def list_personas():
+def list_personas(view: Literal["full", "summary"] = Query("full")):
+    if view == "summary":
+        return JSONResponse(
+            content=[
+                {
+                    "id": cfg.identifier,
+                    "name": cfg.display_name,
+                    "description": cfg.description,
+                }
+                for cfg in AGENT_REGISTRY.list_agents()
+            ]
+        )
     return JSONResponse(
         content=[
             {
@@ -528,8 +602,28 @@ def list_personas():
 def list_plugins(
     refresh: bool = Query(False),
     has_shizuku: Optional[bool] = Query(None),
+    view: Literal["full", "starters"] = Query("full"),
 ):
     starter_catalog = get_catalog_service().get_catalog()
+    if view == "starters":
+        with _plugin_lifecycle_lock:
+            with get_db_session() as session:
+                starters = list_installed_starters(session)
+        return JSONResponse(
+            content={
+                "source": "bundled",
+                "plugins": [
+                    {
+                        "id": entry.get("id"),
+                        "name": entry.get("name"),
+                        "version": entry.get("version"),
+                        "starter_cards": entry.get("starter_cards", []),
+                    }
+                    for entry in starter_catalog.as_dicts()
+                ],
+                "starters": starters,
+            }
+        )
     with _plugin_lifecycle_lock:
         with get_db_session() as session:
             starters = list_installed_starters(session)
@@ -698,11 +792,100 @@ def get_plugin_detail(plugin_id: str):
     return item
 
 
+def _project_compact_turn(
+    exp_id: str,
+    user_query: str,
+    agent_response: str | None,
+    created_at: datetime,
+    skip_fold: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    created_iso = created_at.isoformat()
+    raw_response = agent_response or ""
+    full_bytes = len(raw_response.encode("utf-8"))
+    folded_meta = None
+    truncated = False
+    if skip_fold:
+        projected_content = raw_response
+    else:
+        projected_content, folded_meta = fold_agent_response(raw_response)
+        projected_content, truncated = truncate_text_utf8(
+            projected_content, MAX_COMPACT_FINAL_TEXT_BYTES
+        )
+
+    usr_msg: dict[str, Any] = {
+        "id": f"usr-{exp_id}",
+        "role": "user",
+        "content": user_query,
+        "created_at": created_iso,
+    }
+    ast_msg: dict[str, Any] = {
+        "id": f"ast-{exp_id}",
+        "role": "assistant",
+        "content": projected_content,
+        "created_at": created_iso,
+    }
+    if folded_meta is not None or truncated:
+        ast_msg["folded"] = True
+        ast_msg["full_bytes"] = full_bytes
+        if folded_meta is not None:
+            ast_msg["folded_summary"] = folded_meta
+        if truncated:
+            ast_msg["truncated"] = True
+    return usr_msg, ast_msg
+
+
+def _build_compact_history(
+    rows: list[tuple[Any, Any, Any, Any]],
+    is_streaming_thread: bool,
+) -> tuple[list[dict[str, Any]], str, bool]:
+    kept_pairs: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+    total_bytes = 2
+    hit_budget = False
+    for idx, (exp_id, user_query, agent_response, created_at) in enumerate(rows):
+        usr_msg, ast_msg = _project_compact_turn(
+            exp_id, user_query, agent_response, created_at, skip_fold=is_streaming_thread and idx == 0
+        )
+        pair_bytes = len(json.dumps([usr_msg, ast_msg], separators=(",", ":")).encode("utf-8"))
+        if kept_pairs and total_bytes + pair_bytes > MAX_COMPACT_THREAD_BYTES:
+            hit_budget = True
+            break
+        total_bytes += pair_bytes
+        kept_pairs.append((usr_msg, ast_msg, exp_id))
+
+    kept_pairs.reverse()
+    oldest_exp_id = kept_pairs[0][2] if kept_pairs else ""
+    messages: list[dict[str, Any]] = []
+    for usr_msg, ast_msg, _exp_id in kept_pairs:
+        messages.extend((usr_msg, ast_msg))
+    return messages, oldest_exp_id, hit_budget
+
+
+def _build_full_history(rows: list[tuple[Any, Any, Any, Any]]) -> tuple[list[dict[str, Any]], str]:
+    oldest_exp_id = rows[0][0] if rows else ""
+    messages: list[dict[str, Any]] = []
+    for exp_id, user_query, agent_response, created_at in rows:
+        created_iso = created_at.isoformat()
+        messages.append({
+            "id": f"usr-{exp_id}",
+            "role": "user",
+            "content": user_query,
+            "created_at": created_iso,
+        })
+        messages.append({
+            "id": f"ast-{exp_id}",
+            "role": "assistant",
+            "content": agent_response,
+            "created_at": created_iso,
+        })
+    return messages, oldest_exp_id
+
+
 @app.get("/chat/threads/{thread_id}", dependencies=[Depends(verify_api_key)])
 def get_thread_history(
     thread_id: str,
     limit: Optional[int] = Query(None, ge=1, le=5000),
     before_id: Optional[str] = Query(None),
+    view: Literal["full", "compact"] = Query("full"),
 ):
     normalized_id = normalize_thread_id(thread_id)
     try:
@@ -716,36 +899,94 @@ def get_thread_history(
                 Experience.agent_response,
                 Experience.created_at,
             ).filter(Experience.conversation_id == normalized_id)
-            if before_id:
-                anchor = session.query(Experience.created_at).filter_by(id=before_id).first()
+            normalized_before = normalize_experience_id(before_id)
+            if normalized_before:
+                anchor = (
+                    session.query(Experience.created_at, Experience.id)
+                    .filter_by(id=normalized_before, conversation_id=normalized_id)
+                    .first()
+                )
                 if anchor and anchor[0] is not None:
-                    query = query.filter(Experience.created_at < anchor[0])
+                    anchor_ts, anchor_id = anchor
+                    include_anchor = bool(before_id and before_id.strip().startswith("ast-"))
+                    id_cmp = (
+                        Experience.id <= anchor_id
+                        if include_anchor
+                        else Experience.id < anchor_id
+                    )
+                    query = query.filter(
+                        (Experience.created_at < anchor_ts)
+                        | ((Experience.created_at == anchor_ts) & id_cmp)
+                    )
+            has_more = False
             if limit:
-                rows = query.order_by(Experience.created_at.desc()).limit(limit).all()
-                rows.reverse()
+                rows = (
+                    query.order_by(Experience.created_at.desc(), Experience.id.desc())
+                    .limit(limit + 1)
+                    .all()
+                )
+                if len(rows) > limit:
+                    has_more = True
+                    rows = rows[:limit]
+            elif view == "compact":
+                rows = query.order_by(Experience.created_at.desc(), Experience.id.desc()).all()
             else:
-                rows = query.order_by(Experience.created_at.asc()).all()
+                rows = query.order_by(Experience.created_at.asc(), Experience.id.asc()).all()
 
-            messages = []
-            for exp_id, user_query, agent_response, created_at in rows:
-                created_iso = created_at.isoformat()
-                messages.append({
-                    "id": f"usr-{exp_id}",
-                    "role": "user",
-                    "content": user_query,
-                    "created_at": created_iso,
-                })
-                messages.append({
-                    "id": f"ast-{exp_id}",
-                    "role": "assistant",
-                    "content": agent_response,
-                    "created_at": created_iso,
-                })
-            return JSONResponse(messages)
+            if view == "compact":
+                messages, oldest_exp_id, hit_budget = _build_compact_history(
+                    rows, normalized_id in ACTIVE_STREAM_TASKS
+                )
+                has_more = has_more or hit_budget
+            else:
+                if limit:
+                    rows.reverse()
+                messages, oldest_exp_id = _build_full_history(rows)
+
+            return JSONResponse(
+                messages,
+                headers={
+                    "X-Has-More": "true" if has_more else "false",
+                    "X-Oldest-Id": oldest_exp_id,
+                },
+            )
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.get("/chat/threads/{thread_id}/messages/{message_id}/full", dependencies=[Depends(verify_api_key)])
+def get_thread_message_full(thread_id: str, message_id: str):
+    normalized_id = normalize_thread_id(thread_id)
+    exp_id = normalize_experience_id(message_id)
+    if not exp_id:
+        raise HTTPException(status_code=404, detail="Message not found")
+    is_user = message_id.startswith("usr-")
+    with get_db_session() as session:
+        row = (
+            session.query(
+                Experience.id,
+                Experience.user_query,
+                Experience.agent_response,
+                Experience.created_at,
+            )
+            .filter(
+                Experience.conversation_id == normalized_id,
+                Experience.id == exp_id,
+            )
+            .first()
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Message not found")
+        found_id, user_query, agent_response, created_at = row
+        return JSONResponse({
+            "id": f"usr-{found_id}" if is_user else f"ast-{found_id}",
+            "role": "user" if is_user else "assistant",
+            "content": user_query if is_user else agent_response,
+            "created_at": created_at.isoformat(),
+            "folded": False,
+        })
 
 
 
@@ -2992,7 +3233,8 @@ def sync_push(payload: SyncPushPayload):
 @app.get("/api/sync/pull", dependencies=[Depends(verify_api_key)])
 def sync_pull(
     cursor: Optional[str] = Query(None, description="The last known server ULID"),
-    limit: int = Query(50, description="The maximum number of items to return")
+    limit: int = Query(50, ge=1, le=100, description="The maximum number of items to return"),
+    view: Literal["full", "compact"] = Query("full"),
 ):
     with get_db_session() as session:
         query = (
@@ -3022,20 +3264,34 @@ def sync_pull(
 
         latest_ulid = rows[-1][0] if rows else cursor
 
-        operations = [
-            {
+        operations = []
+        for msg_id, conv_id, role, content, provider, created_at in rows:
+            projected_content = content
+            payload_meta: dict[str, Any] = {}
+            if view == "compact" and role == "assistant" and isinstance(content, str):
+                projected_content, folded_meta = fold_agent_response(content)
+                projected_content, truncated = truncate_text_utf8(
+                    projected_content, MAX_COMPACT_FINAL_TEXT_BYTES
+                )
+                if folded_meta is not None or truncated:
+                    payload_meta["folded"] = True
+                    payload_meta["full_bytes"] = len(content.encode("utf-8"))
+                    if folded_meta is not None:
+                        payload_meta["folded_summary"] = folded_meta
+                    if truncated:
+                        payload_meta["truncated"] = True
+            operations.append({
                 "id": msg_id,
                 "type": "message",
                 "conversation_id": conv_id,
                 "payload": {
                     "role": role,
-                    "content": content,
+                    "content": projected_content,
                     "provider": provider,
                     "created_at": created_at,
+                    **payload_meta,
                 },
-            }
-            for msg_id, conv_id, role, content, provider, created_at in rows
-        ]
+            })
 
     return JSONResponse({
         "operations": operations,

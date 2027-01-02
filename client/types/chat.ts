@@ -18,12 +18,22 @@ export interface ChatAttachment {
   url?: string;
 }
 
+export interface FoldedSummary {
+  omitted_bytes: number;
+  tools: string[];
+  tool_count: number;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   created_at?: string;
   attachments?: ChatAttachment[];
+  folded?: boolean;
+  full_bytes?: number;
+  folded_summary?: FoldedSummary;
+  truncated?: boolean;
 }
 
 export interface Thread {

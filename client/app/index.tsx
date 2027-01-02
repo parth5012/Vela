@@ -32,7 +32,9 @@ import { usePluginStore } from '../store/usePluginStore';
 import { mergeStarterSources } from '../utils/pluginStarters';
 import { useChatStore } from '../store/useChatStore';
 import type { Message, Thread } from '../types/chat';
-import { isToolMarked, markToolExecuted } from '../db/chatRepository';
+import { isToolMarked, markToolExecuted, ensureThreadLoaded, loadMessagesPage } from '../db/chatRepository';
+import { fetchThreadHistory } from '../utils/history';
+import { parseSafeDate } from '../utils/date';
 import { useAurora } from '../hooks/useAurora';
 import RichText from '../components/chat/RichText';
 import MessageItem from '../components/chat/MessageItem';
@@ -856,6 +858,9 @@ interface ChatFeedListProps {
   onCopyText: (text: string) => void;
   renderSegment: MessageRowProps['renderSegment'];
   actionHandlersRef: React.RefObject<ChatActionBarHandlers>;
+  hasMoreOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 const ChatFeedList = React.memo(
@@ -879,6 +884,9 @@ const ChatFeedList = React.memo(
       onCopyText,
       renderSegment,
       actionHandlersRef,
+      hasMoreOlder,
+      loadingOlder,
+      onLoadOlder,
     },
     ref
   ) {
@@ -990,6 +998,31 @@ const ChatFeedList = React.memo(
         contentContainerStyle={styles.messagesList}
         keyboardShouldPersistTaps="handled"
         renderItem={renderItem}
+        ListFooterComponent={
+          hasMoreOlder && onLoadOlder ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Load earlier messages"
+              disabled={loadingOlder}
+              onPress={onLoadOlder}
+              style={{
+                alignSelf: 'center',
+                marginVertical: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: colors.glassBorder,
+                backgroundColor: colors.glass,
+                opacity: loadingOlder ? 0.6 : 1,
+              }}
+            >
+              <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '600' }}>
+                {loadingOlder ? 'Loading earlier messages…' : 'Load earlier messages'}
+              </Text>
+            </PressableScale>
+          ) : null
+        }
       />
     );
   })
@@ -1081,6 +1114,10 @@ export default function ChatScreen() {
   const activeMessages = useChatStore((state) =>
     state.activeThreadId ? state.messages[state.activeThreadId] || EMPTY_MESSAGES : EMPTY_MESSAGES
   );
+  const activeThreadMeta = useChatStore((state) =>
+    state.activeThreadId ? state.threadMeta[state.activeThreadId] : undefined
+  );
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const setStreamingThread = useChatStore((state) => state.setStreamingThread);
   const selectThread = useChatStore((state) => state.selectThread);
   const deleteThread = useChatStore((state) => state.deleteThread);
@@ -1287,7 +1324,7 @@ export default function ChatScreen() {
     let cancelled = false;
     const fetchAgents = async () => {
       try {
-        const res = await fetch(`${apiUrl}/chat/personas`, {
+        const res = await fetch(`${apiUrl}/chat/personas?view=summary`, {
           headers: { 'Authorization': `Bearer ${apiKey}` }
         });
         if (!res.ok) return;
@@ -1303,6 +1340,26 @@ export default function ChatScreen() {
       cancelled = true;
     };
   }, [connectionMode, apiUrl, apiKey]);
+
+  React.useEffect(() => {
+    if (!activeThreadId) return;
+    let cancelled = false;
+    (async () => {
+      await ensureThreadLoaded(activeThreadId);
+      if (cancelled) return;
+      if (
+        connectionMode === 'server' &&
+        apiUrl &&
+        apiKey &&
+        !useChatStore.getState().isThreadStreaming(activeThreadId)
+      ) {
+        await fetchThreadHistory(activeThreadId, { apiUrl, apiKey });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, connectionMode, apiUrl, apiKey]);
 
   React.useEffect(() => {
     if (connectionMode !== 'server' || !apiUrl || !apiKey) return;
@@ -1676,6 +1733,39 @@ export default function ChatScreen() {
   const reversedChatItems = useMemo(() => {
     return buildChatFeedItems(activeMessages);
   }, [activeMessages]);
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    if (!activeThreadId || loadingOlder || !activeThreadMeta?.hasMore) return;
+    const beforeId = activeThreadMeta.oldestId || activeMessages[0]?.id;
+    if (!beforeId) return;
+    setLoadingOlder(true);
+    try {
+      if (connectionMode === 'server' && apiUrl && apiKey) {
+        await fetchThreadHistory(activeThreadId, {
+          apiUrl,
+          apiKey,
+          beforeId,
+        });
+      } else {
+        const oldestMessage = activeMessages[0];
+        const oldestCreatedAt = oldestMessage?.created_at
+          ? parseSafeDate(oldestMessage.created_at)?.getTime()
+          : undefined;
+        const { messages: older, hasMore } = await loadMessagesPage(activeThreadId, {
+          beforeCreatedAt: oldestCreatedAt,
+          beforeRole: oldestMessage?.role,
+          beforeId: oldestMessage?.id,
+        });
+        useChatStore.getState().mergeHistoryPage(activeThreadId, older, {
+          prepend: true,
+          hasMore,
+          oldestId: older[0]?.id ?? beforeId,
+        });
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [activeThreadId, loadingOlder, activeThreadMeta, activeMessages, connectionMode, apiUrl, apiKey]);
 
   const {
     handleCopyText,
@@ -2669,6 +2759,9 @@ export default function ChatScreen() {
               onCopyText={handleCopyText}
               renderSegment={renderSegment}
               actionHandlersRef={actionHandlersRef}
+              hasMoreOlder={Boolean(activeThreadMeta?.hasMore)}
+              loadingOlder={loadingOlder}
+              onLoadOlder={handleLoadOlderMessages}
             />
           )}
         </View>

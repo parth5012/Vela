@@ -85,6 +85,13 @@
       "when": 1791786400000,
       "tag": "0011_message_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1791872800000,
+      "tag": "0012_message_projection_meta",
+      "breakpoints": true
     }
   ]
 }

@@ -20,11 +20,13 @@ jest.mock('../db/client', () => {
 import {
   clearChatLocal,
   deleteMessageLocal,
+  deleteMessagesFrom,
   deleteThreadLocal,
   hydrateChatFromLocalDb,
   isLocalDbAvailable,
   isToolMarked,
   loadMessages,
+  loadMessagesPage,
   loadThreads,
   markMessageSynced,
   markToolExecuted,
@@ -483,6 +485,37 @@ describe('chatRepository on real in-memory SQLite (#548)', () => {
       expect(state.activeThreadId).toBe('thread-1');
     });
 
+    it('hydrates only the active thread latest page and leaves inactive threads unloaded', async () => {
+      await saveThread({ id: 'thread-active', title: 'Active', updated_at: '2026-12-02T00:00:00.000Z' });
+      await saveThread({ id: 'thread-other', title: 'Other', updated_at: '2026-12-01T00:00:00.000Z' });
+      for (let i = 0; i < 30; i += 1) {
+        const ts = new Date(Date.UTC(2026, 11, 2, 0, i)).toISOString();
+        await saveMessage('thread-active', {
+          id: `active-${i}`,
+          role: i % 2 === 0 ? 'user' : 'assistant',
+          content: `msg ${i}`,
+          created_at: ts,
+        });
+      }
+      await saveMessage('thread-other', {
+        id: 'other-1',
+        role: 'user',
+        content: 'should not hydrate eagerly',
+        created_at: MSG_TIME,
+      });
+
+      await hydrateChatFromLocalDb();
+
+      const state = useChatStore.getState();
+      expect(state.threads.map((t) => t.id)).toEqual(['thread-active', 'thread-other']);
+      expect(state.activeThreadId).toBe('thread-active');
+      expect(state.messages['thread-active']).toHaveLength(24);
+      expect(state.messages['thread-active'][0].id).toBe('active-6');
+      expect(state.messages['thread-active'][23].id).toBe('active-29');
+      expect(state.threadMeta['thread-active']?.hasMore).toBe(true);
+      expect(state.messages['thread-other']).toBeUndefined();
+    });
+
     it('keeps the selected thread and streaming content when hydrating mid-session', async () => {
       await saveThread({ id: 'thread-1', title: 'T1', updated_at: THREAD_TIME });
       await saveThread({ id: 'thread-2', title: 'T2', updated_at: THREAD_TIME });
@@ -540,6 +573,84 @@ describe('chatRepository on real in-memory SQLite (#548)', () => {
       await hydrateChatFromLocalDb();
 
       expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(['keep-me']);
+    });
+
+    it('persists projection_meta (folded/truncated/summary) across SQLite round-trips', async () => {
+      await saveThread({ id: 'thread-fold', title: 'Folded', updated_at: THREAD_TIME });
+      await saveMessage('thread-fold', {
+        id: 'ast-1',
+        role: 'assistant',
+        content: '<call:web_search>[omitted 4.2 KB]</call:web_search>\nDone.',
+        created_at: MSG_TIME,
+        folded: true,
+        truncated: true,
+        full_bytes: 5120,
+        folded_summary: { omitted_bytes: 4300, tools: ['web_search'], tool_count: 1 },
+      });
+
+      const page = await loadMessagesPage('thread-fold');
+      expect(page.messages).toHaveLength(1);
+      expect(page.messages[0]).toMatchObject({
+        id: 'ast-1',
+        folded: true,
+        truncated: true,
+        full_bytes: 5120,
+        folded_summary: { omitted_bytes: 4300, tools: ['web_search'], tool_count: 1 },
+      });
+
+      await saveMessage('thread-fold', {
+        id: 'ast-1',
+        role: 'assistant',
+        content: '<call:web_search>full body</call:web_search>\nDone.',
+        created_at: MSG_TIME,
+        folded: false,
+        truncated: false,
+      });
+
+      const expanded = await loadMessagesPage('thread-fold');
+      expect(expanded.messages[0].folded).toBeUndefined();
+      expect(expanded.messages[0].truncated).toBeUndefined();
+      expect(expanded.messages[0].content).toContain('full body');
+    });
+
+    it('paginates across same-timestamp user/assistant pairs without dropping the user message', async () => {
+      await saveThread({ id: 'thread-tie', title: 'Tie', updated_at: THREAD_TIME });
+      const sameTs = '2026-06-01T12:00:00.000Z';
+      await saveMessages('thread-tie', [
+        { id: 'usr-1', role: 'user', content: 'Q1', created_at: sameTs },
+        { id: 'ast-1', role: 'assistant', content: 'A1', created_at: sameTs },
+        { id: 'usr-2', role: 'user', content: 'Q2', created_at: '2026-06-01T12:01:00.000Z' },
+        { id: 'ast-2', role: 'assistant', content: 'A2', created_at: '2026-06-01T12:01:00.000Z' },
+      ]);
+
+      const page1 = await loadMessagesPage('thread-tie', { limit: 3 });
+      expect(page1.hasMore).toBe(true);
+      expect(page1.messages.map((m) => m.id)).toEqual(['ast-1', 'usr-2', 'ast-2']);
+
+      const oldest = page1.messages[0];
+      const page2 = await loadMessagesPage('thread-tie', {
+        limit: 3,
+        beforeCreatedAt: new Date(oldest.created_at!).getTime(),
+        beforeRole: oldest.role,
+        beforeId: oldest.id,
+      });
+      expect(page2.hasMore).toBe(false);
+      expect(page2.messages.map((m) => m.id)).toEqual(['usr-1']);
+    });
+
+    it('deleteMessagesFrom preserves older unloaded rows when truncating a partial cache', async () => {
+      await saveThread({ id: 'thread-trunc', title: 'Trunc', updated_at: THREAD_TIME });
+      await saveMessages('thread-trunc', [
+        { id: 'usr-1', role: 'user', content: 'old q', created_at: '2026-06-01T10:00:00.000Z' },
+        { id: 'ast-1', role: 'assistant', content: 'old a', created_at: '2026-06-01T10:00:00.000Z' },
+        { id: 'usr-2', role: 'user', content: 'cut q', created_at: '2026-06-01T10:01:00.000Z' },
+        { id: 'ast-2', role: 'assistant', content: 'cut a', created_at: '2026-06-01T10:01:00.000Z' },
+        { id: 'usr-3', role: 'user', content: 'late q', created_at: '2026-06-01T10:02:00.000Z' },
+      ]);
+
+      await deleteMessagesFrom('thread-trunc', 'usr-2');
+      const remaining = await loadMessages('thread-trunc');
+      expect(remaining.map((m) => m.id)).toEqual(['usr-1', 'ast-1']);
     });
   });
 

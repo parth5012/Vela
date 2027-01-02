@@ -19,7 +19,7 @@ import PressableScale from './PressableScale';
 import { PRESS_SCALE } from '../../utils/motion';
 import { useShallow } from 'zustand/react/shallow';
 import { THEME_COLORS, ACCENT_COLORS, getAurora } from '../../utils/theme';
-import { syncHistoryWithBackend } from '../../utils/history';
+import { syncHistoryWithBackend, fetchMoreThreads } from '../../utils/history';
 import { isActiveStreamPhase } from '../../utils/streamPhase';
 import { useStreamPhaseStore, type StreamPhaseState } from '../../store/useStreamPhaseStore';
 
@@ -76,6 +76,7 @@ function isDrawerContentOpen(state: unknown): boolean {
 export default function DrawerContent(props?: any) {
   const threads = useChatStore((state) => state.threads);
   const activeThreadId = useChatStore((state) => state.activeThreadId);
+  const threadListMeta = useChatStore((state) => state.threadListMeta);
   const selectThread = useChatStore((state) => state.selectThread);
   const activeStreamIds = useStreamPhaseStore(useShallow(selectActiveStreamIds));
   const apiUrl = useConfigStore((state) => state.apiUrl);
@@ -89,6 +90,18 @@ export default function DrawerContent(props?: any) {
   const navigation = useNavigation<any>();
 
   const [isSyncing, setIsSyncing] = React.useState(false);
+  const [isLoadingMore, setIsLoadingMore] = React.useState(false);
+
+  const handleLoadMoreThreads = React.useCallback(async () => {
+    if (isLoadingMore || !threadListMeta.hasMore) return;
+    setIsLoadingMore(true);
+    try {
+      const { apiUrl: latestApiUrl, apiKey } = useConfigStore.getState();
+      await fetchMoreThreads(latestApiUrl, apiKey);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [isLoadingMore, threadListMeta.hasMore]);
 
   const handleRefresh = async () => {
     if (isSyncing) return;
@@ -299,18 +312,41 @@ const handleDecisions = () => {
         {!shouldRenderThreads ? null : sortedThreads.length === 0 ? (
           <Text style={[styles.emptyText, { color: colors.textDark }]}>No chats yet</Text>
         ) : (
-          sortedThreads.map((thread) => (
-            <ThreadRow
-              key={thread.id}
-              thread={thread}
-              isActive={thread.id === activeThreadId}
-              streaming={activeStreamIdSet.has(thread.id)}
-              colors={colors}
-              accentHex={accentHex}
-              onSelect={handleSelectThread}
-              onOpenOptions={handleOpenOptions}
-            />
-          ))
+          <>
+            {sortedThreads.map((thread) => (
+              <ThreadRow
+                key={thread.id}
+                thread={thread}
+                isActive={thread.id === activeThreadId}
+                streaming={activeStreamIdSet.has(thread.id)}
+                colors={colors}
+                accentHex={accentHex}
+                onSelect={handleSelectThread}
+                onOpenOptions={handleOpenOptions}
+              />
+            ))}
+            {threadListMeta.hasMore ? (
+              <PressableScale
+                scaleTo={PRESS_SCALE.button}
+                accessibilityRole="button"
+                accessibilityLabel="Load more threads"
+                disabled={isLoadingMore}
+                onPress={handleLoadMoreThreads}
+                style={[
+                  styles.newChatButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    opacity: isLoadingMore ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.newChatButtonText, { color: colors.textMuted }]}>
+                  {isLoadingMore ? 'Loading more threads…' : 'Load more threads'}
+                </Text>
+              </PressableScale>
+            ) : null}
+          </>
         )}
       </ScrollView>
 

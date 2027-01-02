@@ -220,10 +220,12 @@ async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> 
   let hasMore = true;
 
   while (hasMore) {
-    let url = `${apiUrl}/api/sync/pull`;
+    const params = new URLSearchParams();
+    params.set('view', 'compact');
     if (currentCursor) {
-      url += `?cursor=${encodeURIComponent(currentCursor)}`;
+      params.set('cursor', currentCursor);
     }
+    const url = `${apiUrl}/api/sync/pull?${params.toString()}`;
 
     const pullResponse = await fetchWithTimeout(
       url,
@@ -282,6 +284,15 @@ async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> 
           .select()
           .from(messages)
           .where(messageIdentityMatch(op.id));
+        const projectionMeta =
+          msgPayload.folded || msgPayload.truncated || msgPayload.folded_summary
+            ? JSON.stringify({
+                folded: msgPayload.folded ? true : undefined,
+                full_bytes: msgPayload.full_bytes,
+                folded_summary: msgPayload.folded_summary,
+                truncated: msgPayload.truncated ? true : undefined,
+              })
+            : null;
         if (existingMessages.length === 0) {
           await db.insert(messages).values({
             id: op.id,
@@ -292,6 +303,7 @@ async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> 
             created_at: Number(msgPayload.created_at) || Date.now(),
             pending: false,
             server_id: op.id,
+            projection_meta: projectionMeta,
           });
         } else {
           const existing = existingMessages[0];
@@ -326,6 +338,12 @@ async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> 
             continue;
           }
 
+          const existingIsUnfolded = !existing.projection_meta;
+          const incomingIsFolded = Boolean(msgPayload.folded);
+          if (existingIsUnfolded && incomingIsFolded && existing.content && !existing.pending) {
+            continue;
+          }
+
           await db.update(messages)
             .set({
               content: msgPayload.content,
@@ -334,6 +352,7 @@ async function pullRemoteChanges(apiUrl: string, apiKey: string): Promise<void> 
               created_at: Number(msgPayload.created_at) || Date.now(),
               pending: false,
               server_id: op.id,
+              projection_meta: projectionMeta,
             })
             .where(messageIdentityMatch(op.id));
         }
