@@ -34,6 +34,8 @@ class AgentManifestEntry(BaseModel):
     system_prompt: str = Field(default="", max_length=32000)
     compact_prompt_instructions: str = Field(default="", max_length=16000)
     tool_names: list[str] = Field(default_factory=list, max_length=64)
+    allowed_tools: list[str] = Field(default_factory=list, max_length=64)
+    default_tools: list[str] = Field(default_factory=list, max_length=64)
 
     @field_validator("id", "name")
     @classmethod
@@ -43,6 +45,36 @@ class AgentManifestEntry(BaseModel):
             msg = "Agent manifest entry id and name must be non-empty"
             raise ValueError(msg)
         return stripped
+
+    @field_validator("allowed_tools", "default_tools")
+    @classmethod
+    def _require_non_empty_agent_tool_lists(cls, values: list[str]) -> list[str]:
+        return _clean_non_empty_strings(
+            values, "Agent manifest entry allowed_tools/default_tools values must be non-empty"
+        )
+
+    @model_validator(mode="after")
+    def _validate_default_tools_subset(self) -> AgentManifestEntry:
+        ceiling = self.allowed_tools or self.tool_names
+        if ceiling and self.default_tools:
+            allowed_set = set(ceiling)
+            extra = [name for name in self.default_tools if name not in allowed_set]
+            if extra:
+                msg = (
+                    f"Agent '{self.id}' default_tools must be a subset of allowed_tools "
+                    f"(unexpected: {', '.join(extra)})"
+                )
+                raise ValueError(msg)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_tool_config_fields(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not data.get("allowed_tools"):
+            data.pop("allowed_tools", None)
+        if not data.get("default_tools"):
+            data.pop("default_tools", None)
+        return data
 
 
 class SkillManifestEntry(BaseModel):

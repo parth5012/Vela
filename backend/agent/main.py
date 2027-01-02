@@ -497,6 +497,13 @@ class SkillToggleRequest(BaseModel):
     enabled: bool
 
 
+class PersonaToolsUpdateRequest(BaseModel):
+    selected_tools: list[str]
+    user_id: str = "owner"
+    has_shizuku: bool = False
+    permission_tier: Optional[str] = None
+
+
 def _publish_committed_plugins() -> None:
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -511,17 +518,77 @@ def _publish_committed_plugins() -> None:
 
 @app.get("/chat/personas", dependencies=[Depends(verify_api_key)])
 def list_personas():
-    return JSONResponse(
-        content=[
-            {
-                "id": cfg.identifier,
-                "name": cfg.display_name,
-                "description": cfg.description,
-                "compact_prompt_instructions": cfg.compact_prompt_instructions,
-            }
-            for cfg in AGENT_REGISTRY.list_agents()
-        ]
-    )
+    from plugins.service import resolve_installed_persona_manifest_tools
+
+    with get_db_session() as session:
+        payload = []
+        for cfg in AGENT_REGISTRY.list_agents():
+            tool_meta = resolve_installed_persona_manifest_tools(
+                session,
+                cfg.identifier,
+                fallback_tool_names=list(cfg.tool_names),
+            )
+            payload.append(
+                {
+                    "id": cfg.identifier,
+                    "name": cfg.display_name,
+                    "description": cfg.description,
+                    "compact_prompt_instructions": cfg.compact_prompt_instructions,
+                    "allowed_tools": tool_meta["allowed_tools"],
+                    "default_tools": tool_meta["default_tools"],
+                }
+            )
+    return JSONResponse(content=payload)
+
+
+@app.get("/api/personas/{persona_id}/tools", dependencies=[Depends(verify_api_key)])
+def get_persona_tools_route(
+    persona_id: str,
+    user_id: str = Query("owner"),
+    has_shizuku: bool = Query(False),
+    permission_tier: Optional[str] = Query(None),
+):
+    from plugins.service import get_persona_tool_config
+
+    agent_config = AGENT_REGISTRY.get(persona_id)
+    if agent_config is None:
+        raise HTTPException(status_code=404, detail=f"Persona '{persona_id}' not found")
+    try:
+        with get_db_session() as session:
+            return get_persona_tool_config(
+                session,
+                persona_id,
+                fallback_tool_names=list(agent_config.tool_names),
+                user_id=user_id,
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/personas/{persona_id}/tools", dependencies=[Depends(verify_api_key)])
+def update_persona_tools_route(persona_id: str, payload: PersonaToolsUpdateRequest):
+    from plugins.service import PluginCapabilityError, save_persona_tool_overlay
+
+    agent_config = AGENT_REGISTRY.get(persona_id)
+    if agent_config is None:
+        raise HTTPException(status_code=404, detail=f"Persona '{persona_id}' not found")
+    try:
+        with get_db_session() as session:
+            return save_persona_tool_overlay(
+                session,
+                persona_id,
+                payload.selected_tools,
+                fallback_tool_names=list(agent_config.tool_names),
+                user_id=payload.user_id,
+                has_shizuku=payload.has_shizuku,
+                permission_tier=payload.permission_tier,
+            )
+    except PluginCapabilityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/plugins", dependencies=[Depends(verify_api_key)])
@@ -2422,17 +2489,36 @@ def get_tools_manifest(
         SHIZUKU_AGENT_ID,
         SHIZUKU_TOOL_SET,
     )
-    from plugins.service import filter_tools_by_permission_tier
+    from plugins.service import filter_tools_by_permission_tier, get_persona_tool_config
     from utils.auth_gate import resolve_oauth_grant_status
 
     agent_config = AGENT_REGISTRY.get(agent_id)
     if not agent_config:
         raise HTTPException(status_code=400, detail="Unknown agent_id")
 
+    try:
+        with get_db_session() as session:
+            persona_cfg = get_persona_tool_config(
+                session,
+                agent_id,
+                fallback_tool_names=list(agent_config.tool_names),
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed to resolve persona tool manifest", agent_id=agent_id, error=str(exc))
+        raise HTTPException(
+            status_code=503,
+            detail="Tool authorization state could not be verified",
+        ) from exc
+
+    candidate_names = list(persona_cfg["effective_tools"])
     eligible_names: list[str] = []
     eligible_shizuku: list[str] = []
     grant_cache: dict[tuple[str, ...], bool] = {}
-    for name in agent_config.tool_names:
+    for name in candidate_names:
         if name in SHIZUKU_TOOL_SET:
             if has_shizuku:
                 eligible_shizuku.append(name)
@@ -2570,6 +2656,76 @@ def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
     return None
 
 
+def _unauthorized_tool_response(payload: ToolInvokePayload, message: str) -> dict:
+    return {
+        "request_id": payload.request_id,
+        "tool_name": payload.tool_name,
+        "status": "error",
+        "error": {
+            "code": "AGENT_NOT_AUTHORIZED",
+            "message": message,
+        },
+    }
+
+
+def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional[dict]:
+    from plugins.service import (
+        get_persona_tool_overlay,
+        resolve_installed_persona_manifest_tools,
+    )
+
+    try:
+        with get_db_session() as session:
+            conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
+            conv_agent = conv.agent if conv else None
+            if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
+                return _unauthorized_tool_response(
+                    payload,
+                    f"Agent '{payload.agent_id}' does not match conversation agent '{conv_agent}'.",
+                )
+            calling_agent = conv_agent if conv_agent is not None else payload.agent_id
+            if not calling_agent:
+                return None
+            agent_cfg = AGENT_REGISTRY.get(calling_agent)
+            fallback = list(agent_cfg.tool_names) if agent_cfg is not None else []
+            overlay = get_persona_tool_overlay(session, calling_agent)
+            manifest_meta = resolve_installed_persona_manifest_tools(
+                session,
+                calling_agent,
+                fallback_tool_names=fallback,
+            )
+            allowed_set = set(manifest_meta["allowed_tools"])
+            unauthorized_msg = (
+                f"Agent '{calling_agent}' is not authorized to invoke '{payload.tool_name}'."
+            )
+            if calling_agent == "device_agent" and payload.tool_name == "device_screenshot":
+                from agent.graph import device_screenshot_allowed_for_model
+
+                if not device_screenshot_allowed_for_model():
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
+                if not manifest_meta["has_explicit_ceiling"]:
+                    return None
+            if overlay is not None:
+                effective_set = set(overlay.selected_tools or []) & allowed_set
+                if payload.tool_name not in effective_set:
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
+            elif allowed_set or manifest_meta["has_explicit_ceiling"] or manifest_meta.get("has_explicit_defaults"):
+                effective_set = set(manifest_meta["default_tools"]) & allowed_set
+                if payload.tool_name not in effective_set:
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Failed to verify persona tool overlay authorization",
+            tool_name=payload.tool_name,
+            error=str(exc),
+        )
+        return _unauthorized_tool_response(
+            payload,
+            "Tool authorization state could not be verified.",
+        )
+    return None
+
+
 @app.post("/api/tools/invoke")
 async def invoke_tool(
     payload: ToolInvokePayload,
@@ -2594,6 +2750,10 @@ async def invoke_tool(
                 "message": f"Tool '{payload.tool_name}' not found."
             }
         }
+
+    overlay_error = _check_persona_overlay_authorization(payload)
+    if overlay_error is not None:
+        return overlay_error
 
     if payload.tool_name in SHIZUKU_TOOL_SET:
         auth_error = _authorize_tool_agent(payload)

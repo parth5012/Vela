@@ -21,6 +21,7 @@ from db.models import (
     PluginVersion,
     SkillsRegistry,
     SystemSetting,
+    UserPersonaTools,
     utcnow_naive,
 )
 from db.session import get_db_session
@@ -41,6 +42,8 @@ from plugins.registry import (
     DEVICE_AGENT_PLUGIN_ID,
     DEVICE_AGENT_TRANSPORT,
     DEVICE_TOOL_RISK_TIERS,
+    EXCLUDED_PLUGIN_TOOLS,
+    GWORKSPACE_TOOL_SCOPES,
     SHIZUKU_PLUGIN_ID,
     SHIZUKU_TOOL_SET,
     build_checkin_bundle,
@@ -1127,7 +1130,8 @@ class PluginCatalogService:
         if trusted_bundled:
             payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
-        is_upgrade = row is not None and bool(row.enabled)
+        row_existed = row is not None
+        is_upgrade = row_existed and bool(row.enabled)
         resolved_config_dump: dict[str, Any] | None = None
         if manifest.install_config is not None:
             if install_config is not None:
@@ -1162,6 +1166,8 @@ class PluginCatalogService:
             enabled=True,
             preserve_existing_enabled=is_upgrade,
         )
+        if row_existed:
+            revalidate_persona_tool_overlays(session, plugin_id, manifest)
         session.flush()
         if sync_runtime:
             self.sync_installed_agents(session)
@@ -1273,3 +1279,362 @@ def has_installed_starters(plugin_id: str) -> bool:
             .first()
             is not None
         )
+
+
+def _dedupe_tool_names(values: list[str] | tuple[str, ...] | None) -> list[str]:
+    if not values:
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in values:
+        name = str(raw).strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        cleaned.append(name)
+    return cleaned
+
+
+def evaluate_persona_tool_gates(
+    tool_names: list[str],
+    *,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> dict[str, dict[str, str]]:
+    """Return capability/auth gate metadata keyed by tool name for currently gated tools."""
+    from utils import auth_gate
+
+    normalized_tier = validate_permission_tier(permission_tier)
+    tier_allowed = (
+        set(filter_tools_by_permission_tier(tool_names, normalized_tier))
+        if normalized_tier is not None
+        else set(tool_names)
+    )
+    env_availability = resolve_tool_env_availability()
+    grant_cache: dict[tuple[str, ...], bool] = {}
+    gated: dict[str, dict[str, str]] = {}
+
+    for name in tool_names:
+        if name in EXCLUDED_PLUGIN_TOOLS:
+            gated[name] = {"reason": "excluded", "label": "Excluded"}
+            continue
+        if name in SHIZUKU_TOOL_SET and not has_shizuku:
+            gated[name] = {"reason": "shizuku_required", "label": "Shizuku"}
+            continue
+        if normalized_tier is not None and name not in tier_allowed:
+            gated[name] = {
+                "reason": "permission_tier_exceeded",
+                "label": f"Tier ({normalized_tier})",
+            }
+            continue
+        required_scopes = GWORKSPACE_TOOL_SCOPES.get(name)
+        if required_scopes is not None:
+            if required_scopes not in grant_cache:
+                grant_cache[required_scopes] = bool(
+                    auth_gate.resolve_oauth_grant_status(required_scopes).get("granted")
+                )
+            if not grant_cache[required_scopes]:
+                gated[name] = {"reason": "oauth_required", "label": "OAuth"}
+                continue
+        env_info = env_availability.get(name)
+        if (
+            env_info is not None
+            and not env_info["enabled"]
+            and not env_info["fallback_available"]
+        ):
+            gated[name] = {"reason": "api_key_required", "label": "API Key"}
+    return gated
+
+
+def resolve_installed_persona_manifest_tools(
+    session: Session,
+    persona_id: str,
+    fallback_tool_names: list[str] | None = None,
+) -> dict[str, Any]:
+    """Resolve allowed_tools and default_tools for a persona from enabled plugins or fallback."""
+    rows = (
+        session.query(InstalledPlugin)
+        .filter_by(enabled=True)
+        .order_by(InstalledPlugin.installed_at.asc())
+        .all()
+    )
+    matched_entry: dict[str, Any] | None = None
+    matched_plugin_id: str | None = None
+    matched_version: str | None = None
+
+    for row in rows:
+        raw = row.manifest_json if isinstance(row.manifest_json, dict) else {}
+        candidates: list[dict[str, Any]] = []
+        agents_list = raw.get("agents")
+        if isinstance(agents_list, list):
+            candidates.extend(item for item in agents_list if isinstance(item, dict))
+        single_agent = raw.get("agent")
+        if isinstance(single_agent, dict):
+            candidates.append(single_agent)
+        for entry in candidates:
+            if entry.get("id") == persona_id:
+                matched_entry = entry
+                matched_plugin_id = row.plugin_id
+                matched_version = row.version
+
+    if matched_entry is not None:
+        raw_allowed = matched_entry.get("allowed_tools") or []
+        raw_defaults = matched_entry.get("default_tools") or []
+        raw_tool_names = matched_entry.get("tool_names") or []
+        has_explicit_ceiling = isinstance(raw_allowed, list) and len(raw_allowed) > 0
+        allowed_source = raw_allowed if has_explicit_ceiling else raw_tool_names
+        allowed_tools = [
+            name for name in _dedupe_tool_names(allowed_source) if name not in EXCLUDED_PLUGIN_TOOLS
+        ]
+        allowed_set = set(allowed_tools)
+        has_explicit_defaults = isinstance(raw_defaults, list) and len(raw_defaults) > 0
+        if has_explicit_defaults:
+            default_tools = [
+                name for name in _dedupe_tool_names(raw_defaults) if name in allowed_set
+            ]
+        elif raw_tool_names:
+            default_tools = [
+                name for name in _dedupe_tool_names(raw_tool_names) if name in allowed_set
+            ]
+        else:
+            default_tools = list(allowed_tools)
+        return {
+            "allowed_tools": allowed_tools,
+            "default_tools": default_tools,
+            "plugin_id": matched_plugin_id,
+            "plugin_version": matched_version,
+            "has_explicit_ceiling": has_explicit_ceiling,
+            "has_explicit_defaults": has_explicit_defaults,
+        }
+
+    fallback = [
+        name for name in _dedupe_tool_names(fallback_tool_names) if name not in EXCLUDED_PLUGIN_TOOLS
+    ]
+    return {
+        "allowed_tools": fallback,
+        "default_tools": list(fallback),
+        "plugin_id": None,
+        "plugin_version": None,
+        "has_explicit_ceiling": False,
+        "has_explicit_defaults": False,
+    }
+
+
+def get_persona_tool_overlay(
+    session: Session,
+    persona_id: str,
+    user_id: str = "owner",
+) -> UserPersonaTools | None:
+    """Fetch the stored tool overlay row for (user_id, persona_id), if present."""
+    return (
+        session.query(UserPersonaTools)
+        .filter_by(user_id=user_id, persona_id=persona_id)
+        .first()
+    )
+
+
+def get_persona_tool_config(
+    session: Session,
+    persona_id: str,
+    *,
+    fallback_tool_names: list[str] | None = None,
+    user_id: str = "owner",
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> dict[str, Any]:
+    """Build the full persona tool configurator payload including gates and disabled tools."""
+    resolved = resolve_installed_persona_manifest_tools(
+        session,
+        persona_id,
+        fallback_tool_names=fallback_tool_names,
+    )
+    allowed_tools: list[str] = resolved["allowed_tools"]
+    default_tools: list[str] = resolved["default_tools"]
+    allowed_set = set(allowed_tools)
+    row = get_persona_tool_overlay(session, persona_id, user_id=user_id)
+
+    if row is not None:
+        raw_selected = _dedupe_tool_names(row.selected_tools)
+        selected_tools = [name for name in raw_selected if name in allowed_set]
+        stale_removed = [name for name in raw_selected if name not in allowed_set]
+        disabled_tools = _dedupe_tool_names([*(row.disabled_tools or []), *stale_removed])
+    else:
+        selected_tools = list(default_tools)
+        disabled_tools = []
+
+    gated_tools = evaluate_persona_tool_gates(
+        allowed_tools,
+        has_shizuku=has_shizuku,
+        permission_tier=permission_tier,
+    )
+    effective_tools = [name for name in selected_tools if name not in gated_tools]
+
+    return {
+        "persona_id": persona_id,
+        "user_id": user_id,
+        "allowed_tools": allowed_tools,
+        "default_tools": default_tools,
+        "selected_tools": selected_tools,
+        "disabled_tools": disabled_tools,
+        "effective_tools": effective_tools,
+        "gated_tools": gated_tools,
+        "has_overlay": row is not None,
+        "plugin_id": resolved["plugin_id"],
+        "plugin_version": resolved["plugin_version"],
+    }
+
+
+def save_persona_tool_overlay(
+    session: Session,
+    persona_id: str,
+    selected_tools: list[str],
+    *,
+    fallback_tool_names: list[str] | None = None,
+    user_id: str = "owner",
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> dict[str, Any]:
+    """Validate and persist a per-user, per-persona tool selection overlay."""
+    normalized_tier = validate_permission_tier(permission_tier)
+    cleaned = _dedupe_tool_names(selected_tools)
+
+    excluded = [name for name in cleaned if name in EXCLUDED_PLUGIN_TOOLS]
+    if excluded:
+        msg = f"Excluded tool(s) cannot be enabled for '{persona_id}': {', '.join(excluded)}"
+        raise ValueError(msg)
+
+    resolved = resolve_installed_persona_manifest_tools(
+        session,
+        persona_id,
+        fallback_tool_names=fallback_tool_names,
+    )
+    allowed_tools: list[str] = resolved["allowed_tools"]
+    allowed_set = set(allowed_tools)
+    undeclared = [name for name in cleaned if name not in allowed_set]
+    if undeclared:
+        msg = (
+            f"Tool(s) not declared in allowed_tools for persona '{persona_id}': "
+            f"{', '.join(undeclared)}"
+        )
+        raise ValueError(msg)
+
+    row = get_persona_tool_overlay(session, persona_id, user_id=user_id)
+    prior_selected_set = set(_dedupe_tool_names(row.selected_tools)) if row is not None else set()
+    gated = evaluate_persona_tool_gates(
+        cleaned,
+        has_shizuku=has_shizuku,
+        permission_tier=normalized_tier,
+    )
+    newly_gated = {
+        name: meta for name, meta in gated.items() if name not in prior_selected_set
+    }
+    if newly_gated:
+        details = ", ".join(f"{name} ({meta['reason']})" for name, meta in newly_gated.items())
+        msg = f"Tool(s) gated for persona '{persona_id}': {details}"
+        raise PluginCapabilityError(msg)
+
+    now = utcnow_naive()
+    if row is None:
+        row = UserPersonaTools(
+            user_id=user_id,
+            persona_id=persona_id,
+            selected_tools=cleaned,
+            disabled_tools=[],
+            plugin_id=resolved["plugin_id"],
+            plugin_version=resolved["plugin_version"],
+            updated_at=now,
+        )
+        session.add(row)
+    else:
+        preserved_disabled = [
+            name for name in _dedupe_tool_names(row.disabled_tools) if name not in allowed_set
+        ]
+        row.selected_tools = cleaned
+        row.disabled_tools = preserved_disabled
+        row.plugin_id = resolved["plugin_id"]
+        row.plugin_version = resolved["plugin_version"]
+        row.updated_at = now
+    session.flush()
+    return get_persona_tool_config(
+        session,
+        persona_id,
+        fallback_tool_names=fallback_tool_names,
+        user_id=user_id,
+        has_shizuku=has_shizuku,
+        permission_tier=normalized_tier,
+    )
+
+
+def revalidate_persona_tool_overlays(
+    session: Session,
+    plugin_id: str,
+    manifest: PluginManifest,
+) -> list[dict[str, Any]]:
+    """Revalidate persisted persona overlays when a plugin upgrades, disabling removed tools."""
+    entries: list[AgentManifestEntry] = list(manifest.agents)
+    if manifest.agent is not None:
+        entries.append(manifest.agent)
+
+    summaries: list[dict[str, Any]] = []
+    now = utcnow_naive()
+    declared_ids = {entry.id for entry in entries}
+    for entry in entries:
+        effective = resolve_installed_persona_manifest_tools(session, entry.id)
+        if effective["plugin_id"] is not None and effective["plugin_id"] != plugin_id:
+            continue
+        ceiling_source = entry.allowed_tools if entry.allowed_tools else entry.tool_names
+        allowed_set = {
+            name for name in _dedupe_tool_names(ceiling_source) if name not in EXCLUDED_PLUGIN_TOOLS
+        }
+        rows = session.query(UserPersonaTools).filter_by(persona_id=entry.id).all()
+        for row in rows:
+            prior_selected = _dedupe_tool_names(row.selected_tools)
+            kept = [name for name in prior_selected if name in allowed_set]
+            removed = [name for name in prior_selected if name not in allowed_set]
+            prior_disabled = [
+                name
+                for name in _dedupe_tool_names(row.disabled_tools)
+                if name not in allowed_set
+            ]
+            disabled = _dedupe_tool_names([*prior_disabled, *removed])
+            row.selected_tools = kept
+            row.disabled_tools = disabled
+            row.plugin_id = plugin_id
+            row.plugin_version = manifest.version
+            row.updated_at = now
+            summaries.append(
+                {
+                    "user_id": row.user_id,
+                    "persona_id": row.persona_id,
+                    "kept_tools": kept,
+                    "disabled_tools": disabled,
+                }
+            )
+    removed_persona_rows = (
+        session.query(UserPersonaTools)
+        .filter(UserPersonaTools.plugin_id == plugin_id)
+        .all()
+    )
+    for row in removed_persona_rows:
+        if row.persona_id in declared_ids:
+            continue
+        effective = resolve_installed_persona_manifest_tools(session, row.persona_id)
+        if effective["plugin_id"] is not None:
+            continue
+        prior_selected = _dedupe_tool_names(row.selected_tools)
+        disabled = _dedupe_tool_names([*(row.disabled_tools or []), *prior_selected])
+        row.selected_tools = []
+        row.disabled_tools = disabled
+        row.plugin_version = manifest.version
+        row.updated_at = now
+        summaries.append(
+            {
+                "user_id": row.user_id,
+                "persona_id": row.persona_id,
+                "kept_tools": [],
+                "disabled_tools": disabled,
+            }
+        )
+    if summaries:
+        session.flush()
+    return summaries

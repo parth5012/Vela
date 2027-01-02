@@ -248,10 +248,23 @@ def _validate_tool_name(tool_name: str, allowed_tools: frozenset[str], owner: st
 
 
 def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[str]) -> None:
-    if not agent.tool_names:
+    if not agent.tool_names and not agent.allowed_tools:
         msg = f"Plugin agent '{agent.id}' must declare at least one allowed tool"
         raise ValueError(msg)
-    for tool_name in agent.tool_names:
+    ceiling = agent.allowed_tools or agent.tool_names
+    if ceiling and agent.default_tools:
+        allowed_set = set(ceiling)
+        extra = [name for name in agent.default_tools if name not in allowed_set]
+        if extra:
+            msg = (
+                f"Plugin agent '{agent.id}' default_tools must be a subset of allowed_tools "
+                f"(unexpected: {', '.join(extra)})"
+            )
+            raise ValueError(msg)
+    checked_names: list[str] = list(
+        dict.fromkeys([*agent.tool_names, *agent.allowed_tools, *agent.default_tools])
+    )
+    for tool_name in checked_names:
         _validate_tool_name(tool_name, allowed_tools, f"agent '{agent.id}'")
         if tool_name in GWORKSPACE_TOOL_SCOPES and agent.id != GWORKSPACE_AGENT_ID:
             msg = (

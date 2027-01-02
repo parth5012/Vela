@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, StyleSheet, Alert, TextInput } from 'react-native';
 import { useConfigStore } from '../../store/useConfigStore';
+import { usePluginStore, type PersonaToolGate } from '../../store/usePluginStore';
+import { getTool } from '../../utils/toolRegistry';
 import {
   AuroraScreen,
   Card,
@@ -147,6 +149,10 @@ export default function AgentScreen() {
   const setMaxSteps = useConfigStore((s) => s.setMaxSteps);
   const maxStepsEnabled = useConfigStore((s) => s.maxStepsEnabled);
   const setMaxStepsEnabled = useConfigStore((s) => s.setMaxStepsEnabled);
+  const personaTools = usePluginStore((s) => s.personaTools);
+  const pluginError = usePluginStore((s) => s.error);
+  const loadPersonaTools = usePluginStore((s) => s.loadPersonaTools);
+  const savePersonaTools = usePluginStore((s) => s.savePersonaTools);
   const { colors, sizes, aurora } = useAurora();
 
   const agents = useAgents();
@@ -155,6 +161,63 @@ export default function AgentScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+
+  const resolveToolGate = (
+    toolName: string,
+    serverGates: Record<string, PersonaToolGate>,
+    hasServerConfig: boolean
+  ): PersonaToolGate | null => {
+    if (serverGates[toolName]) return serverGates[toolName];
+    const def = getTool(toolName);
+    if (!def) return null;
+    if (def.standaloneReady === false) {
+      return { reason: 'excluded', label: 'Server' };
+    }
+    if (hasServerConfig && connectionMode === 'server') {
+      return null;
+    }
+    if (def.needsShizuku) {
+      return { reason: 'shizuku_required', label: 'Shizuku' };
+    }
+    if (def.needsApiKey && connectionMode === 'local') {
+      return { reason: 'api_key_required', label: 'API Key' };
+    }
+    return null;
+  };
+
+  const handleToggleTool = (
+    agentId: string,
+    toolName: string,
+    allowedTools: string[],
+    selectedTools: string[],
+    gate: PersonaToolGate | null,
+    serverGates: Record<string, PersonaToolGate>,
+    hasServerConfig: boolean
+  ) => {
+    const latestConfig = usePluginStore.getState().personaTools[agentId];
+    const latestSelected = latestConfig?.selected_tools ?? selectedTools;
+    const isCurrentlySelected = latestSelected.includes(toolName);
+    if (gate && !isCurrentlySelected) return;
+    const allowedSet = new Set(allowedTools);
+    const hasPersistedOverlay = latestConfig?.has_overlay === true;
+    const currentSelection = latestSelected.filter(
+      (name) =>
+        allowedSet.has(name) &&
+        (hasPersistedOverlay || !resolveToolGate(name, serverGates, hasServerConfig))
+    );
+    const nextSelected = isCurrentlySelected
+      ? currentSelection.filter((name) => name !== toolName)
+      : [...currentSelection, toolName];
+    void savePersonaTools(agentId, nextSelected).then((saved) => {
+      if (!saved) {
+        const message = usePluginStore.getState().error;
+        if (message) {
+          void loadPersonaTools(agentId);
+          Alert.alert('Could not save tool selection', message);
+        }
+      }
+    });
+  };
 
 
   const handleDuplicate = (agent: Agent) => {
@@ -237,8 +300,12 @@ export default function AgentScreen() {
                   },
                 ]}
                 onPress={() => {
-                  setSelectedId(isSelected ? null : agent.id);
+                  const nextId = isSelected ? null : agent.id;
+                  setSelectedId(nextId);
                   setEditingId(null);
+                  if (nextId && connectionMode === 'server') {
+                    loadPersonaTools(nextId).catch(() => undefined);
+                  }
                 }}
               >
                 <Text style={{ fontSize: sizes.text + 10 }}>{agent.icon}</Text>
@@ -271,6 +338,128 @@ export default function AgentScreen() {
                   >
                     {agent.system_prompt?.trim() ? agent.system_prompt : 'No system prompt set.'}
                   </Text>
+                  {(() => {
+                    const toolConfig = personaTools[agent.id];
+                    const allowedTools = toolConfig?.allowed_tools ?? agent.allowed_tools ?? [];
+                    const defaultTools = toolConfig?.default_tools ?? agent.default_tools ?? [];
+                    const selectedTools =
+                      toolConfig?.selected_tools ?? agent.selected_tools ?? defaultTools;
+                    const disabledTools = toolConfig?.disabled_tools ?? agent.disabled_tools ?? [];
+                    const serverGates = toolConfig?.gated_tools ?? {};
+                    const removedTools = disabledTools.filter(
+                      (name) => !allowedTools.includes(name)
+                    );
+                    if (allowedTools.length === 0 && removedTools.length === 0) return null;
+                    return (
+                      <View style={{ gap: 6 }}>
+                        <Label>Tools</Label>
+                        {pluginError ? (
+                          <Text
+                            testID={`tool-error-${agent.id}`}
+                            style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}
+                          >
+                            {pluginError}
+                          </Text>
+                        ) : null}
+                        {allowedTools.map((toolName) => {
+                          const hasServerConfig = Boolean(toolConfig);
+                          const gate = resolveToolGate(toolName, serverGates, hasServerConfig);
+                          const isDefault = defaultTools.includes(toolName);
+                          const isSelected = selectedTools.includes(toolName);
+                          const isEnabled = !gate && isSelected;
+                          const isToggleDisabled = Boolean(gate) && !isSelected;
+                          return (
+                            <Pressable
+                              key={toolName}
+                              testID={`tool-toggle-${agent.id}-${toolName}`}
+                              accessibilityRole="switch"
+                              accessibilityLabel={`${toolName} tool toggle`}
+                              accessibilityState={{ checked: isEnabled, disabled: isToggleDisabled }}
+                              disabled={isToggleDisabled}
+                              style={[
+                                styles.toolRow,
+                                {
+                                  borderColor: isEnabled ? aurora.acc1 : colors.glassBorder,
+                                  backgroundColor: 'rgba(0,0,0,0.25)',
+                                  opacity: isToggleDisabled ? 0.4 : 1,
+                                },
+                              ]}
+                              onPress={() =>
+                                handleToggleTool(
+                                  agent.id,
+                                  toolName,
+                                  allowedTools,
+                                  selectedTools,
+                                  gate,
+                                  serverGates,
+                                  hasServerConfig
+                                )
+                              }
+                            >
+                              <View style={{ flex: 1, gap: 2 }}>
+                                <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600' }}>
+                                  {gate ? `🔒 ${toolName}` : toolName}
+                                </Text>
+                                <View style={styles.toolBadgeRow}>
+                                  {isDefault ? (
+                                    <Text style={[styles.toolBadge, { borderColor: colors.glassBorder, color: colors.textMuted, fontSize: sizes.sub - 2 }]}>
+                                      Default
+                                    </Text>
+                                  ) : (
+                                    <Text style={[styles.toolBadge, { borderColor: colors.glassBorder, color: colors.textDark, fontSize: sizes.sub - 2 }]}>
+                                      Allowed
+                                    </Text>
+                                  )}
+                                  {gate ? (
+                                    <Text style={[styles.toolBadge, { borderColor: colors.glassBorder, color: colors.textMuted, fontSize: sizes.sub - 2 }]}>
+                                      {`Gated · ${gate.label}`}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              </View>
+                              <Text
+                                style={{
+                                  color: gate ? colors.textDark : isEnabled ? aurora.acc1 : colors.textMuted,
+                                  fontSize: sizes.sub - 1,
+                                  fontWeight: '600',
+                                }}
+                              >
+                                {gate ? 'Locked' : isEnabled ? 'On' : 'Off'}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                        {removedTools.map((toolName) => (
+                          <View
+                            key={`disabled-${toolName}`}
+                            testID={`tool-disabled-${agent.id}-${toolName}`}
+                            style={[
+                              styles.toolRow,
+                              {
+                                borderColor: colors.glassBorder,
+                                backgroundColor: 'rgba(0,0,0,0.2)',
+                                opacity: 0.4,
+                              },
+                            ]}
+                          >
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text style={{ color: colors.textMuted, fontSize: sizes.sub, fontWeight: '600' }}>
+                                {`🔒 ${toolName}`}
+                              </Text>
+                              <View style={styles.toolBadgeRow}>
+                                <Text style={[styles.toolBadge, { borderColor: colors.glassBorder, color: colors.textDark, fontSize: sizes.sub - 2 }]}>
+                                  Disabled · Removed on upgrade
+                                </Text>
+                              </View>
+                            </View>
+                            <Text style={{ color: colors.textDark, fontSize: sizes.sub - 1, fontWeight: '600' }}>
+                              Disabled
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    );
+                  })()}
                   <View style={styles.rowActions}>
                     <SecondaryButton
                       label="Duplicate"
@@ -552,5 +741,25 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  toolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  toolBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  toolBadge: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
 });

@@ -22,12 +22,14 @@ load_dotenv(backend_dir.parent / ".env", encoding="utf-8")
 from sqlalchemy import inspect  # noqa: E402
 
 from db.migrations import (  # noqa: E402
+    ensure_hot_path_indexes,
     migrate_briefings_table,
     migrate_chat_columns_bigint,
     migrate_check_ins_table,
     migrate_conversations_columns,
     migrate_oauth_tokens_composite_pk,
     migrate_owner_oauth_tokens,
+    migrate_plugin_tables,
     migrate_sync_messages_table,
     migrate_system_settings_table,
     migrate_tool_invocations_table,

@@ -48,6 +48,7 @@ SQLITE_SAFE_TABLES = [
     "plugin_versions",
     "installed_plugins",
     "plugin_starters",
+    "user_persona_tools",
 ]
 
 HOT_PATH_INDEX_DDL = (
