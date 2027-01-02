@@ -753,3 +753,75 @@ def test_tool_node_returns_agent_not_authorized_when_default_excludes_shizuku_to
         }
     )
     assert json.loads(out["messages"][-1].content)["code"] == "AGENT_NOT_AUTHORIZED"
+
+
+def test_device_screenshot_invoke_and_explicit_ceiling_honored(api_client):
+    from types import SimpleNamespace
+
+    from db.models import Conversation
+    from utils.ulid import generate_ulid
+
+    manifest = {
+        "id": "vela-device-explicit-screenshot",
+        "version": "1.0.0",
+        "name": "Explicit Screenshot Ceiling",
+        "description": "Declares device_screenshot explicitly in allowed_tools.",
+        "author": "Vela",
+        "capabilities": ["personas", "tools"],
+        "permissions": [],
+        "minAppVersion": "1.0.0",
+        "agents": [
+            {
+                "id": "device_agent",
+                "name": "Device Agent",
+                "description": "Device agent.",
+                "icon": "📱",
+                "system_prompt": "Device agent.",
+                "tool_names": ["device_screen_read"],
+                "allowed_tools": ["device_screen_read", "device_screenshot"],
+                "default_tools": ["device_screen_read"],
+            }
+        ],
+    }
+    _seed_plugin_version(manifest)
+    api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": manifest["id"], "version": "1.0.0"},
+    )
+    with get_db_session() as session:
+        session.add(Conversation(id="conv-device-ss", agent="device_agent", title="Device SS"))
+
+    with patch.object(graph, "_get_llm", return_value=SimpleNamespace(model="gpt-4o")):
+        names = [t.name for t in graph.resolve_agent_tools("device_agent", has_shizuku=True)]
+        assert "device_screenshot" not in names
+        denied_vision = api_client.post(
+            "/api/tools/invoke",
+            headers=AUTH_HEADERS,
+            json={
+                "conversation_id": "conv-device-ss",
+                "agent_id": "device_agent",
+                "tool_name": "device_screenshot",
+                "arguments": {},
+                "request_id": generate_ulid(),
+            },
+        )
+        assert denied_vision.status_code == 200
+        assert denied_vision.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
+
+    with patch.object(
+        graph, "_get_llm", return_value=SimpleNamespace(model="nvidia/nemotron-3-ultra")
+    ):
+        denied_non_vision = api_client.post(
+            "/api/tools/invoke",
+            headers=AUTH_HEADERS,
+            json={
+                "conversation_id": "conv-device-ss",
+                "agent_id": "device_agent",
+                "tool_name": "device_screenshot",
+                "arguments": {},
+                "request_id": generate_ulid(),
+            },
+        )
+        assert denied_non_vision.status_code == 200
+        assert denied_non_vision.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"

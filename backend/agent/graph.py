@@ -266,6 +266,19 @@ def _load_persona_tool_constraints(
         return None, None, None, True
 
 
+def device_screenshot_allowed_for_model() -> bool:
+    try:
+        llm_obj = _get_llm()
+        primary_model = llm_obj.first if hasattr(llm_obj, "first") else llm_obj
+        model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
+        if not model_name:
+            model_name = str(primary_model)
+        mn = model_name.lower()
+        return not ("nemotron" in mn or "mixtral" in mn or "llama" in mn)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _resolve_agent_tools_with_status(
     agent_id: str,
     has_shizuku: bool = False,
@@ -278,19 +291,8 @@ def _resolve_agent_tools_with_status(
     dynamic_screenshot = False
 
     if agent_id == "device_agent":
-        try:
-            llm_obj = _get_llm()
-            primary_model = llm_obj.first if hasattr(llm_obj, "first") else llm_obj
-            model_name = getattr(primary_model, "model", getattr(primary_model, "model_name", ""))
-            if not model_name:
-                model_name = str(primary_model)
-            mn = model_name.lower()
-            if "nemotron" in mn or "mixtral" in mn or "llama" in mn:
-                model_allows_screenshot = False
-            else:
-                dynamic_screenshot = True
-                allowed_tool_names.append("device_screenshot")
-        except Exception:  # noqa: BLE001
+        model_allows_screenshot = device_screenshot_allowed_for_model()
+        if model_allows_screenshot:
             dynamic_screenshot = True
             allowed_tool_names.append("device_screenshot")
 
@@ -322,9 +324,7 @@ def _resolve_agent_tools_with_status(
     if agent_id == "device_agent":
         if not model_allows_screenshot:
             allowed_tool_names = [name for name in allowed_tool_names if name != "device_screenshot"]
-        elif dynamic_screenshot and (
-            plugin_allowed is None or "device_screenshot" in plugin_allowed
-        ):
+        elif dynamic_screenshot and plugin_allowed is None:
             if "device_screenshot" not in allowed_tool_names:
                 allowed_tool_names.append("device_screenshot")
 

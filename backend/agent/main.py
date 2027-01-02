@@ -2691,12 +2691,24 @@ def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional
                 fallback_tool_names=fallback,
             )
             allowed_set = set(manifest_meta["allowed_tools"])
-            if (
-                calling_agent == "device_agent"
-                and payload.tool_name == "device_screenshot"
-                and (not manifest_meta["has_explicit_ceiling"] or "device_screenshot" in allowed_set)
-            ):
-                return None
+            if calling_agent == "device_agent" and payload.tool_name == "device_screenshot":
+                from agent.graph import device_screenshot_allowed_for_model
+
+                if not device_screenshot_allowed_for_model():
+                    return {
+                        "request_id": payload.request_id,
+                        "tool_name": payload.tool_name,
+                        "status": "error",
+                        "error": {
+                            "code": "AGENT_NOT_AUTHORIZED",
+                            "message": (
+                                f"Agent '{calling_agent}' is not authorized "
+                                f"to invoke '{payload.tool_name}'."
+                            ),
+                        },
+                    }
+                if not manifest_meta["has_explicit_ceiling"]:
+                    return None
             if overlay is not None:
                 effective_set = set(overlay.selected_tools or []) & allowed_set
                 if payload.tool_name not in effective_set:
