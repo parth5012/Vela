@@ -284,7 +284,6 @@ def resolve_agent_tools(
     )
     if plugin_allowed is not None:
         ceiling_set = set(plugin_allowed)
-        # Preserve plugin ceiling even when runtime registry carries a narrower default list.
         allowed_tool_names = list(dict.fromkeys([*allowed_tool_names, *plugin_allowed]))
         allowed_tool_names = [name for name in allowed_tool_names if name in ceiling_set]
 
