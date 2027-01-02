@@ -305,4 +305,119 @@ describe('PLG-09 persona tool configurator contracts', () => {
 
     act(() => component.unmount());
   });
+
+  it('serializes rapid toggles and ignores superseded GET responses without raising false errors', async () => {
+    const { Alert } = require('react-native');
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+
+    let resolveGet!: (v: any) => void;
+    let markGetStarted!: () => void;
+    const getStarted = new Promise<void>((resolve) => {
+      markGetStarted = resolve;
+    });
+    const putBodies: Array<string[]> = [];
+    global.fetch = jest.fn((url: any, init: any = {}) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        markGetStarted();
+        return new Promise((resolve) => {
+          resolveGet = resolve;
+        });
+      }
+      const parsed = JSON.parse(init.body || '{}');
+      putBodies.push(parsed.selected_tools);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            persona_id: 'configurable_tester',
+            user_id: 'owner',
+            allowed_tools: ['save_user_memory', 'web_search', 'device_app_install'],
+            default_tools: ['save_user_memory'],
+            selected_tools: parsed.selected_tools,
+            disabled_tools: [],
+            effective_tools: parsed.selected_tools,
+            gated_tools: {},
+          }),
+      } as any);
+    });
+
+    usePluginStore.setState({
+      personaTools: {
+        configurable_tester: {
+          persona_id: 'configurable_tester',
+          user_id: 'owner',
+          allowed_tools: ['save_user_memory', 'web_search', 'device_app_install'],
+          default_tools: ['save_user_memory'],
+          selected_tools: ['save_user_memory', 'web_search'],
+          disabled_tools: [],
+          effective_tools: ['save_user_memory', 'web_search'],
+          gated_tools: {},
+        },
+      },
+    });
+
+    const staleGetPromise = usePluginStore.getState().loadPersonaTools('configurable_tester');
+    await getStarted;
+    const save1 = usePluginStore
+      .getState()
+      .savePersonaTools('configurable_tester', ['save_user_memory']);
+    const save2 = usePluginStore.getState().savePersonaTools('configurable_tester', []);
+
+    resolveGet({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          persona_id: 'configurable_tester',
+          user_id: 'owner',
+          allowed_tools: ['save_user_memory', 'web_search', 'device_app_install'],
+          default_tools: ['save_user_memory'],
+          selected_tools: ['save_user_memory', 'web_search'],
+          disabled_tools: [],
+          effective_tools: ['save_user_memory', 'web_search'],
+          gated_tools: {},
+        }),
+    });
+
+    await Promise.all([staleGetPromise, save1, save2]);
+    expect(putBodies).toEqual([['save_user_memory'], []]);
+    expect(usePluginStore.getState().personaTools.configurable_tester.selected_tools).toEqual([]);
+    expect(usePluginStore.getState().error).toBeNull();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('fetches device_agent permission_tier on cold open when catalog is empty', async () => {
+    const requestedUrls: string[] = [];
+    global.fetch = jest.fn(async (url: any) => {
+      const urlStr = String(url);
+      requestedUrls.push(urlStr);
+      if (urlStr.includes('/permission-status')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ permission_tier: 'medium' }),
+        } as any;
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            persona_id: 'device_agent',
+            user_id: 'owner',
+            allowed_tools: ['device_screen_read'],
+            default_tools: ['device_screen_read'],
+            selected_tools: ['device_screen_read'],
+            disabled_tools: [],
+            effective_tools: ['device_screen_read'],
+            gated_tools: {},
+          }),
+      } as any;
+    });
+
+    await usePluginStore.getState().loadPersonaTools('device_agent');
+    expect(requestedUrls.some((u) => u.includes('/api/plugins/vela-device-agent/permission-status'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('permission_tier=medium'))).toBe(true);
+  });
 });
