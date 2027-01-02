@@ -19,3 +19,4 @@ class AgentState(TypedDict, total=False):
     # tool-call turns can never overwrite a prior turn's row.
     experience_id: Optional[str]
     has_shizuku: Optional[bool]
+    permission_tier: Optional[str]

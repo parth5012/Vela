@@ -52,7 +52,7 @@ DEVICE_AGENT_TOOL_SET: frozenset[str] = frozenset(DEVICE_AGENT_TOOL_NAMES)
 DEVICE_TOOL_RISK_TIERS: dict[str, str] = {
     **{name: "low" for name in DEVICE_AGENT_TOOL_NAMES},
     "device_setting_put": "medium",
-    "device_app_clear_data": "medium",
+    "device_app_clear_data": "high",
     "device_app_permission_grant": "high",
     "device_app_permission_revoke": "high",
     "device_app_force_stop": "high",
@@ -273,6 +273,12 @@ def _validate_device_agent_manifest(
 ) -> None:
     if manifest.id != DEVICE_AGENT_PLUGIN_ID:
         return
+    if manifest.agents:
+        msg = (
+            f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' must declare its persona in 'agent', "
+            "not 'agents[]'"
+        )
+        raise ValueError(msg)
     if manifest.permission_tier is None:
         msg = f"Plugin '{DEVICE_AGENT_PLUGIN_ID}' must declare permission_tier"
         raise ValueError(msg)

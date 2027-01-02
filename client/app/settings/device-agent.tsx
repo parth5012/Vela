@@ -182,7 +182,7 @@ export default function DeviceAgentPermissionsScreen() {
             </View>
           </View>
           <Text style={[styles.description, { color: colors.textMuted, fontSize: sizes.sub }]}>
-            Declarative bundle for non-Shizuku device automation tools routed through core pending_tasks. Privileged Shizuku tools remain linked under Shizuku Setup (PLG-04).
+            Declarative bundle for non-Shizuku device automation tools. Privileged Shizuku tools remain linked under Shizuku Setup.
           </Text>
           <Pressable
             testID="device-agent-plugin-action"
@@ -229,6 +229,8 @@ export default function DeviceAgentPermissionsScreen() {
           {pluginError ? (
             <Text
               testID="device-agent-plugin-error"
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
               style={[
                 styles.pluginErrorText,
                 { color: statusTones.danger.fg, fontSize: sizes.sub - 1 },

@@ -283,8 +283,16 @@ def _default_fallback_tools() -> list:
     ]
 
 
-def _effective_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
-    allowed_tools = resolve_agent_tools(agent_id, has_shizuku=has_shizuku)
+def _effective_agent_tools(
+    agent_id: str,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> list:
+    allowed_tools = resolve_agent_tools(
+        agent_id,
+        has_shizuku=has_shizuku,
+        permission_tier=permission_tier,
+    )
     if allowed_tools:
         return allowed_tools
     if AGENT_REGISTRY.get(agent_id) is None:
@@ -297,7 +305,11 @@ async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
 
     try:
         agent_id = state.get("agent") or "personal assistant"
-        allowed_tools = _effective_agent_tools(agent_id, has_shizuku=state.get("has_shizuku") is True)
+        allowed_tools = _effective_agent_tools(
+            agent_id,
+            has_shizuku=state.get("has_shizuku") is True,
+            permission_tier=state.get("permission_tier"),
+        )
         llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
@@ -450,16 +462,27 @@ def get_tool_node():
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
         has_shizuku = state.get("has_shizuku") is True
+        permission_tier = state.get("permission_tier")
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
         allowed_names = {
-            tool.name for tool in _effective_agent_tools(agent_id, has_shizuku=has_shizuku)
+            tool.name
+            for tool in _effective_agent_tools(
+                agent_id,
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
         }
         if name in allowed_names:
             return None
         if name not in bound_names:
             code = "AGENT_NOT_AUTHORIZED"
             message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        elif is_shizuku and has_shizuku and permission_tier is not None:
+            code = "PERMISSION_TIER_REQUIRED"
+            message = (
+                f"Tool '{name}' exceeds active permission_tier='{permission_tier}'."
+            )
         elif is_shizuku:
             code = "CAPABILITY_REQUIRED"
             message = (

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date as dt_date
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import (
@@ -887,6 +887,10 @@ class MessagePayload(BaseModel):
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     cloud_privacy_consent: bool = Field(default=False, validation_alias=AliasChoices("cloud_privacy_consent", "cloudPrivacyConsent", "privacy_consent"))
     has_shizuku: StrictBool = Field(default=False, validation_alias=AliasChoices("has_shizuku", "hasShizuku"))
+    permission_tier: Optional[Literal["low", "medium", "high"]] = Field(
+        default=None,
+        validation_alias=AliasChoices("permission_tier", "permissionTier"),
+    )
 
 
 from agent.concurrency import get_stream_semaphore  # noqa: E402
@@ -1225,6 +1229,7 @@ async def chat_message(payload: MessagePayload):
                 "next_node": "supervisor",
                 "agent": thread_agent,
                 "has_shizuku": payload.has_shizuku is True,
+                "permission_tier": payload.permission_tier,
             }
             if experience_id is not None:
                 initial_state["experience_id"] = experience_id
@@ -2525,6 +2530,10 @@ class ToolInvokePayload(BaseModel):
     decision_consent: bool = False
     agent_id: Optional[str] = None
     has_shizuku: StrictBool = False
+    permission_tier: Optional[Literal["low", "medium", "high"]] = Field(
+        default=None,
+        validation_alias=AliasChoices("permission_tier", "permissionTier"),
+    )
 
 
 def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
@@ -2570,6 +2579,7 @@ async def invoke_tool(
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Max 10 calls/min.")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
+    from plugins.service import filter_tools_by_permission_tier
     from tools import tools_list
     from utils.auth_gate import resolve_oauth_grant_status
 
@@ -2583,6 +2593,22 @@ async def invoke_tool(
                 "code": "UNKNOWN_TOOL",
                 "message": f"Tool '{payload.tool_name}' not found."
             }
+        }
+
+    if payload.permission_tier is not None and not filter_tools_by_permission_tier(
+        [payload.tool_name], payload.permission_tier
+    ):
+        return {
+            "request_id": payload.request_id,
+            "tool_name": payload.tool_name,
+            "status": "error",
+            "error": {
+                "code": "PERMISSION_TIER_REQUIRED",
+                "message": (
+                    f"Tool '{payload.tool_name}' exceeds active "
+                    f"permission_tier='{payload.permission_tier}'."
+                ),
+            },
         }
 
     if payload.tool_name in SHIZUKU_TOOL_SET:
@@ -3023,6 +3049,10 @@ class TaskRunPayload(BaseModel):
     prompt: str
     agent: str = Field(default="personal assistant")
     has_shizuku: StrictBool = Field(default=False, validation_alias=AliasChoices("has_shizuku", "hasShizuku"))
+    permission_tier: Optional[Literal["low", "medium", "high"]] = Field(
+        default=None,
+        validation_alias=AliasChoices("permission_tier", "permissionTier"),
+    )
 
 
 class DeviceStepEvent(BaseModel):
@@ -3162,6 +3192,7 @@ async def execute_task_run(payload: TaskRunPayload):
         "next_node": "supervisor",
         "agent": payload.agent,
         "has_shizuku": payload.has_shizuku is True,
+        "permission_tier": payload.permission_tier,
     }
     
     full_text = ""

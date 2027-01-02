@@ -47,7 +47,7 @@ SHIZUKU_DEVICE_TOOLS = (
     "device_app_uninstall",
 )
 
-MEDIUM_TIER_SHIZUKU_TOOLS = frozenset({"device_setting_put", "device_app_clear_data"})
+MEDIUM_TIER_SHIZUKU_TOOLS = frozenset({"device_setting_put"})
 HIGH_TIER_SHIZUKU_TOOLS = frozenset(SHIZUKU_DEVICE_TOOLS) - MEDIUM_TIER_SHIZUKU_TOOLS
 
 
@@ -178,6 +178,17 @@ def test_manifest_rejects_unknown_excluded_shizuku_and_invalid_tier(fixture_mani
     with pytest.raises(ValueError, match="device_agent"):
         validate_plugin_manifest(wrong_agent_id)
 
+    extra_agents = copy.deepcopy(fixture_manifest)
+    extra_agents["agents"] = [
+        {
+            **copy.deepcopy(fixture_manifest["agent"]),
+            "id": "extra_agent",
+            "tool_names": ["device_screen_read"],
+        }
+    ]
+    with pytest.raises(ValueError, match="agents\\[\\]"):
+        validate_plugin_manifest(extra_agents)
+
 
 def test_build_device_agent_bundle_from_snapshot_and_live_objects(fixture_manifest):
     bundled = build_device_agent_bundle()
@@ -238,6 +249,14 @@ def test_resolve_agent_tools_respects_permission_tier():
 
         with pytest.raises(ValueError, match="permission_tier"):
             graph.resolve_agent_tools("device_agent", has_shizuku=True, permission_tier="root")
+
+        effective_low = {
+            t.name
+            for t in graph._effective_agent_tools(
+                "device_agent", has_shizuku=True, permission_tier="low"
+            )
+        }
+        assert effective_low == set(NON_SHIZUKU_DEVICE_TOOLS)
 
 
 @pytest.mark.asyncio
@@ -345,6 +364,23 @@ def test_http_catalog_install_permission_status_and_manifest_tier_filter(api_cli
         headers=AUTH_HEADERS,
     )
     assert bad_tier.status_code == 400
+
+    blocked_invoke = api_client.post(
+        "/api/tools/invoke",
+        headers=AUTH_HEADERS,
+        json={
+            "conversation_id": "conv-tier-low",
+            "agent_id": "device_agent",
+            "tool_name": "device_app_clear_data",
+            "arguments": {"conversation_id": "conv-tier-low", "package": "com.example.app"},
+            "request_id": "req-tier-low-clear-data",
+            "has_shizuku": True,
+            "permission_tier": "low",
+        },
+    )
+    assert blocked_invoke.status_code == 200
+    assert blocked_invoke.json()["status"] == "error"
+    assert blocked_invoke.json()["error"]["code"] == "PERMISSION_TIER_REQUIRED"
 
     uninstall_res = api_client.delete(
         "/api/plugins/installed/vela-device-agent", headers=AUTH_HEADERS

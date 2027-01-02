@@ -875,10 +875,12 @@ class PluginCatalogService:
 
     def get_permission_status(self, session: Session, plugin_id: str) -> dict[str, Any] | None:
         """Return permission tier and core transport metadata for the device agent plugin."""
+        if plugin_id != DEVICE_AGENT_PLUGIN_ID:
+            return None
         manifests, source = self.get_catalog_manifests()
         manifests, _ = self._sync_with_bundled_fallback(session, manifests, source)
         manifest = next((item for item in manifests if item.id == plugin_id), None)
-        if manifest is None or manifest.id != DEVICE_AGENT_PLUGIN_ID:
+        if manifest is None:
             return None
         return {"plugin_id": manifest.id, **resolve_device_agent_permission_status(manifest)}
 
