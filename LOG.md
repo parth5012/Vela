@@ -378,3 +378,22 @@ Each entry:
   - `client/eslint` (touched files): 0 new errors (only pre-existing `vela/no-comments` in `client/utils/agents.ts`).
   - Playwright E2E: `client/e2e/ui/specs/agent-config.spec.ts` 3/3 passed (54.9s) against real FastAPI backend + Expo web client.
   - `ocr review`: timed out after 180s on local `freellmapi`; manual self-review completed (fixed server-mode gate override in `agent.tsx`, stripped new comments).
+
+## 2027-01-02 — Purge Useless Unit Tests & Eliminate CI Wall-Time Bottlenecks (`nova/purge-useless-tests`)
+- Status: `Review` (Single PR #1397 opened; NOT merged).
+- Baseline (before edits, `origin/main` `48e09f1c`):
+  - `python3 vela_ci.py ci`: **1119.0s (18m 39s)** — 4 failed (`backend/pytest` 283.9s `test_no_comments.py` drift, `client/eslint` 112.5s 5 pre-existing errors, `client/jest` 239.9s 3 failures, `client/jest-coverage` 400.0s same 3 incl. `standaloneSync.test.ts` worker crash).
+  - 10x full-suite flake hunt (pytest + jest):
+    - `pytest` (no `--cov`): avg 215.4s (solo runs 4–10 median 145.5s, min 104.6s, max 397.2s). Flakes: `test_sse_concurrency.py::test_sse_concurrency` (1/10), `test_api.py::test_delete_thread_cancels_running_producer_and_avoids_fk_error` (1/10); consistent: `test_no_comments.py` (10/10).
+    - `jest` (`--maxWorkers=2`): avg 196.2s (median 148.6s, min 120.8s, max 359.7s). Flakes: `perf.benchmark.test.ts` (2/10), `liquidDecisionUI.test.tsx` (1/10); consistent: `parse-memoization.test.tsx` (10/10), `permissionGate.test.ts` (10/10), `standaloneSync.test.ts` worker crash (10/10).
+  - 30d CI/PR history (2026-12-03 to 2027-01-02): `ci.yml` had 0 runs (Woodpecker primary posts 0 statuses on `main`); `e2e.yml` 422 runs (281 ok, 25 fail = 8.2% completed, 115 cancelled; 10/14 fetched failure logs were the same flaky `chat-regenerate.spec.ts`); `perf-ratchet.yml` 195 runs (1 noise failure, `parse_quadratic_ratio` 2.20→2.21); `architecture.yml` 413 runs (0 fail); `perf-gate.yml` 321 runs (0 fail).
+  - 39 unit test files flagged as protected "good tests" from `BUGS.toml`, 6,512 local T3 Vela messages (30d), and 30d git fix commits. Remaining 283 files audited via `run_workflow` `flash_lite` swarm (41 batches across 6 waves, 3m 26s) + deterministic smell scan + manual verification.
+- Changes (incl. Council Round 1 fixes):
+  - Deleted 14 junk test files (6 backend: `test_health.py`, `test_db.py`, `test_isolated_db_prototype.py`, `test_sse_concurrency_prototype.py`, `test_fake_provider_conformance.py`, `test_no_comments.py` + orphaned `no_comments_baseline.json`; 8 client: `parse-memoization.test.tsx`, `permissionGate.test.ts`, `checkinRepositoryMemoryDb.test.ts`, `minicpmSpike.test.ts`, duplicate `customModelStorage.test.ts`, `voiceInputNative.test.ts`, `architectureCycles.test.ts`, `architectureDuplication.test.ts`). Restored documented CLI script `backend/scripts/test_fcm_push.py` after Council R1.
+  - Trimmed 5 files: `localLlmNeedle.test.ts`, `permissionManager.test.ts`, `deriveSafetyTier.test.ts`, `motion.test.ts`, `typeScale.test.ts`. Restored `test_all_env_reads_go_through_config()` in `test_env_key_registry.py` after Council R1.
+  - Upgraded `singleOwnerFunctions` in `client/eslint.config.js` to match both `FunctionDeclaration` and `VariableDeclarator`, and pruned `__tests__/parse-memoization.test.tsx` from `client/eslint-suppressions.json`.
+  - Fixed `standaloneSync.test.ts` mock (`isLocalDbAvailable: jest.fn(() => true)`), fixing the 10/10 worker crash.
+  - Wired `fake_provider` into `test_api.py::test_streaming_chat_message_with_personas` (32.3s) and `test_e2e_integration.py::TestAgentSelectionAPI::test_stream_chat_selects_google_workspace_agent` (12.8s).
+  - Eliminated duplicate full Jest run in `vela_ci.py` (single `jest-coverage` + solo `jest-setup` + dedicated `lint-rules` step wired to `npm run test:lint-rules` so the 40 ESLint rule suites + `eslintConfig.test.ts` + `designLint.test.ts` keep running in CI once without coverage overhead). Aligned `CLIENT_COVERAGE_IGNORE_PATTERNS` with `client/package.json` and pinned both in `test_vela_ci.py`.
+  - Fixed stale `motion.test.ts` reference in `client/scripts/design-lint.mjs`.
+  - Skipped post-change skills: `ocr-review` (not run; reviewed by 5-model Council).

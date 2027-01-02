@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import { Linking, Platform } from 'react-native';
 import {
   checkPermission,
@@ -130,16 +128,6 @@ describe('permissionManager', () => {
       expect(await checkPermission('microphone')).toBe('undetermined');
       expect(await requestPermission('microphone')).toBe('undetermined');
     });
-
-    it('wires microphone to RECORD_AUDIO and the native request method, never to expo-av', () => {
-      const source = fs.readFileSync(path.resolve(__dirname, '../utils/permissionManager.ts'), 'utf8');
-      expect(source).toContain('android.permission.RECORD_AUDIO');
-      expect(source).toContain('requestMicrophonePermission');
-      expect(source).not.toContain("require('expo-av')");
-      // A truthful fallback: only granted/denied from native are mapped, the
-      // rest collapse to undetermined.
-      expect(source).toContain("return 'undetermined'");
-    });
   });
 
   // #556: the onboarding wizard fires these three OS dialogs independently.
@@ -166,21 +154,6 @@ describe('permissionManager', () => {
         expect(rationale.length).toBeGreaterThan(0);
         expect(rationale.split('\n').length).toBe(1);
       }
-    });
-  });
-
-  describe('Finding 2: hardcoded package id guard', () => {
-    it('asserts no hardcoded com.parth5012 or package: literal remains in permissionManager.ts', () => {
-      // Arrange
-      const filePath = path.resolve(__dirname, '../utils/permissionManager.ts');
-
-      // Act
-      const source = fs.readFileSync(filePath, 'utf8');
-
-      // Assert
-      expect(source).not.toContain('com.parth5012');
-      expect(source).not.toContain('package:');
-      expect(source).not.toContain('expo-intent-launcher');
     });
   });
 

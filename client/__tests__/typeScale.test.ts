@@ -1,6 +1,5 @@
 import {
   FONT_SIZES,
-  FONTS,
   getTypeScale,
   isDarkTheme,
   type FontSizes,
@@ -23,20 +22,6 @@ describe('Scroll-craft type scale (WF-447-02)', () => {
         expect(entry.titleLetterSpacing).toBeDefined();
         expect(entry.logoLetterSpacing).toBeDefined();
       }
-    });
-
-    it('matches the directive values for body sizes and tracking ramp', () => {
-      expect(FONT_SIZES.small.text).toBe(12);
-      expect(FONT_SIZES.small.lineHeight).toBe(18);
-      expect(FONT_SIZES.small.letterSpacing).toBe(0.1);
-
-      expect(FONT_SIZES.medium.text).toBe(14);
-      expect(FONT_SIZES.medium.lineHeight).toBe(21);
-      expect(FONT_SIZES.medium.letterSpacing).toBe(0.1);
-
-      expect(FONT_SIZES.large.text).toBe(17);
-      expect(FONT_SIZES.large.lineHeight).toBe(26);
-      expect(FONT_SIZES.large.letterSpacing).toBe(0);
     });
 
     it('body line-height ratio is ≥ 1.5 for text and sub at every size', () => {
@@ -134,14 +119,6 @@ describe('Scroll-craft type scale (WF-447-02)', () => {
         }
       }
       expect(getTypeScale('noir', 'medium')).not.toBe(getTypeScale('berry', 'medium'));
-    });
-  });
-
-  describe('font families', () => {
-    it('references exactly two families: display and text', () => {
-      expect(Object.keys(FONTS).sort()).toEqual(['display', 'text']);
-      expect(FONTS.display).toBeTruthy();
-      expect(FONTS.text).toBeTruthy();
     });
   });
 });

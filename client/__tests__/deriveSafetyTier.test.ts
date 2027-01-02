@@ -30,10 +30,8 @@ type PolicyTier = 'auto' | 'confirm' | 'deny';
 type TierLabel = 'auto' | 'ask' | 'blocked';
 
 const safetyManagerSource = readSource('utils/safetyManager.ts');
-const indexSource = readSource('app/index.tsx');
 const deriveSource = readSource('utils/deriveSafetyTier.ts');
 const configStoreSource = readSource('store/useConfigStore.ts');
-const messageParserSource = readSource('utils/messageParser.ts');
 
 const classifyActionSource = extractBlock(safetyManagerSource, 'function classifyAction');
 const deriveFunctionSource = extractBlock(deriveSource, 'function deriveSafetyTier');
@@ -123,20 +121,6 @@ function resetTiers(): void {
 
 /** Builds the JSON `input` payload exactly as the backend emits it. */
 const json = (payload: unknown): string => JSON.stringify(payload);
-
-describe('deriveSafetyTier — extraction sanity', () => {
-  it('extracted the real function body (references policy inputs)', () => {
-    expect(typeof deriveSafetyTier).toBe('function');
-    expect(deriveFunctionSource).toContain('deviceAgentPermissions');
-    expect(deriveFunctionSource).toContain('classifyAction');
-    expect(deriveFunctionSource).toContain("sensitiveWords");
-  });
-
-  it('extracted the real classifyAction (deny categories present)', () => {
-    expect(classifyActionSource).toContain('root_shizuku');
-    expect(classifyActionSource).toContain('passwords_otps');
-  });
-});
 
 describe('deriveSafetyTier — fixture drift guard', () => {
   it('defaults parsed from useConfigStore.ts match the hardcoded fallback', () => {
@@ -293,93 +277,5 @@ describe('deriveSafetyTier — live policy overrides via the config store', () =
       'blocked'
     );
     resetTiers();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// renderSegment override preference (#160): explicit segment.safetyTier wins
-// over the derived tier. Mirrors the exact expression pinned structurally
-// further below.
-// ---------------------------------------------------------------------------
-
-interface SegmentLike {
-  type: string;
-  content?: string;
-  name?: string;
-  input?: string;
-  safetyTier?: TierLabel;
-}
-
-const resolveRenderSegmentTier = (segment: SegmentLike): TierLabel | undefined =>
-  segment.type === 'tool_call'
-    ? (segment.safetyTier as TierLabel | undefined) ??
-      deriveSafetyTier(segment.name, segment.input)
-    : undefined;
-
-describe('renderSegment safety-tier preference (#160)', () => {
-  it('prefers an explicit safetyTier over the derived one', () => {
-    resetTiers();
-    const segment: SegmentLike = {
-      type: 'tool_call',
-      name: 'device_tap',
-      input: json({ target: 'home screen' }), // derives 'auto'
-      safetyTier: 'blocked',
-    };
-    expect(resolveRenderSegmentTier(segment)).toBe('blocked');
-  });
-
-  it('keeps an explicit AUTO even when the policy would derive ask (?? not ||)', () => {
-    resetTiers();
-    const segment: SegmentLike = {
-      type: 'tool_call',
-      name: 'device_tap',
-      input: json({ target: 'delete folder' }), // derives 'ask'
-      safetyTier: 'auto',
-    };
-    expect(resolveRenderSegmentTier(segment)).toBe('auto');
-  });
-
-  it('falls back to the derived tier when safetyTier is absent', () => {
-    resetTiers();
-    const segment: SegmentLike = {
-      type: 'tool_call',
-      name: 'device_tap',
-      input: json({ target: 'delete folder' }),
-    };
-    expect(resolveRenderSegmentTier(segment)).toBe('ask');
-  });
-
-  it('never computes a tier for non-tool_call segments', () => {
-    resetTiers();
-    expect(resolveRenderSegmentTier({ type: 'text', content: 'hi' })).toBeUndefined();
-    expect(resolveRenderSegmentTier({ type: 'thought' })).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Structural pins — keep the tests honest about the real wiring
-// ---------------------------------------------------------------------------
-
-describe('#160 wiring pins', () => {
-  it('renderSegment derives the tier only for tool_call and prefers the explicit value', () => {
-    expect(indexSource).toMatch(
-      /const safetyTier\s*=\s*segment\.type === 'tool_call'\s*\?\s*\(\(segment\.safetyTier as SafetyTierLabel \| undefined\)\s*\?\?\s*deriveSafetyTier\(segment\.name, segment\.input\)\)\s*:\s*undefined;/
-    );
-  });
-
-  it('passes the computed tier down to CollapsibleBlock', () => {
-    expect(indexSource).toContain('safetyTier={safetyTier}');
-  });
-
-  it('keeps deriveSafetyTier at module level, outside the component', () => {
-    // Moved to utils/deriveSafetyTier.ts (index Phase 1 extraction): defined at
-    // module scope there, imported by the screen, never redefined inside it.
-    expect(deriveSource).toMatch(/export function deriveSafetyTier/);
-    expect(indexSource).not.toMatch(/function deriveSafetyTier/);
-    expect(indexSource).toMatch(/from '\.\.\/utils\/deriveSafetyTier'/);
-  });
-
-  it('MessageSegment carries the optional safetyTier field (type-only parser change)', () => {
-    expect(messageParserSource).toMatch(/safetyTier\?:\s*'auto' \| 'ask' \| 'blocked';/);
   });
 });

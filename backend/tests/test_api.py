@@ -68,8 +68,9 @@ def test_streaming_chat_message(deterministic_app):
         assert "".join(deltas) == "Verify math $1+1=2$"
 
 
-def test_streaming_chat_message_with_personas(monkeypatch):
+def test_streaming_chat_message_with_personas(monkeypatch, fake_provider):
     monkeypatch.setenv("VELA_API_KEY", "secret-test-key")
+    fake_provider.add_script("Binary search halves the sorted range.", "Let's design a weather bot prompt.")
     from fastapi.testclient import TestClient
 
     from agent.main import app

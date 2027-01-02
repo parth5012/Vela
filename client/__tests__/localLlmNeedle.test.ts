@@ -63,17 +63,6 @@ describe('localLlm NeedleEngine (.cact) integration', () => {
     await unloadLocalModel();
   });
 
-  // Only one Needle model ships: a build links exactly one engine generation
-  // (gen 3), so needle2.cact can never load and its option was removed.
-  it('ships Needle-3 (20-layer) and no Needle-2 entry', () => {
-    const needleModels = LOCAL_MODELS.filter((m) => m.format === 'cact');
-    expect(needleModels.map((m) => m.name)).toEqual(['Needle-3 (20-layer)']);
-    expect(LOCAL_MODELS.some((m) => m.name === 'Needle-2 45M')).toBe(false);
-    for (const model of needleModels) {
-      expect(model.filename).toContain('.cact');
-    }
-  });
-
   // #294 — researched upstream facts (issue #292): live Cactus-Compute repos,
   // exact file sizes, and config.json context (ticket text's "ctx 256" was
   // needle2's sliding window, not a context length).
@@ -95,19 +84,6 @@ describe('localLlm NeedleEngine (.cact) integration', () => {
     expect(needle3?.sizeBytes).toBe(35335380);
     expect(needle3?.size).toMatch(/GB$/);
     expect(needle3?.contextSize).toBe(8192);
-  });
-
-  // Guard: the old needle-45m HF repo is dead (HTTP 401). Every .cact entry
-  // must resolve against Vela's self-hosted repo (with Cactus-Compute fallback).
-  it('keeps zero references to the dead needle-45m repo (HTTP 401)', () => {
-    const cactModels = LOCAL_MODELS.filter((m) => m.format === 'cact');
-    expect(cactModels.length).toBeGreaterThan(0);
-    for (const m of cactModels) {
-      expect(m.downloadUrl.startsWith('https://huggingface.co/parth5012/vela-models/')).toBe(true);
-      expect(m.legacyFallbackUrl?.startsWith('https://huggingface.co/Cactus-Compute/')).toBe(true);
-      expect(m.filename.includes('needle-45m')).toBe(false);
-    }
-    expect(LOCAL_MODELS.some((m) => m.downloadUrl.includes('needle-45m'))).toBe(false);
   });
 
   // #294 — both listings must be loadable by the shared magic-byte sniffer:

@@ -18,6 +18,8 @@ const singleOwnerFunctions = [
   'normalizeBaseUrl', // utils/url.ts
   'nowMs', // utils/monotonicClock.ts
   'fetchWithTimeout', // utils/fetchWithTimeout.ts
+  'sendHeight', // utils/webViewBridge.ts
+  'handleScriptError', // utils/webViewBridge.ts
 ];
 
 module.exports = [
@@ -79,10 +81,16 @@ module.exports = [
     rules: {
       'no-restricted-syntax': [
         'error',
-        ...singleOwnerFunctions.map((name) => ({
-          selector: `FunctionDeclaration[id.name='${name}']`,
-          message: `Define ${name} once in its canonical utils module.`,
-        })),
+        ...singleOwnerFunctions.flatMap((name) => [
+          {
+            selector: `FunctionDeclaration[id.name='${name}']`,
+            message: `Define ${name} once in its canonical utils module.`,
+          },
+          {
+            selector: `VariableDeclarator[id.name='${name}']`,
+            message: `Define ${name} once in its canonical utils module.`,
+          },
+        ]),
         {
           selector: "Literal[value='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx']",
           message: 'Use generateUuidV4 from utils/uuid instead.',

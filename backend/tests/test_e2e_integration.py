@@ -130,8 +130,9 @@ class TestAuthGateIntegration:
 class TestAgentSelectionAPI:
     """Verify that selecting agents via the streaming API works end-to-end."""
 
-    def test_stream_chat_selects_google_workspace_agent(self):
+    def test_stream_chat_selects_google_workspace_agent(self, fake_provider):
         """The google_workspace agent must be accepted and return an SSE stream."""
+        fake_provider.add_turn("Here are your emails.")
         from fastapi.testclient import TestClient
         from agent.main import app
 

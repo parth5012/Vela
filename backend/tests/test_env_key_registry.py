@@ -58,3 +58,4 @@ def test_all_env_reads_go_through_config():
         if re.search(r"os\.getenv\(|os\.environ\.get\(", text):
             violations.append(str(path.relative_to(BACKEND_DIR)))
     assert not violations, f"Use config.get(...) in: {sorted(violations)}"
+

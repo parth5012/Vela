@@ -519,7 +519,7 @@ const RULES = [
   {
     id: 'no-ease-in',
     severity: 'error',
-    description: "Easing.in(/Easing.inOut( or 'ease-in' — ease-out curves only (mirrors __tests__/motion.test.ts)",
+    description: "Easing.in(/Easing.inOut( or 'ease-in' — ease-out curves only",
   },
   {
     id: 'no-transition-all',

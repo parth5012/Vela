@@ -65,18 +65,25 @@ BACKEND_COVERAGE_FLOOR = 60
 #: repeats the config patterns verbatim, plus the two coverage-lane exclusions:
 #:
 #: - `perf.benchmark` / `perf.cuj` timing suites — coverage instrumentation
-#:   slows execution and breaks their timing ratchets. They stay in the main
-#:   jest step (and have their own `benchmark:ci` lane).
-#: - `__tests__/setup.test.tsx` — quarantined from THIS lane only (still runs
-#:   in the main step). Under instrumentation an RN Animated native call fires
-#:   before teardown and kills the worker; see docs/agents/flaky-policy.md.
+#:   slows execution and breaks their timing ratchets (owned by `benchmark:ci`).
+#: - `__tests__/bench/` — manual `BENCH=1` suites (owned by `npm run bench`).
+#: - `__tests__/eslint-rules/`, `eslintConfig.test.ts`, `designLint.test.ts` —
+#:   lint-tooling meta tests (run without coverage in the `lint-rules` step below).
+#: - `__tests__/setup.test.tsx` — quarantined from coverage instrumentation
+#:   (run solo in the `jest-setup` step below). Under instrumentation an RN
+#:   Animated native call fires before teardown and kills the worker; see
+#:   docs/agents/flaky-policy.md.
 CLIENT_COVERAGE_IGNORE_PATTERNS = (
     "/node_modules/",
-    "[\\/]__tests__[\\/]helpers[\\/]",
-    "[\\/]__tests__[\\/]fixtures[\\/]",
-    "/e2e/",
-    "perf\\.(benchmark|cuj)\\.test\\.",
-    "__tests__\\/setup\\.test\\.tsx",
+    r"[\\/]__tests__[\\/]helpers[\\/]",
+    r"[\\/]__tests__[\\/]fixtures[\\/]",
+    r"[\\/]__tests__[\\/]bench[\\/]",
+    r"[\\/]__tests__[\\/]eslint-rules[\\/]",
+    r"__tests__[\\/]eslintConfig\.test\.ts$",
+    r"__tests__[\\/]designLint\.test\.ts$",
+    r"perf\.(benchmark|cuj)\.test\.",
+    r"[\\/]e2e[\\/]",
+    r"__tests__\/setup\.test\.tsx",
 )
 
 _MAX_SUMMARY_LINES = 40
@@ -418,12 +425,18 @@ def build_steps(stack: str, *, ruff_base: str = DEFAULT_RUFF_BASE) -> list[Step]
             Step(name="eslint", cmd=["npm", "run", "lint"], cwd=CLIENT_DIR),
             Step(name="design", cmd=["npm", "run", "design:lint"], cwd=CLIENT_DIR),
             Step(name="tsc", cmd=["npx", "tsc", "--noEmit"], cwd=CLIENT_DIR),
-            Step(name="jest", cmd=["npx", "jest", "--ci", "--maxWorkers=2"], cwd=CLIENT_DIR),
-            # Coverage gate: same suite minus the perf timing lanes and the
-            # quarantined setup suite, with global thresholds (50%) from
-            # client/package.json. Kept a separate step so the main jest run
-            # above stays at full speed and includes every suite.
+            # Single coverage-instrumented Jest pass (replaces running the entire
+            # suite twice). Excluded lanes run separately: perf timing suites
+            # (benchmark:ci), bench/ (BENCH=1), lint-rule meta tests
+            # (lint-rules below, without coverage), and setup.test.tsx
+            # (quarantined from coverage instrumentation, run solo in jest-setup).
             Step(name="jest-coverage", cmd=jest_coverage_cmd, cwd=CLIENT_DIR),
+            Step(
+                name="jest-setup",
+                cmd=["npx", "jest", "--ci", "--runInBand", "__tests__/setup.test.tsx"],
+                cwd=CLIENT_DIR,
+            ),
+            Step(name="lint-rules", cmd=["npm", "run", "test:lint-rules"], cwd=CLIENT_DIR),
             Step(name="e2e-coverage", cmd=["npm", "run", "e2e:coverage"], cwd=CLIENT_DIR),
         ]
     if stack == "design-lint":
