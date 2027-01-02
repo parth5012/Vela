@@ -91,9 +91,6 @@ export default function TaskProgressScreen() {
     setErrorMessage(null);
     try {
       if (!effectiveId) {
-        // No id and no store execution -> empty state (no active task)
-        // Small delay to show skeleton briefly for perceived loading
-        await new Promise((r) => setTimeout(r, 350));
         setExecution(null);
         setSteps([]);
         setTask(null);

@@ -221,7 +221,7 @@ def isolated_db(monkeypatch, tmp_path):
 @pytest.fixture
 def fake_provider():
     """Fixture returning a fresh FakeProvider wired into utils.llm."""
-    from agent.testing.provider import FakeProvider
+    from test_support.provider import FakeProvider
     from utils.llm import reset_llm_provider, set_llm_provider
 
     provider = FakeProvider()
@@ -235,7 +235,7 @@ def fake_provider():
 @pytest.fixture
 def seeded_db():
     """Fixture resetting and seeding DB with deterministic state."""
-    from agent.testing.db import seed_db
+    from test_support.db import seed_db
 
     data = seed_db(reset=True)
     yield data
@@ -244,7 +244,7 @@ def seeded_db():
 @pytest.fixture
 def deterministic_app(fake_provider, seeded_db):
     """FastAPI TestClient with FakeProvider, fixed API key, frozen clock and seeded DB."""
-    from agent.testing.harness import DeterministicHarness
+    from test_support.harness import DeterministicHarness
 
     harness = DeterministicHarness(provider=fake_provider, seed=False)
     client = harness.start()

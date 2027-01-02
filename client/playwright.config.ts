@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
  *
  * Both servers are real:
  *   - backend: the production FastAPI app with `FakeProvider` installed and a
- *     seeded SQLite DB (`backend/agent/testing/e2e_server.py`, `VELA_E2E=1`);
+ *     seeded SQLite DB (`backend/test_support/e2e_server.py`, `VELA_E2E=1`);
  *   - client:  the real Expo web dev server with `EXPO_PUBLIC_E2E=1`, which is
  *     the only thing that installs `globalThis.__VELA_E2E__`.
  *
@@ -43,7 +43,7 @@ export default defineConfig({
   webServer: [
     {
       // Real app, real routes, real persistence — only the LLM is scripted.
-      command: `uv run python -m agent.testing.e2e_server --port ${BACKEND_PORT}`,
+      command: `uv run python -m test_support.e2e_server --port ${BACKEND_PORT}`,
       cwd: '../backend',
       url: `http://127.0.0.1:${BACKEND_PORT}/_e2e/health`,
       timeout: 600_000,

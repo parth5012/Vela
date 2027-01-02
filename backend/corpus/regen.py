@@ -36,8 +36,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from agent.testing.harness import DeterministicHarness
-from agent.testing.provider import FakeProvider
+from test_support.harness import DeterministicHarness
+from test_support.provider import FakeProvider
 from corpus.floors import FLOORS, reconcile, render_floors
 from corpus.loader import (
     CORPUS_DIR,

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import patch
 
-from agent.spec import validate_sse_line
+from test_support.spec import validate_sse_line
 from corpus.loader import THREAD_MODES, Fixture
 from db.models import Conversation, Experience, SyncMessage, SystemPromptFragment
 from db.session import get_db_session

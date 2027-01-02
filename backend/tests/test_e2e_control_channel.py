@@ -17,14 +17,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from agent.spec import ErrorSSEEvent, validate_sse_line
-from agent.testing.e2e_server import (
+from test_support.spec import ErrorSSEEvent, validate_sse_line
+from test_support.e2e_server import (
     _FIXTURE_REGISTRY,
     E2E_API_KEY,
     create_e2e_app,
     teardown_e2e_app,
 )
-from agent.testing.provider import FakeProvider
+from test_support.provider import FakeProvider
 
 
 @pytest.fixture

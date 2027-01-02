@@ -25,7 +25,7 @@ import {
   waitForControlHook,
 } from '../e2e';
 
-// The E2E backend freezes its clock at 2026-01-01 (agent/testing/db.py), and
+// The E2E backend freezes its clock at 2026-01-01 (test_support/db.py), and
 // the journal asks for a 14-day window, so these dates are inside the window.
 const TODAY = '2026-01-01';
 const YESTERDAY = '2025-12-31';

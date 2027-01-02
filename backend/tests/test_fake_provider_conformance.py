@@ -19,7 +19,7 @@ from langchain_core.messages import (
 )
 from langchain_core.tools import tool
 
-from agent.testing.provider import FakeProvider, ScriptedToolCall
+from test_support.provider import FakeProvider, ScriptedToolCall
 
 
 @tool

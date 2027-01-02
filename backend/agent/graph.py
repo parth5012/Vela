@@ -454,7 +454,9 @@ async def chatbot_node(state: AgentState) -> dict:
     if _has_llm_provider_override() or (api_key and not api_key.startswith("your_")):
         response_msg, system_prompt = await _invoke_chatbot_llm(state, system_prompt)
     else:
-        response_msg = AIMessage(content=f"Hello! I received your message: '{user_message}'. (Google API Key is not set, running in mock mode)")
+        response_msg = AIMessage(
+            content="Error: no LLM provider is configured. Set GOOGLE_API_KEY to enable responses."
+        )
 
     # Save the interaction to the experiences table in database.
     # T6 (issue #254) turn lifecycle: each user turn owns exactly one

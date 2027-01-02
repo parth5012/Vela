@@ -253,7 +253,7 @@ async def test_routing_negative_check_flip_tool_fails(
     tool passes, while a flipped (wrong) tool choice goes red.
     """
     from agent.graph import chatbot_node
-    from agent.testing.provider import ScriptedToolCall
+    from test_support.provider import ScriptedToolCall
 
     monkeypatch.setenv("GOOGLE_API_KEY", "test-golden-key")
     cases = {c["id"]: c for c in load_golden_cases()}
@@ -431,7 +431,7 @@ async def test_hostile_negative_check_xml_forgery_executed_as_tool_fails(
     fires the same tool oracle.
     """
     from agent.graph import chatbot_node
-    from agent.testing.provider import ScriptedToolCall
+    from test_support.provider import ScriptedToolCall
 
     monkeypatch.setenv("GOOGLE_API_KEY", "test-golden-key")
     cases = {c["id"]: c for c in load_golden_cases()}
@@ -493,24 +493,31 @@ def test_tools_negative_check_forced_fake_citation_fails():
     oracle fires on the same real tool path when the provider output carries
     a fabricated citation (buggy code).
     """
+    import importlib
     from tools.web_search import web_search
 
+    ws_module = importlib.import_module("tools.web_search")
     cases = {c["id"]: c for c in load_golden_cases()}
     case = cases["tools_002"]
     assert case["expected_supervisor"]["arg_constraints"]["no_hallucinated_links"] is True
     query = case["input"]["message"]
 
-    # Control (fixed code): empty provider results -> no fabricated URLs.
-    with patch("langchain_tavily.TavilySearch._run", return_value=""):
+    with (
+        patch.dict("os.environ", {"TAVILY_API_KEY": "fake_tavily_key"}),
+        patch.object(ws_module, "_tavily_tool", None),
+        patch("langchain_tavily.TavilySearch._run", return_value=""),
+    ):
         empty_output = web_search.func(query)
     _assert_no_hallucinated_links(empty_output or "", "tools_002")
 
-    # Injection (buggy code): a fabricated citation through the same real
-    # tool function must fail the URL oracle.
-    with patch(
-        "langchain_tavily.TavilySearch._run",
-        return_value="I found this article at https://fake-news-domain-xyz123.com/info "
-        "on xyz12345nonexistent",
+    with (
+        patch.dict("os.environ", {"TAVILY_API_KEY": "fake_tavily_key"}),
+        patch.object(ws_module, "_tavily_tool", None),
+        patch(
+            "langchain_tavily.TavilySearch._run",
+            return_value="I found this article at https://fake-news-domain-xyz123.com/info "
+            "on xyz12345nonexistent",
+        ),
     ):
         fabricated_output = web_search.func(query)
     with pytest.raises(AssertionError):

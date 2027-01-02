@@ -9,19 +9,17 @@ let SDModule: any = null;
 try {
   SDModule = require('stable-diffusion').default;
 } catch (e) {
-  // Autolinking not compiled yet, fallback handles it
+  SDModule = null;
 }
 
 export let isSdModelLoaded = false;
-export let useSdFallback = false;
-export let sdFallbackReason: string | null = null;
+export let sdInitError: string | null = null;
 let isCancelled = false;
 let isGenerating = false;
 
 export function resetSdState() {
   isSdModelLoaded = false;
-  useSdFallback = false;
-  sdFallbackReason = null;
+  sdInitError = null;
   isCancelled = false;
   isGenerating = false;
 }
@@ -202,13 +200,7 @@ export function downloadSDModel(
         await AsyncStorage.setItem(`${sdModelStorageKey(modelName)}_path`, result.uri);
         return result.uri;
       } else {
-        // Test/mock environment fallback
-        await FileSystem.writeAsStringAsync(destinationUri, 'mock-sd-weights', {
-          encoding: (FileSystem.EncodingType?.UTF8 || 'utf8') as any,
-        });
-        await AsyncStorage.setItem(sdModelStorageKey(modelName), 'true');
-        await AsyncStorage.setItem(`${sdModelStorageKey(modelName)}_path`, destinationUri);
-        return destinationUri;
+        throw new Error('File download API is unavailable; Stable Diffusion model was not downloaded.');
       }
     } finally {
       activeDownloads.delete(modelName);
@@ -251,13 +243,13 @@ export interface SDHardwareCheckResult {
 }
 
 export async function checkSDHardwareReadiness(): Promise<SDHardwareCheckResult> {
-  let ramBytes = Infinity;
+  let ramBytes = 0;
+  let ramDetectionError: string | null = null;
   try {
     const { detectRamBytes } = require('./ramDetection');
     ramBytes = await detectRamBytes({ allowEmulator: true });
-  } catch {
-    // In mock or simulator environments, default to 8GB
-    ramBytes = 8 * 1024 * 1024 * 1024;
+  } catch (err: any) {
+    ramDetectionError = err?.message || String(err);
   }
 
   const ramFloorPassed = ramBytes >= SD_MIN_RAM_FLOOR_BYTES;
@@ -282,7 +274,10 @@ export async function checkSDHardwareReadiness(): Promise<SDHardwareCheckResult>
   let canRun = true;
   let reason: string | undefined = undefined;
 
-  if (!ramFloorPassed) {
+  if (ramDetectionError !== null) {
+    canRun = false;
+    reason = `Unable to detect device memory; on-device image generation is unavailable (${ramDetectionError}).`;
+  } else if (!ramFloorPassed) {
     canRun = false;
     reason = `Device RAM (${Math.round(ramBytes / (1024 * 1024 * 1024))}GB) is below the 6GB floor required for on-device image generation.`;
   } else if (batteryBlocked) {
@@ -304,39 +299,38 @@ export async function checkSDHardwareReadiness(): Promise<SDHardwareCheckResult>
 export async function initializeSDModel(): Promise<void> {
   if (isSdModelLoaded) return;
 
-  useSdFallback = false;
-  sdFallbackReason = null;
+  sdInitError = null;
 
-  if (SDModule && typeof SDModule.initializeModel === 'function') {
+  if (!SDModule || typeof SDModule.initializeModel !== 'function') {
+    sdInitError = 'Native StableDiffusion module unavailable in this build.';
+    throw new Error(sdInitError);
+  }
+
+  const selectedModel = SD_DEFAULT_MODEL_NAME;
+  const key = `${sdModelStorageKey(selectedModel)}_path`;
+  const modelPath = await AsyncStorage.getItem(key);
+  if (!modelPath) {
+    sdInitError = `No downloaded model found for "${selectedModel}". Please download it first in Settings.`;
+    throw new Error(sdInitError);
+  }
+
+  const cleanPath = modelPath.startsWith('file://') ? modelPath.slice(7) : modelPath;
+  try {
+    const loadStartedAt = nowMs();
+    let success: boolean;
     try {
-      const selectedModel = SD_DEFAULT_MODEL_NAME;
-      const key = `${sdModelStorageKey(selectedModel)}_path`;
-      const modelPath = await AsyncStorage.getItem(key);
-
-      if (!modelPath) {
-        throw new Error(`No downloaded model found for "${selectedModel}". Please download it first in Settings.`);
-      }
-
-      const cleanPath = modelPath.startsWith('file://') ? modelPath.slice(7) : modelPath;
-      const loadStartedAt = nowMs();
-      let success: boolean;
-      try {
-        success = await SDModule.initializeModel(cleanPath);
-      } finally {
-        record(METRIC_NAMES.LOCAL_MODEL_LOAD_MS, Math.max(0, nowMs() - loadStartedAt));
-      }
-      if (!success) {
-        throw new Error('Native SDK failed to initialize Stable Diffusion context.');
-      }
-    } catch (error: any) {
-      const reason = error?.message || String(error);
-      console.warn('Native Stable Diffusion initialization failed, using mock fallback:', reason);
-      useSdFallback = true;
-      sdFallbackReason = reason;
+      success = await SDModule.initializeModel(cleanPath);
+    } finally {
+      record(METRIC_NAMES.LOCAL_MODEL_LOAD_MS, Math.max(0, nowMs() - loadStartedAt));
     }
-  } else {
-    useSdFallback = true;
-    sdFallbackReason = 'Native StableDiffusion module unavailable in this build (Expo Go / Simulator). Using mock fallback.';
+    if (!success) {
+      throw new Error('Native SDK failed to initialize Stable Diffusion context.');
+    }
+  } catch (error: any) {
+    const message = error?.message || String(error);
+    sdInitError = message;
+    isSdModelLoaded = false;
+    throw new Error(message);
   }
 
   isSdModelLoaded = true;
@@ -368,10 +362,13 @@ export async function generateSDImage(
       await initializeSDModel();
     }
 
+    if (!SDModule || typeof SDModule.generateImage !== 'function') {
+      throw new Error('Native StableDiffusion module does not support image generation in this build.');
+    }
+
     const outputDir = `${FileSystem.documentDirectory}generated-images/`;
     const fileUri = `${outputDir}img_${Date.now()}.png`;
 
-    // Ensure output directory exists
     const dirInfo = await FileSystem.getInfoAsync(outputDir);
     if (!dirInfo.exists) {
       await FileSystem.makeDirectoryAsync(outputDir, { intermediates: true });
@@ -381,56 +378,23 @@ export async function generateSDImage(
       onProgress(1, clampedSteps);
     }
 
-    if (!useSdFallback && SDModule && typeof SDModule.generateImage === 'function') {
-      try {
-        const actualSeed = seed === -1 ? Math.floor(Math.random() * 1000000) : seed;
-        const resultPath: string = await SDModule.generateImage(
-          prompt,
-          negativePrompt,
-          clampedSteps,
-          width,
-          height,
-          actualSeed,
-          fileUri
-        );
-        if (onProgress) {
-          onProgress(clampedSteps, clampedSteps);
-        }
-        return resultPath;
-      } catch (error: any) {
-        console.warn('Native SD generation failed, falling back to mock generator:', error);
-      }
+    const actualSeed = seed === -1 ? Math.floor(Math.random() * 1000000) : seed;
+    const resultPath: string = await SDModule.generateImage(
+      prompt,
+      negativePrompt,
+      clampedSteps,
+      width,
+      height,
+      actualSeed,
+      fileUri
+    );
+    if (!resultPath) {
+      throw new Error('Native StableDiffusion module returned no image path.');
     }
-
-    // Fallback mode: simulate generation with progressive steps
-    const totalSimulatedSteps = clampedSteps;
-    for (let s = 1; s <= totalSimulatedSteps; s++) {
-      if (isCancelled) {
-        resetSDCancellation();
-        throw new Error('Image generation was cancelled by the user.');
-      }
-      // Small delay per step (skip delay in tests)
-      if (process.env.NODE_ENV !== 'test') {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      }
-      if (onProgress) {
-        onProgress(s, totalSimulatedSteps);
-      }
+    if (onProgress) {
+      onProgress(clampedSteps, clampedSteps);
     }
-
-    if (isCancelled) {
-      resetSDCancellation();
-      throw new Error('Image generation was cancelled by the user.');
-    }
-
-    // Create a placeholder local image
-    const svgPlaceholder = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="%232c3e50"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="%23ecf0f1" font-size="24">${encodeURIComponent(prompt.slice(0, 30))}</text></svg>`;
-
-    await FileSystem.writeAsStringAsync(fileUri, svgPlaceholder, {
-      encoding: (FileSystem.EncodingType?.UTF8 || 'utf8') as any,
-    });
-
-    return fileUri;
+    return resultPath;
   } finally {
     isGenerating = false;
     record(METRIC_NAMES.IMG_GENERATE_MS, Math.max(0, nowMs() - startedAt));
@@ -453,7 +417,6 @@ export interface GenerateImageToolResult {
   width: number;
   height: number;
   durationMs: number;
-  isMockFallback?: boolean;
   error?: string;
 }
 
@@ -531,7 +494,6 @@ export async function executeGenerateImageTool(
       width,
       height,
       durationMs: Math.max(0, nowMs() - startTime),
-      isMockFallback: useSdFallback,
     };
   } catch (err: any) {
     return {

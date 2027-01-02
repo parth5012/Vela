@@ -26,14 +26,20 @@ class StableDiffusionModule : Module() {
         AsyncFunction("initializeModel") { modelPath: String ->
             try {
                 if (ctxHandle != 0L) {
-                    // Already initialized
                     return@AsyncFunction true
                 }
+                val modelFile = File(modelPath)
+                if (!modelFile.isFile || !modelFile.canRead()) {
+                    throw IllegalStateException("SD model file is missing or unreadable: $modelPath")
+                }
                 ctxHandle = initSD(modelPath, null, null, null, 0.0f, 4, "q4_0", true)
-                ctxHandle != 0L
+                if (ctxHandle == 0L) {
+                    throw IllegalStateException("Native SD context initialization failed")
+                }
+                true
             } catch (e: Exception) {
                 ctxHandle = 0L
-                false
+                throw RuntimeException("SD initialization error: ${e.message}", e)
             }
         }
 

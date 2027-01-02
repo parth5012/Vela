@@ -1,8 +1,8 @@
 """The deterministic UI e2e server must boot in a bare environment.
 
-Regression: `python -m agent.testing.e2e_server` crashed in CI with
+Regression: `python -m test_support.e2e_server` crashed in CI with
 `ValueError: DATABASE_URL is not set` — the package's ``__init__`` imports
-``agent.testing.db`` -> ``db.session``, which builds the engine at import time
+``test_support.db`` -> ``db.session``, which builds the engine at import time
 and refuses to import without a database URL. Locally it only worked because
 ``backend/.env`` supplied one. The package now binds a disposable SQLite file
 before importing anything, so no ``.env`` is required.
@@ -20,7 +20,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 BOOT_SCRIPT = """\
 import os
 assert 'DATABASE_URL' not in os.environ
-from agent.testing.e2e_server import create_e2e_app
+from test_support.e2e_server import create_e2e_app
 app = create_e2e_app()
 print('booted', len(app.routes))
 """

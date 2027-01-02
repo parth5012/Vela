@@ -34,7 +34,7 @@ def run_python_code(code: str) -> str:
     """
     api_key = config.get(env_keys.E2B_API_KEY, "").strip()
     if not api_key:
-        return f"Mock execution output for code: {code[:30]}..."
+        return "Error: E2B_API_KEY is not configured. Code execution sandbox is unavailable."
 
     if Sandbox is None:
         return "Error: e2b sandbox package is not installed. Code execution sandbox is unavailable."

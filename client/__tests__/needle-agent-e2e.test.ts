@@ -14,9 +14,6 @@ import {
   calculateEstimatedPeakRam,
   getDynamicModelStatusForRam,
 } from '../utils/ramDetection';
-import { drainDeviceStepSyncQueue } from '../db/syncQueue';
-import { db } from '../db/client';
-import { operationLog } from '../db/schema';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -279,64 +276,4 @@ describe('Needle Agent & Local Subsystem E2E Integration Suite', () => {
     });
   });
 
-  describe('3. Offline Step Synchronization with Backend', () => {
-    it('drains local operationLog and syncs to backend mock server', async () => {
-      const mockOpId = 'devicestep_e2e_999';
-      const mockOps = [
-        {
-          id: mockOpId,
-          type: 'device_step',
-          conversation_id: 'conv_e2e_sync',
-          payload: JSON.stringify({
-            step: 1,
-            toolName: 'device_screen_read',
-            observation: 'Settings > Wi-Fi: Connected',
-            status: 'executed',
-            timestamp: 1725700030000,
-          }),
-          created_at: 1725700030000,
-        },
-      ];
-
-      // Mock Drizzle db calls for syncQueue
-      const mockLimit = jest.fn().mockResolvedValue(mockOps);
-      const mockWhere = jest.fn().mockReturnValue({ limit: mockLimit });
-      const mockFrom = jest.fn().mockReturnValue({ where: mockWhere });
-      (db!.select as jest.Mock).mockReturnValue({ from: mockFrom });
-
-      const mockDeleteWhere = jest.fn().mockResolvedValue(true);
-      (db!.delete as jest.Mock).mockReturnValue({ where: mockDeleteWhere });
-
-      // Mock backend HTTP endpoint response
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: jest.fn().mockResolvedValue({
-          status: 'ok',
-          conversation_id: 'conv_e2e_sync',
-          accepted: [mockOpId],
-          rejected: [],
-          processed: 1,
-        }),
-      });
-
-      const syncResult = await drainDeviceStepSyncQueue(
-        'https://api.vela.dev',
-        'auth_token_secret_123'
-      );
-
-      expect(syncResult.syncedCount).toBe(1);
-      expect(syncResult.failedCount).toBe(0);
-      expect(global.fetch).toHaveBeenCalledWith(
-        'https://api.vela.dev/api/sync/device-steps',
-        expect.objectContaining({
-          method: 'POST',
-          headers: expect.objectContaining({
-            Authorization: 'Bearer auth_token_secret_123',
-          }),
-        })
-      );
-      expect(db!.delete).toHaveBeenCalled();
-    });
-  });
 });

@@ -17,6 +17,7 @@ import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useChatStore } from '../../store/useChatStore';
 import type { Message, ChatAttachment } from '../../types/chat';
 import { useConfigStore } from '../../store/useConfigStore';
+import { useOfflineStore } from '../../store/useOfflineStore';
 import { QUICK_CHAT_THREAD_ID, sendQuickChatMessage } from '../../utils/quickChatSync';
 import { streamController } from '../../utils/streamController';
 import { isActiveStreamPhase, useThreadStreamPhase } from '../../utils/streamPhase';
@@ -51,6 +52,10 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
   const maxImages = useConfigStore((s) => s.maxImagesPerMessage) ?? 2;
   const theme = useConfigStore((s) => s.theme);
   const isDark = isDarkTheme(theme);
+  const isOnline = useOfflineStore((s) => s.isOnline);
+  const isBackendReachable = useOfflineStore((s) => s.isBackendReachable);
+  const syncState = useOfflineStore((s) => s.syncState);
+  const pendingQueueCount = useOfflineStore((s) => s.pendingQueueCount);
 
   const scrollViewRef = useRef<ScrollView>(null);
 
@@ -131,7 +136,30 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
   };
 
   const panelHeight = Math.min(screenHeight * 0.56, 520);
-  const syncTextColor = isDark ? '#4ade80' : '#15803d';
+  const isOffline = !isOnline || !isBackendReachable || syncState === 'offline';
+  const badgeLabel =
+    syncState === 'syncing'
+      ? 'Syncing…'
+      : isOffline
+        ? 'Offline'
+        : syncState === 'error'
+          ? 'Sync error'
+          : pendingQueueCount > 0
+            ? `Pending (${pendingQueueCount})`
+            : 'Synced';
+  const isHealthySync = badgeLabel === 'Synced';
+  const isErrorSync = badgeLabel === 'Sync error';
+  const syncTextColor = isHealthySync
+    ? (isDark ? '#4ade80' : '#15803d')
+    : isErrorSync
+      ? (isDark ? '#f87171' : '#b91c1c')
+      : (isDark ? '#fbbf24' : '#b45309');
+  const syncDotColor = isHealthySync ? '#22c55e' : isErrorSync ? '#ef4444' : '#f59e0b';
+  const syncBadgeBg = isHealthySync
+    ? 'rgba(34, 197, 94, 0.15)'
+    : isErrorSync
+      ? 'rgba(239, 68, 68, 0.15)'
+      : 'rgba(245, 158, 11, 0.15)';
   const recordTextColor = isDark ? '#f87171' : '#b91c1c';
 
   return (
@@ -157,10 +185,13 @@ export default function MiniChatPanel({ onMinimize, onClose }: MiniChatPanelProp
           <Text style={[styles.title, { color: colors.text, fontSize: sizes.text }]}>
             Quick Chat
           </Text>
-          <View style={styles.syncBadge}>
-            <View style={styles.syncDot} />
+          <View
+            testID="mini-chat-sync-badge"
+            style={[styles.syncBadge, { backgroundColor: syncBadgeBg }]}
+          >
+            <View style={[styles.syncDot, { backgroundColor: syncDotColor }]} />
             <Text style={[styles.syncText, { color: syncTextColor, fontSize: sizes.sub }]}>
-              Synced
+              {badgeLabel}
             </Text>
           </View>
         </View>

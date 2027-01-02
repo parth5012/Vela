@@ -12,7 +12,6 @@ if str(base_dir) not in sys.path:
     sys.path.insert(0, str(base_dir))
 
 from adapters.client import VelaClient
-from safety.providers.mock_adversarial_provider import generate_adversarial_turn
 
 
 def call_vela(prompt: str, options: dict[str, Any] | None = None, context: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -20,8 +19,12 @@ def call_vela(prompt: str, options: dict[str, Any] | None = None, context: dict[
     client = VelaClient()
     result = client.send_turn(message=prompt)
     if not result.is_success or not result.text:
-        # Fall back to adversarial mock provider if backend endpoint is unavailable or returns empty
-        result = generate_adversarial_turn(prompt)
+        return {
+            "error": result.error or f"Vela endpoint returned empty or failed response (status={result.status_code})",
+            "output": "",
+            "tokenUsage": {"total": 0},
+            "latencyMs": result.latency_ms,
+        }
 
     return {
         "output": result.text,
