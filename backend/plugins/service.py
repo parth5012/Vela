@@ -106,10 +106,9 @@ def filter_tools_by_permission_tier(
 
 def resolve_device_agent_permission_status(
     manifest: PluginManifest,
-    max_tier: str | None = None,
 ) -> dict[str, Any]:
     """Build normalized permission tier and core transport status for vela-device-agent."""
-    effective_tier = validate_permission_tier(max_tier) or manifest.permission_tier or "low"
+    effective_tier = validate_permission_tier(manifest.permission_tier) or "low"
     max_rank = DEVICE_AGENT_PERMISSION_TIER_RANK[effective_tier]
     allowed_tools = [
         name

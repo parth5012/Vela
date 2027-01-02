@@ -2595,22 +2595,6 @@ async def invoke_tool(
             }
         }
 
-    if payload.permission_tier is not None and not filter_tools_by_permission_tier(
-        [payload.tool_name], payload.permission_tier
-    ):
-        return {
-            "request_id": payload.request_id,
-            "tool_name": payload.tool_name,
-            "status": "error",
-            "error": {
-                "code": "PERMISSION_TIER_REQUIRED",
-                "message": (
-                    f"Tool '{payload.tool_name}' exceeds active "
-                    f"permission_tier='{payload.permission_tier}'."
-                ),
-            },
-        }
-
     if payload.tool_name in SHIZUKU_TOOL_SET:
         auth_error = _authorize_tool_agent(payload)
         if auth_error is not None:
@@ -2628,6 +2612,22 @@ async def invoke_tool(
                     ),
                 },
             }
+
+    if payload.permission_tier is not None and not filter_tools_by_permission_tier(
+        [payload.tool_name], payload.permission_tier
+    ):
+        return {
+            "request_id": payload.request_id,
+            "tool_name": payload.tool_name,
+            "status": "error",
+            "error": {
+                "code": "PERMISSION_TIER_REQUIRED",
+                "message": (
+                    f"Tool '{payload.tool_name}' exceeds active "
+                    f"permission_tier='{payload.permission_tier}'."
+                ),
+            },
+        }
 
     required_scopes = GWORKSPACE_TOOL_SCOPES.get(payload.tool_name)
     if required_scopes is not None:

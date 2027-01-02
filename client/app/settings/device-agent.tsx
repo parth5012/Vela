@@ -385,7 +385,7 @@ export default function DeviceAgentPermissionsScreen() {
           Device Automation Tools ({PLAIN_DEVICE_TOOLS.length})
         </Text>
         <Text style={[styles.sectionSubtitle, { color: colors.textMuted, fontSize: sizes.sub - 1 }]}>
-          Non-Shizuku device() capabilities sourced from toolRegistry.ts. Privileged Shizuku tools remain linked to Shizuku Setup.
+          Built-in device actions. Privileged actions remain linked under Shizuku Setup.
         </Text>
         {PLAIN_DEVICE_TOOLS.map((tool) => {
           const category = classifyAction(tool.name);

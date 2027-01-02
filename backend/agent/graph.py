@@ -479,10 +479,19 @@ def get_tool_node():
             code = "AGENT_NOT_AUTHORIZED"
             message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
         elif is_shizuku and has_shizuku and permission_tier is not None:
-            code = "PERMISSION_TIER_REQUIRED"
-            message = (
-                f"Tool '{name}' exceeds active permission_tier='{permission_tier}'."
-            )
+            from plugins.service import filter_tools_by_permission_tier
+
+            if not filter_tools_by_permission_tier([name], permission_tier):
+                code = "PERMISSION_TIER_REQUIRED"
+                message = (
+                    f"Tool '{name}' exceeds active permission_tier='{permission_tier}'."
+                )
+            else:
+                code = "CAPABILITY_REQUIRED"
+                message = (
+                    f"Shizuku capability is required before invoking '{name}'. "
+                    "Complete Shizuku setup in Settings -> Shizuku Setup."
+                )
         elif is_shizuku:
             code = "CAPABILITY_REQUIRED"
             message = (
