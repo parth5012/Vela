@@ -1130,7 +1130,8 @@ class PluginCatalogService:
         if trusted_bundled:
             payload["_trusted_bundled"] = True
         row = session.query(InstalledPlugin).filter_by(plugin_id=plugin_id).first()
-        is_upgrade = row is not None and bool(row.enabled)
+        row_existed = row is not None
+        is_upgrade = row_existed and bool(row.enabled)
         resolved_config_dump: dict[str, Any] | None = None
         if manifest.install_config is not None:
             if install_config is not None:
@@ -1165,7 +1166,7 @@ class PluginCatalogService:
             enabled=True,
             preserve_existing_enabled=is_upgrade,
         )
-        if is_upgrade:
+        if row_existed:
             revalidate_persona_tool_overlays(session, plugin_id, manifest)
         session.flush()
         if sync_runtime:
@@ -1516,18 +1517,22 @@ def save_persona_tool_overlay(
         )
         raise ValueError(msg)
 
+    row = get_persona_tool_overlay(session, persona_id, user_id=user_id)
+    prior_selected_set = set(_dedupe_tool_names(row.selected_tools)) if row is not None else set()
     gated = evaluate_persona_tool_gates(
         cleaned,
         has_shizuku=has_shizuku,
         permission_tier=normalized_tier,
     )
-    if gated:
-        details = ", ".join(f"{name} ({meta['reason']})" for name, meta in gated.items())
+    newly_gated = {
+        name: meta for name, meta in gated.items() if name not in prior_selected_set
+    }
+    if newly_gated:
+        details = ", ".join(f"{name} ({meta['reason']})" for name, meta in newly_gated.items())
         msg = f"Tool(s) gated for persona '{persona_id}': {details}"
         raise PluginCapabilityError(msg)
 
     now = utcnow_naive()
-    row = get_persona_tool_overlay(session, persona_id, user_id=user_id)
     if row is None:
         row = UserPersonaTools(
             user_id=user_id,
@@ -1540,8 +1545,11 @@ def save_persona_tool_overlay(
         )
         session.add(row)
     else:
+        preserved_disabled = [
+            name for name in _dedupe_tool_names(row.disabled_tools) if name not in allowed_set
+        ]
         row.selected_tools = cleaned
-        row.disabled_tools = []
+        row.disabled_tools = preserved_disabled
         row.plugin_id = resolved["plugin_id"]
         row.plugin_version = resolved["plugin_version"]
         row.updated_at = now
@@ -1568,6 +1576,7 @@ def revalidate_persona_tool_overlays(
 
     summaries: list[dict[str, Any]] = []
     now = utcnow_naive()
+    declared_ids = {entry.id for entry in entries}
     for entry in entries:
         effective = resolve_installed_persona_manifest_tools(session, entry.id)
         if effective["plugin_id"] is not None and effective["plugin_id"] != plugin_id:
@@ -1600,6 +1609,31 @@ def revalidate_persona_tool_overlays(
                     "disabled_tools": disabled,
                 }
             )
+    removed_persona_rows = (
+        session.query(UserPersonaTools)
+        .filter(UserPersonaTools.plugin_id == plugin_id)
+        .all()
+    )
+    for row in removed_persona_rows:
+        if row.persona_id in declared_ids:
+            continue
+        effective = resolve_installed_persona_manifest_tools(session, row.persona_id)
+        if effective["plugin_id"] is not None:
+            continue
+        prior_selected = _dedupe_tool_names(row.selected_tools)
+        disabled = _dedupe_tool_names([*(row.disabled_tools or []), *prior_selected])
+        row.selected_tools = []
+        row.disabled_tools = disabled
+        row.plugin_version = manifest.version
+        row.updated_at = now
+        summaries.append(
+            {
+                "user_id": row.user_id,
+                "persona_id": row.persona_id,
+                "kept_tools": [],
+                "disabled_tools": disabled,
+            }
+        )
     if summaries:
         session.flush()
     return summaries

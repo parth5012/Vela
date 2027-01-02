@@ -2489,17 +2489,36 @@ def get_tools_manifest(
         SHIZUKU_AGENT_ID,
         SHIZUKU_TOOL_SET,
     )
-    from plugins.service import filter_tools_by_permission_tier
+    from plugins.service import filter_tools_by_permission_tier, get_persona_tool_config
     from utils.auth_gate import resolve_oauth_grant_status
 
     agent_config = AGENT_REGISTRY.get(agent_id)
     if not agent_config:
         raise HTTPException(status_code=400, detail="Unknown agent_id")
 
+    try:
+        with get_db_session() as session:
+            persona_cfg = get_persona_tool_config(
+                session,
+                agent_id,
+                fallback_tool_names=list(agent_config.tool_names),
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed to resolve persona tool manifest", agent_id=agent_id, error=str(exc))
+        raise HTTPException(
+            status_code=503,
+            detail="Tool authorization state could not be verified",
+        ) from exc
+
+    candidate_names = list(persona_cfg["effective_tools"])
     eligible_names: list[str] = []
     eligible_shizuku: list[str] = []
     grant_cache: dict[tuple[str, ...], bool] = {}
-    for name in agent_config.tool_names:
+    for name in candidate_names:
         if name in SHIZUKU_TOOL_SET:
             if has_shizuku:
                 eligible_shizuku.append(name)
@@ -2638,28 +2657,85 @@ def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
 
 
 def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional[dict]:
-    from plugins.service import get_persona_tool_overlay
+    from plugins.service import (
+        get_persona_tool_overlay,
+        resolve_installed_persona_manifest_tools,
+    )
 
-    with get_db_session() as session:
-        conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
-        conv_agent = conv.agent if conv else None
-        calling_agent = conv_agent if conv_agent is not None else payload.agent_id
-        if not calling_agent:
-            return None
-        overlay = get_persona_tool_overlay(session, calling_agent)
-        if overlay is not None and payload.tool_name not in (overlay.selected_tools or []):
-            return {
-                "request_id": payload.request_id,
-                "tool_name": payload.tool_name,
-                "status": "error",
-                "error": {
-                    "code": "AGENT_NOT_AUTHORIZED",
-                    "message": (
-                        f"Agent '{calling_agent}' is not authorized "
-                        f"to invoke '{payload.tool_name}'."
-                    ),
-                },
-            }
+    try:
+        with get_db_session() as session:
+            conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
+            conv_agent = conv.agent if conv else None
+            if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
+                return {
+                    "request_id": payload.request_id,
+                    "tool_name": payload.tool_name,
+                    "status": "error",
+                    "error": {
+                        "code": "AGENT_NOT_AUTHORIZED",
+                        "message": (
+                            f"Agent '{payload.agent_id}' does not match conversation agent "
+                            f"'{conv_agent}'."
+                        ),
+                    },
+                }
+            calling_agent = conv_agent if conv_agent is not None else payload.agent_id
+            if not calling_agent:
+                return None
+            agent_cfg = AGENT_REGISTRY.get(calling_agent)
+            fallback = list(agent_cfg.tool_names) if agent_cfg is not None else []
+            overlay = get_persona_tool_overlay(session, calling_agent)
+            manifest_meta = resolve_installed_persona_manifest_tools(
+                session,
+                calling_agent,
+                fallback_tool_names=fallback,
+            )
+            allowed_set = set(manifest_meta["allowed_tools"])
+            if overlay is not None:
+                effective_set = set(overlay.selected_tools or []) & allowed_set
+                if payload.tool_name not in effective_set:
+                    return {
+                        "request_id": payload.request_id,
+                        "tool_name": payload.tool_name,
+                        "status": "error",
+                        "error": {
+                            "code": "AGENT_NOT_AUTHORIZED",
+                            "message": (
+                                f"Agent '{calling_agent}' is not authorized "
+                                f"to invoke '{payload.tool_name}'."
+                            ),
+                        },
+                    }
+            elif manifest_meta["has_explicit_ceiling"] or manifest_meta.get("has_explicit_defaults"):
+                effective_set = set(manifest_meta["default_tools"]) & allowed_set
+                if payload.tool_name not in effective_set:
+                    return {
+                        "request_id": payload.request_id,
+                        "tool_name": payload.tool_name,
+                        "status": "error",
+                        "error": {
+                            "code": "AGENT_NOT_AUTHORIZED",
+                            "message": (
+                                f"Agent '{calling_agent}' is not authorized "
+                                f"to invoke '{payload.tool_name}'."
+                            ),
+                        },
+                    }
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Failed to verify persona tool overlay authorization",
+            tool_name=payload.tool_name,
+            error=str(exc),
+        )
+        return {
+            "request_id": payload.request_id,
+            "tool_name": payload.tool_name,
+            "status": "error",
+            "error": {
+                "code": "AGENT_NOT_AUTHORIZED",
+                "message": "Tool authorization state could not be verified.",
+            },
+        }
     return None
 
 

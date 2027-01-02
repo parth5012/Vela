@@ -266,15 +266,15 @@ def _load_persona_tool_constraints(
         return None, None, None, True
 
 
-def resolve_agent_tools(
+def _resolve_agent_tools_with_status(
     agent_id: str,
     has_shizuku: bool = False,
     permission_tier: str | None = None,
     user_id: str = "owner",
-) -> list:
-    """Resolve an agent's active tools at runtime, filtering overlay, OAuth, tier, and capability gates."""
+) -> tuple[list, bool]:
     agent_config = AGENT_REGISTRY.get(agent_id)
     allowed_tool_names = list(agent_config.tool_names) if agent_config else []
+    model_allows_screenshot = True
 
     if agent_id == "device_agent":
         try:
@@ -284,7 +284,9 @@ def resolve_agent_tools(
             if not model_name:
                 model_name = str(primary_model)
             mn = model_name.lower()
-            if not ("nemotron" in mn or "mixtral" in mn or "llama" in mn):
+            if "nemotron" in mn or "mixtral" in mn or "llama" in mn:
+                model_allows_screenshot = False
+            else:
                 allowed_tool_names.append("device_screenshot")
         except Exception:  # noqa: BLE001
             allowed_tool_names.append("device_screenshot")
@@ -296,7 +298,7 @@ def resolve_agent_tools(
         )
     )
     if lookup_failed:
-        return []
+        return [], True
     if plugin_allowed is not None:
         ceiling_set = set(plugin_allowed)
         allowed_tool_names = list(dict.fromkeys([*allowed_tool_names, *plugin_allowed]))
@@ -308,6 +310,9 @@ def resolve_agent_tools(
     elif plugin_default is not None:
         default_set = set(plugin_default)
         allowed_tool_names = [name for name in allowed_tool_names if name in default_set]
+
+    if agent_id == "device_agent" and not model_allows_screenshot:
+        allowed_tool_names = [name for name in allowed_tool_names if name != "device_screenshot"]
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
     from plugins.service import filter_tools_by_permission_tier, resolve_tool_env_availability
@@ -328,7 +333,23 @@ def resolve_agent_tools(
         )
     ]
     allowed_tool_names = _filter_gworkspace_tools(allowed_tool_names, GWORKSPACE_TOOL_SCOPES)
-    return [t for t in tools_list if t.name in allowed_tool_names]
+    return [t for t in tools_list if t.name in allowed_tool_names], False
+
+
+def resolve_agent_tools(
+    agent_id: str,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+    user_id: str = "owner",
+) -> list:
+    """Resolve an agent's active tools at runtime, filtering overlay, OAuth, tier, and capability gates."""
+    tools, _lookup_failed = _resolve_agent_tools_with_status(
+        agent_id,
+        has_shizuku=has_shizuku,
+        permission_tier=permission_tier,
+        user_id=user_id,
+    )
+    return tools
 
 
 def _default_fallback_tools() -> list:
@@ -348,12 +369,14 @@ def _effective_agent_tools(
     permission_tier: str | None = None,
     user_id: str = "owner",
 ) -> list:
-    allowed_tools = resolve_agent_tools(
+    allowed_tools, lookup_failed = _resolve_agent_tools_with_status(
         agent_id,
         has_shizuku=has_shizuku,
         permission_tier=permission_tier,
         user_id=user_id,
     )
+    if lookup_failed:
+        return []
     if allowed_tools:
         return allowed_tools
     if AGENT_REGISTRY.get(agent_id) is None:
@@ -522,7 +545,7 @@ def get_tool_node():
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
         user_id = state.get("user_id") or "owner"
-        overlay_selected, _plugin_allowed, _plugin_default, lookup_failed = (
+        overlay_selected, plugin_allowed, plugin_default, lookup_failed = (
             _load_persona_tool_constraints(
                 agent_id,
                 user_id=user_id,
@@ -541,7 +564,12 @@ def get_tool_node():
                 tool_call_id=call.get("id", ""),
                 name=name,
             )
-        if not is_gworkspace and not is_shizuku and overlay_selected is None:
+        has_persona_constraint = (
+            overlay_selected is not None
+            or plugin_allowed is not None
+            or plugin_default is not None
+        )
+        if not is_gworkspace and not is_shizuku and not has_persona_constraint:
             return None
         has_shizuku = state.get("has_shizuku") is True
         permission_tier = state.get("permission_tier")
@@ -559,6 +587,9 @@ def get_tool_node():
         if name in allowed_names:
             return None
         if overlay_selected is not None and name not in overlay_selected:
+            code = "AGENT_NOT_AUTHORIZED"
+            message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        elif has_persona_constraint and name not in allowed_names and not is_gworkspace and not is_shizuku:
             code = "AGENT_NOT_AUTHORIZED"
             message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
         elif name not in bound_names:

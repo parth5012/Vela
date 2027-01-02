@@ -191,22 +191,25 @@ export default function AgentScreen() {
     allowedTools: string[],
     selectedTools: string[],
     gate: PersonaToolGate | null,
-    serverGates: Record<string, PersonaToolGate>,
-    hasServerConfig: boolean
+    _serverGates: Record<string, PersonaToolGate>,
+    _hasServerConfig: boolean
   ) => {
-    const isCurrentlySelected = selectedTools.includes(toolName);
+    const latestSelected =
+      usePluginStore.getState().personaTools[agentId]?.selected_tools ?? selectedTools;
+    const isCurrentlySelected = latestSelected.includes(toolName);
     if (gate && !isCurrentlySelected) return;
     const allowedSet = new Set(allowedTools);
-    const gateValidSelection = selectedTools.filter(
-      (name) => allowedSet.has(name) && !resolveToolGate(name, serverGates, hasServerConfig)
-    );
+    const currentSelection = latestSelected.filter((name) => allowedSet.has(name));
     const nextSelected = isCurrentlySelected
-      ? gateValidSelection.filter((name) => name !== toolName)
-      : [...gateValidSelection, toolName];
+      ? currentSelection.filter((name) => name !== toolName)
+      : [...currentSelection, toolName];
     void savePersonaTools(agentId, nextSelected).then((saved) => {
       if (!saved) {
-        const message = usePluginStore.getState().error ?? 'Unknown error';
-        Alert.alert('Could not save tool selection', message);
+        const message = usePluginStore.getState().error;
+        if (message) {
+          void loadPersonaTools(agentId);
+          Alert.alert('Could not save tool selection', message);
+        }
       }
     });
   };

@@ -317,3 +317,300 @@ def test_chat_personas_exposes_ceiling_without_overwriting_overlay(api_client, f
     assert tester["default_tools"] == ["save_user_memory", "web_search"]
     assert "selected_tools" not in tester
     assert AGENT_REGISTRY.get("configurable_tester") is not None
+
+
+def test_no_overlay_enforces_defaults_and_ceiling_in_tool_node_invoke_and_manifest(
+    api_client, fixture_manifest
+):
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
+
+    from agent.state import AgentState
+    from db.models import Conversation
+    from utils.ulid import generate_ulid
+
+    _seed_plugin_version(fixture_manifest)
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            headers=AUTH_HEADERS,
+            json={"plugin_id": fixture_manifest["id"], "version": "1.0.0"},
+        ).status_code
+        == 200
+    )
+
+    with get_db_session() as session:
+        session.add(
+            Conversation(
+                id="conv-no-overlay",
+                agent="configurable_tester",
+                title="No Overlay Test",
+            )
+        )
+
+    builder = StateGraph(AgentState)
+    builder.add_node("tools", graph.get_tool_node())
+    builder.set_entry_point("tools")
+    builder.set_finish_point("tools")
+    tool_graph = builder.compile()
+
+    for blocked_tool in ("run_python_code", "delete_user_memory"):
+        out = tool_graph.invoke(
+            {
+                "messages": [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"id": f"call-{blocked_tool}", "name": blocked_tool, "args": {}}
+                        ],
+                    )
+                ],
+                "agent": "configurable_tester",
+            }
+        )
+        msg = json.loads(out["messages"][-1].content)
+        assert msg["code"] == "AGENT_NOT_AUTHORIZED"
+        assert msg["tool"] == blocked_tool
+
+        invoke_resp = api_client.post(
+            "/api/tools/invoke",
+            headers=AUTH_HEADERS,
+            json={
+                "conversation_id": "conv-no-overlay",
+                "agent_id": "configurable_tester",
+                "tool_name": blocked_tool,
+                "arguments": {},
+                "request_id": generate_ulid(),
+            },
+        )
+        assert invoke_resp.status_code == 200
+        assert invoke_resp.json()["status"] == "error"
+        assert invoke_resp.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
+
+    manifest_resp = api_client.get(
+        "/api/tools/manifest?agent_id=configurable_tester",
+        headers=AUTH_HEADERS,
+    )
+    assert manifest_resp.status_code == 200
+    names = [t["name"] for t in manifest_resp.json()["tools"]]
+    assert "run_python_code" not in names
+    assert "save_user_memory" in names
+
+    api_client.put(
+        "/api/personas/configurable_tester/tools",
+        headers=AUTH_HEADERS,
+        json={"selected_tools": ["save_user_memory"]},
+    )
+    filtered_manifest = api_client.get(
+        "/api/tools/manifest?agent_id=configurable_tester",
+        headers=AUTH_HEADERS,
+    )
+    assert filtered_manifest.status_code == 200
+    assert [t["name"] for t in filtered_manifest.json()["tools"]] == ["save_user_memory"]
+
+
+def test_fail_closed_lookup_failure_blocks_unknown_agents_and_tool_node(api_client):
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
+
+    from agent.state import AgentState
+
+    builder = StateGraph(AgentState)
+    builder.add_node("tools", graph.get_tool_node())
+    builder.set_entry_point("tools")
+    builder.set_finish_point("tools")
+    tool_graph = builder.compile()
+
+    with patch.object(
+        graph,
+        "_load_persona_tool_constraints",
+        return_value=(None, None, None, True),
+    ):
+        assert graph.resolve_agent_tools("coder") == []
+        assert graph._effective_agent_tools("unregistered_persona") == []
+        out = tool_graph.invoke(
+            {
+                "messages": [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"id": "call-fail", "name": "run_python_code", "args": {"code": "1+1"}}
+                        ],
+                    )
+                ],
+                "agent": "coder",
+            }
+        )
+        assert json.loads(out["messages"][-1].content)["code"] == "AGENT_NOT_AUTHORIZED"
+
+
+def test_upgrade_disabled_reinstall_preserves_disabled_tools_and_clears_removed_persona(
+    api_client, fixture_manifest
+):
+    from db.models import InstalledPlugin, UserPersonaTools
+
+    _seed_plugin_version(fixture_manifest)
+    api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": fixture_manifest["id"], "version": "1.0.0"},
+    )
+    api_client.put(
+        "/api/personas/configurable_tester/tools",
+        headers=AUTH_HEADERS,
+        json={"selected_tools": ["save_user_memory", "run_python_code"]},
+    )
+
+    with get_db_session() as session:
+        row = session.query(InstalledPlugin).filter_by(plugin_id=fixture_manifest["id"]).first()
+        row.enabled = False
+
+    v2 = copy.deepcopy(fixture_manifest)
+    v2["version"] = "2.0.0"
+    v2["tools"] = [t for t in v2["tools"] if t["name"] != "run_python_code"]
+    v2["agents"][0]["allowed_tools"] = ["save_user_memory", "web_search"]
+    v2["agents"][0]["default_tools"] = ["save_user_memory"]
+    v2["agents"][0]["tool_names"] = ["save_user_memory"]
+    _seed_plugin_version(v2)
+
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            headers=AUTH_HEADERS,
+            json={"plugin_id": v2["id"], "version": "2.0.0"},
+        ).status_code
+        == 200
+    )
+
+    after = api_client.get("/api/personas/configurable_tester/tools", headers=AUTH_HEADERS).json()
+    assert after["selected_tools"] == ["save_user_memory"]
+    assert "run_python_code" in after["disabled_tools"]
+
+    resaved = api_client.put(
+        "/api/personas/configurable_tester/tools",
+        headers=AUTH_HEADERS,
+        json={"selected_tools": ["save_user_memory"]},
+    ).json()
+    assert "run_python_code" in resaved["disabled_tools"]
+
+    v3 = copy.deepcopy(v2)
+    v3["version"] = "3.0.0"
+    v3["agents"] = [
+        {
+            "id": "replacement_tester",
+            "name": "Replacement Tester",
+            "description": "Replaces configurable_tester.",
+            "icon": "🧪",
+            "system_prompt": "Replacement.",
+            "tool_names": ["save_user_memory"],
+            "allowed_tools": ["save_user_memory"],
+            "default_tools": ["save_user_memory"],
+        }
+    ]
+    _seed_plugin_version(v3)
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            headers=AUTH_HEADERS,
+            json={"plugin_id": v3["id"], "version": "3.0.0"},
+        ).status_code
+        == 200
+    )
+
+    with get_db_session() as session:
+        removed_overlay = (
+            session.query(UserPersonaTools)
+            .filter_by(persona_id="configurable_tester")
+            .first()
+        )
+        assert removed_overlay is not None
+        assert removed_overlay.selected_tools == []
+        assert "save_user_memory" in removed_overlay.disabled_tools
+
+
+def test_device_agent_non_vision_model_does_not_readd_device_screenshot(api_client):
+    from types import SimpleNamespace
+
+    manifest = {
+        "id": "vela-device-test-ceiling",
+        "version": "1.0.0",
+        "name": "Device Ceiling Test",
+        "description": "Explicit allowed_tools including device_screenshot.",
+        "author": "Vela",
+        "capabilities": ["personas", "tools"],
+        "permissions": [],
+        "minAppVersion": "1.0.0",
+        "agents": [
+            {
+                "id": "device_agent",
+                "name": "Device Agent",
+                "description": "Device agent test.",
+                "icon": "📱",
+                "system_prompt": "Device agent.",
+                "tool_names": ["device_screen_read", "device_screenshot"],
+                "allowed_tools": ["device_screen_read", "device_screenshot"],
+                "default_tools": ["device_screen_read", "device_screenshot"],
+            }
+        ],
+    }
+    _seed_plugin_version(manifest)
+    assert (
+        api_client.post(
+            "/api/plugins/installed",
+            headers=AUTH_HEADERS,
+            json={"plugin_id": manifest["id"], "version": "1.0.0"},
+        ).status_code
+        == 200
+    )
+    fake_llm = SimpleNamespace(model="nvidia/nemotron-3-ultra")
+    with patch.object(graph, "_get_llm", return_value=fake_llm):
+        resolved = graph.resolve_agent_tools("device_agent", has_shizuku=True)
+    names = [t.name for t in resolved]
+    assert "device_screen_read" in names
+    assert "device_screenshot" not in names
+
+
+def test_stale_overlay_cannot_bypass_direct_invoke_ceiling(api_client, fixture_manifest):
+    from db.models import Conversation, UserPersonaTools
+    from utils.ulid import generate_ulid
+
+    v2 = copy.deepcopy(fixture_manifest)
+    v2["version"] = "2.0.0"
+    v2["tools"] = [t for t in v2["tools"] if t["name"] != "run_python_code"]
+    v2["agents"][0]["allowed_tools"] = ["save_user_memory", "web_search"]
+    v2["agents"][0]["default_tools"] = ["save_user_memory"]
+    v2["agents"][0]["tool_names"] = ["save_user_memory"]
+    _seed_plugin_version(v2)
+    api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": v2["id"], "version": "2.0.0"},
+    )
+    with get_db_session() as session:
+        session.add(
+            Conversation(id="conv-stale", agent="configurable_tester", title="Stale")
+        )
+        session.add(
+            UserPersonaTools(
+                user_id="owner",
+                persona_id="configurable_tester",
+                selected_tools=["save_user_memory", "run_python_code"],
+                disabled_tools=[],
+                plugin_id=v2["id"],
+                plugin_version="1.0.0",
+            )
+        )
+    resp = api_client.post(
+        "/api/tools/invoke",
+        headers=AUTH_HEADERS,
+        json={
+            "conversation_id": "conv-stale",
+            "agent_id": "configurable_tester",
+            "tool_name": "run_python_code",
+            "arguments": {},
+            "request_id": generate_ulid(),
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "error"
+    assert resp.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
