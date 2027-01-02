@@ -1054,6 +1054,27 @@ async function resolveDevicePermissionTier(
   }
 }
 
+function applyPersonaToolsResponse(
+  set: StoreSet,
+  get: StoreGet,
+  personaId: string,
+  seq: number,
+  config: PersonaToolConfig
+): PersonaToolConfig | null {
+  if (
+    personaToolsRequestSeq.has(personaId) &&
+    seq > (lastConfirmedPersonaToolsSeq.get(personaId) ?? 0)
+  ) {
+    lastConfirmedPersonaTools.set(personaId, config);
+    lastConfirmedPersonaToolsSeq.set(personaId, seq);
+  }
+  if (personaToolsRequestSeq.get(personaId) !== seq) {
+    return null;
+  }
+  set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
+  return config;
+}
+
 async function runLoadPersonaTools(
   set: StoreSet,
   get: StoreGet,
@@ -1084,18 +1105,7 @@ async function runLoadPersonaTools(
     const parsed: unknown = text ? JSON.parse(text) : null;
     const config = normalizePersonaToolConfig(parsed, personaId);
     if (!config) return null;
-    if (
-      personaToolsRequestSeq.has(personaId) &&
-      seq > (lastConfirmedPersonaToolsSeq.get(personaId) ?? 0)
-    ) {
-      lastConfirmedPersonaTools.set(personaId, config);
-      lastConfirmedPersonaToolsSeq.set(personaId, seq);
-    }
-    if (personaToolsRequestSeq.get(personaId) !== seq) {
-      return null;
-    }
-    set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
-    return config;
+    return applyPersonaToolsResponse(set, get, personaId, seq, config);
   } catch (err) {
     if (personaToolsRequestSeq.get(personaId) === seq) {
       const message = err instanceof Error ? err.message : 'Failed to load persona tools';
@@ -1166,18 +1176,7 @@ function runSavePersonaTools(
         const parsed: unknown = text ? JSON.parse(text) : null;
         const config = normalizePersonaToolConfig(parsed, personaId);
         if (!config) return null;
-        if (
-          personaToolsRequestSeq.has(personaId) &&
-          seq > (lastConfirmedPersonaToolsSeq.get(personaId) ?? 0)
-        ) {
-          lastConfirmedPersonaTools.set(personaId, config);
-          lastConfirmedPersonaToolsSeq.set(personaId, seq);
-        }
-        if (personaToolsRequestSeq.get(personaId) !== seq) {
-          return null;
-        }
-        set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
-        return config;
+        return applyPersonaToolsResponse(set, get, personaId, seq, config);
       } catch (err) {
         if (personaToolsRequestSeq.get(personaId) === seq) {
           const message = err instanceof Error ? err.message : 'Failed to save persona tools';
