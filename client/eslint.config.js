@@ -18,6 +18,8 @@ const singleOwnerFunctions = [
   'normalizeBaseUrl', // utils/url.ts
   'nowMs', // utils/monotonicClock.ts
   'fetchWithTimeout', // utils/fetchWithTimeout.ts
+  'sendHeight', // utils/webViewBridge.ts
+  'handleScriptError', // utils/webViewBridge.ts
 ];
 
 module.exports = [

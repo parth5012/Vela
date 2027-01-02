@@ -64,11 +64,6 @@
       "count": 1
     }
   },
-  "__tests__/parse-memoization.test.tsx": {
-    "@typescript-eslint/ban-ts-comment": {
-      "count": 1
-    }
-  },
   "app/_layout.tsx": {
     "vela/no-comments": {
       "count": 40

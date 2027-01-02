@@ -91,17 +91,18 @@ def test_client_steps_cover_lint_typecheck_and_tests(gate):
         "eslint",
         "design",
         "tsc",
-        "jest",
         "jest-coverage",
+        "jest-setup",
         "e2e-coverage",
     ]
     for step in steps:
         assert step.cwd == REPO_ROOT / "client"
     # The coverage lane enforces the client floor (50%, package.json
     # coverageThreshold) minus the perf-timing and quarantined suites.
-    coverage_step = steps[-2]
+    coverage_step = steps[-3]
     assert "--coverage" in coverage_step.cmd
     assert "perf\\.(benchmark|cuj)\\.test\\." in coverage_step.cmd
+    assert steps[-2].cmd == ["npx", "jest", "--ci", "--runInBand", "__tests__/setup.test.tsx"]
     assert steps[-1].cmd == ["npm", "run", "e2e:coverage"]
 
 
