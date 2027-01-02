@@ -5,7 +5,7 @@ import renderer, { act } from 'react-test-renderer';
 import { trimmedMean, generateSyntheticTokens } from '../perf/harness';
 import { cujTelemetry } from '../perf/telemetry-cuj';
 import { parseContentIncremental, clearBlockCache } from '../utils/latexExtractor';
-import { TokenCoalescer } from '../hooks/useChatStream';
+import { TokenCoalescer } from '../utils/tokenCoalescer';
 
 // Mock DB client for deterministic headless execution
 jest.mock('../db/client', () => {

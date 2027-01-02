@@ -4,7 +4,7 @@ import {
   initializeSDModel,
   generateSDImage,
   isSdModelLoaded,
-  useSdFallback,
+  sdInitError,
   resetSdState,
   SD_MODELS,
   SD_DEFAULT_MODEL_NAME,
@@ -72,6 +72,11 @@ describe('stableDiffusion utility', () => {
     await AsyncStorage.clear();
     resetSdState();
     mockSDModule = (require('stable-diffusion') as any).default;
+    mockSDModule.initializeModel.mockResolvedValue(true);
+    mockSDModule.generateImage.mockImplementation(
+      (_p: string, _n: string, _s: number, _w: number, _h: number, _seed: number, out: string) => Promise.resolve(out)
+    );
+    await AsyncStorage.setItem('sd_model_downloaded_SD 1.5 LCM Q4_0_path', '/path/to/lcm.gguf');
   });
 
   it('exposes defined models with specs', () => {
@@ -82,17 +87,22 @@ describe('stableDiffusion utility', () => {
     expect(defaultModel?.downloadUrl).toContain('huggingface.co');
   });
 
-  it('performs mock fallback when native module throws or fails', async () => {
-    mockSDModule.initializeModel.mockRejectedValueOnce(new Error('Native initialization failed'));
+  it('fails visibly when native initialization fails', async () => {
+    mockSDModule.initializeModel.mockRejectedValue(new Error('Native initialization failed'));
 
-    await initializeSDModel();
+    await expect(initializeSDModel()).rejects.toThrow('Native initialization failed');
+    expect(isSdModelLoaded).toBe(false);
+    expect(sdInitError).toContain('Native initialization failed');
 
-    expect(isSdModelLoaded).toBe(true);
-    expect(useSdFallback).toBe(true);
+    await expect(generateSDImage('a cozy cottage', '', 1)).rejects.toThrow('Native initialization failed');
+    expect(FileSystem.writeAsStringAsync).not.toHaveBeenCalled();
+  });
 
-    const path = await generateSDImage('a cozy cottage', '', 1);
-    expect(path).toContain('file:///mock-document-dir/generated-images/img_');
-    expect(FileSystem.writeAsStringAsync).toHaveBeenCalled();
+  it('fails visibly when no model path is configured', async () => {
+    await AsyncStorage.removeItem('sd_model_downloaded_SD 1.5 LCM Q4_0_path');
+    resetSdState();
+    await expect(initializeSDModel()).rejects.toThrow('No downloaded model found');
+    expect(isSdModelLoaded).toBe(false);
   });
 
   it('initializes native module if model path is set', async () => {
@@ -269,5 +279,13 @@ describe('stableDiffusion utility', () => {
     expect(images.length).toBe(prevCount + 1);
     expect(images[0].prompt).toBe('a picturesque mountain sunrise');
     expect(images[0].seed).toBe(42);
+  });
+
+  it('surfaces native generation failures instead of returning a placeholder image', async () => {
+    mockSDModule.generateImage.mockRejectedValueOnce(new Error('txt2img failed'));
+    const result = await executeGenerateImageTool({ prompt: 'a stormy sea' });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('txt2img failed');
+    expect(FileSystem.writeAsStringAsync).not.toHaveBeenCalled();
   });
 });

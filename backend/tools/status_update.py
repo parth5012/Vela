@@ -23,10 +23,10 @@ def send_status_message(chat_id: int, message: str) -> str:
     Returns:
         A confirmation string stating whether the message was sent successfully.
     """
-    token = config.get(env_keys.TELEGRAM_BOT_TOKEN, "mock_token")
+    token = (config.get(env_keys.TELEGRAM_BOT_TOKEN, "") or "").strip()
     if not token or token == "mock_token":
-        logger.info("Mock sending status message", chat_id=chat_id, status_text=message)
-        return f"Mock status message sent: '{message}' to chat_id: {chat_id}"
+        logger.error("Telegram bot token is not configured", chat_id=chat_id)
+        return "Error: TELEGRAM_BOT_TOKEN is not configured. Status message was not sent."
         
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     try:

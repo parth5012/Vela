@@ -49,7 +49,7 @@ def test_get_title_invokes_llm_with_real_api_key(monkeypatch):
     fake_llm.invoke.assert_called_once()
 
 
-def test_get_title_returns_mock_title_without_api_key(monkeypatch):
+def test_get_title_returns_local_title_without_api_key(monkeypatch):
     from utils import config, env_keys, helpers
 
     monkeypatch.setattr(
@@ -61,5 +61,5 @@ def test_get_title_returns_mock_title_without_api_key(monkeypatch):
     with patch("utils.llm.get_llm") as mock_get_llm:
         res = helpers.get_title("Hello")
 
-    assert res.content == "Mock Title"
+    assert res.content == "Hello"
     mock_get_llm.assert_not_called()

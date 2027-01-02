@@ -16,8 +16,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import Embeddings
 
-from agent.testing.db import FIXED_DATETIME, SeededData, seed_db
-from agent.testing.provider import FakeProvider
+from test_support.db import FIXED_DATETIME, SeededData, seed_db
+from test_support.provider import FakeProvider
 from utils.llm import (
     reset_embeddings_provider,
     reset_llm_provider,

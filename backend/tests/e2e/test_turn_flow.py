@@ -13,13 +13,13 @@ from typing import Any
 from langchain_core.messages import SystemMessage
 from pydantic import BaseModel
 
-from agent.spec import (
+from test_support.spec import (
     ContentSSEEvent,
     DoneSSEEvent,
     ErrorSSEEvent,
     validate_sse_line,
 )
-from agent.testing.provider import ScriptedToolCall
+from test_support.provider import ScriptedToolCall
 from db.client import DBClient
 from db.models import (
     Conversation,

@@ -1,17 +1,22 @@
+import importlib
 from unittest.mock import patch, MagicMock
-from tools.web_search import tavily_tool
 from tools.code_exec import run_python_code
 
 @patch("langchain_tavily.TavilySearch._run")
 def test_tavily_search_mock(mock_run):
     mock_run.return_value = "Mocked answer for test query"
-    res = tavily_tool.invoke("test query")
+    ws_module = importlib.import_module("tools.web_search")
+    with (
+        patch.dict("os.environ", {"TAVILY_API_KEY": "fake_tavily_key"}),
+        patch.object(ws_module, "_tavily_tool", None),
+    ):
+        res = ws_module.tavily_tool.invoke("test query")
     assert "Mocked answer" in res
 
-def test_code_exec_mock():
+def test_code_exec_missing_key_reports_unavailable():
     with patch.dict("os.environ", {"E2B_API_KEY": ""}):
         res = run_python_code.func("print('hello')")
-        assert "Mock execution output" in res
+        assert "E2B_API_KEY is not configured" in res
 
 
 def test_code_exec_api_key_set_without_e2b_installed():

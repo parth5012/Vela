@@ -62,7 +62,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `uv run python -m agent.testing.e2e_server --port ${BACKEND_PORT}`,
+      command: `uv run python -m test_support.e2e_server --port ${BACKEND_PORT}`,
       cwd: '../backend',
       url: `http://127.0.0.1:${BACKEND_PORT}/_e2e/health`,
       timeout: 240_000,

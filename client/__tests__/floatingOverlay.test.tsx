@@ -64,6 +64,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { useConfigStore } from '../store/useConfigStore';
 import { useChatStore } from '../store/useChatStore';
+import { useOfflineStore } from '../store/useOfflineStore';
 import { QUICK_CHAT_THREAD_ID } from '../utils/quickChatSync';
 import { streamController } from '../utils/streamController';
 import FloatingOverlayRoot from '../components/overlay/FloatingOverlayRoot';
@@ -173,6 +174,44 @@ describe('Floating Overlay UI Components (#596, #599)', () => {
       expect(str).toContain('Quick Chat');
       expect(str).toContain('Synced');
       expect(str).toContain('Welcome to Quick Chat');
+    });
+
+    it('reflects offline, syncing, pending, and error states in the sync badge', () => {
+      const renderBadge = () => {
+        let tree: renderer.ReactTestRenderer | undefined;
+        act(() => {
+          tree = renderer.create(
+            <MiniChatPanel onMinimize={jest.fn()} onClose={jest.fn()} />
+          );
+        });
+        return JSON.stringify(tree?.toJSON());
+      };
+
+      try {
+        act(() => {
+          useOfflineStore.setState({ isOnline: false, isBackendReachable: true, syncState: 'offline', pendingQueueCount: 0 });
+        });
+        expect(renderBadge()).toContain('Offline');
+
+        act(() => {
+          useOfflineStore.setState({ isOnline: true, isBackendReachable: true, syncState: 'syncing', pendingQueueCount: 0 });
+        });
+        expect(renderBadge()).toContain('Syncing…');
+
+        act(() => {
+          useOfflineStore.setState({ isOnline: true, isBackendReachable: true, syncState: 'online', pendingQueueCount: 2 });
+        });
+        expect(renderBadge()).toContain('Pending (2)');
+
+        act(() => {
+          useOfflineStore.setState({ isOnline: true, isBackendReachable: true, syncState: 'error', pendingQueueCount: 0 });
+        });
+        expect(renderBadge()).toContain('Sync error');
+      } finally {
+        act(() => {
+          useOfflineStore.getState().reset();
+        });
+      }
     });
 
     it('respects capability toggles for voice and image attachments', () => {

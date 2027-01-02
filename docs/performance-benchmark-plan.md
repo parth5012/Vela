@@ -93,7 +93,7 @@ The adversarial review identified three architectural fixes that must be impleme
 - `client/__tests__/perf.benchmark.test.ts` (Headless CI test suite)
 - `client/e2e/benchmark-android.py` (Local Android emulator hardware profiler)
 - `perf-baseline.json` (Locked metrics baseline with environment fingerprint and target SLAs)
-- `.github/workflows/perf-ratchet.yml` (GitHub Actions automated PR commenter)
+- `.github/workflows/perf-gate.yml` (GitHub Actions automated PR ratchet & commenter)
 
 ---
 

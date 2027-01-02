@@ -2,6 +2,7 @@ import functools
 import inspect
 import threading
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from utils import config, env_keys
 
@@ -67,18 +68,22 @@ def to_naive_utc(dt_or_iso: datetime | str | None) -> datetime | None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt
 
-@lazy_traceable(name='Title Generation')
-def get_title(conversation:str):
-    import os
-    google_api_key = config.get(env_keys.GOOGLE_API_KEY, "")
-    if not google_api_key or google_api_key.startswith("your_"):
-        class MockResponse:
-            content = "Mock Title"
-        return MockResponse()
-    try:
-        from utils.llm import get_llm
-        return get_llm().invoke("Return the Title for this conversation below , do not generate any other word except for the title no preamble : \n Conversation \n" + conversation)
-    except Exception:
-        class MockResponse:
-            content = "Mock Title"
-        return MockResponse()
+@lazy_traceable(name='Title Generation')
+def get_title(conversation: str):
+    google_api_key = (config.get(env_keys.GOOGLE_API_KEY, "") or "").strip()
+    if not google_api_key or google_api_key.startswith("your_"):
+        return SimpleNamespace(content=_local_title(conversation))
+    try:
+        from utils.llm import get_llm
+
+        return get_llm().invoke(
+            "Return the Title for this conversation below , do not generate any other word except for the title no preamble : \n Conversation \n"
+            + conversation
+        )
+    except Exception:
+        return SimpleNamespace(content=_local_title(conversation))
+
+
+def _local_title(conversation: str) -> str:
+    normalized = " ".join(conversation.split())
+    return normalized[:60] or "New Chat"

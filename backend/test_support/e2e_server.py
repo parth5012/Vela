@@ -1,7 +1,7 @@
 """Deterministic UI e2e control channel ("control channel" server).
 
 Boots the REAL FastAPI app (``agent.main:app``) with the deterministic test
-doubles from :mod:`agent.testing` — ``FakeProvider`` for the LLM, deterministic
+doubles from :mod:`test_support` — ``FakeProvider`` for the LLM, deterministic
 embeddings, frozen clock, seeded SQLite DB — and exposes a small, test-only
 ``/_e2e/*`` control channel so a Playwright spec can:
 
@@ -18,7 +18,7 @@ process is inert; calling :func:`create_e2e_app` without the flag raises
 
 Run it::
 
-    VELA_E2E=1 uv run python -m agent.testing.e2e_server --port 8123
+    VELA_E2E=1 uv run python -m test_support.e2e_server --port 8123
 
 The only fake is the LLM (plus frozen time/embeddings) — routing, SSE framing,
 persistence and the agent graph all run for real.
@@ -37,7 +37,7 @@ DEFAULT_PORT = 8123
 HOST = "127.0.0.1"
 
 #: Static API key shared with the client spec. Mirrors
-#: ``DeterministicHarness(api_key=...)`` / ``agent.testing.harness``.
+#: ``DeterministicHarness(api_key=...)`` / ``test_support.harness``.
 E2E_API_KEY = "test-api-key"
 
 #: Deterministic briefings seeded for the "second screen" assertions.
@@ -88,8 +88,8 @@ def require_e2e_env() -> None:
 def _install_provider() -> Any:
     """Install FakeProvider + deterministic embeddings into ``utils.llm``."""
     global _provider
-    from agent.testing.harness import FakeEmbeddings
-    from agent.testing.provider import FakeProvider
+    from test_support.harness import FakeEmbeddings
+    from test_support.provider import FakeProvider
     from utils.llm import set_embeddings_provider, set_llm_provider
 
     if _provider is None:
@@ -142,7 +142,7 @@ class _MultiPatch:
 
 def seed_e2e_db() -> Any:
     """Reset + seed the DB, including one deterministic briefing row."""
-    from agent.testing.db import FIXED_DATETIME, seed_db
+    from test_support.db import FIXED_DATETIME, seed_db
     from db.models import Briefing
     from db.session import get_db_session
 
@@ -185,7 +185,7 @@ def _fixture_default() -> dict[str, Any]:
 
 def _fixture_populated_threads() -> dict[str, Any]:
     """5 diverse threads with pinned/unpinned states and different agents."""
-    from agent.testing.db import FIXED_DATETIME, seed_db
+    from test_support.db import FIXED_DATETIME, seed_db
     from db.models import Briefing
     from db.session import get_db_session
 
@@ -277,7 +277,7 @@ def _fixture_populated_threads() -> dict[str, Any]:
 
 def _fixture_briefing_history() -> dict[str, Any]:
     """5 consecutive daily briefings for testing historical briefing views."""
-    from agent.testing.db import FIXED_DATETIME, seed_db
+    from test_support.db import FIXED_DATETIME, seed_db
     from db.models import Briefing
     from db.session import get_db_session
 
@@ -452,7 +452,7 @@ def create_e2e_app() -> Any:
     from fastapi.middleware.cors import CORSMiddleware
 
     from agent.main import app
-    from agent.testing.db import FIXED_DATETIME
+    from test_support.db import FIXED_DATETIME
 
     _install_provider()
     _freeze_clock(FIXED_DATETIME)

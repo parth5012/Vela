@@ -3,6 +3,7 @@ import {
   deleteMemory,
   listMemories,
   clearInMemoryMemories,
+  getMemoryStorageStatus,
 } from '../db/memoryRepository';
 
 describe('memoryRepository (local SQLite / standalone memory store)', () => {
@@ -78,5 +79,22 @@ describe('memoryRepository (local SQLite / standalone memory store)', () => {
     const delRes = await deleteMemory('conv-1', 'User likes coffee');
 
     expect(delRes).toContain("No matching memory found for 'User likes coffee'");
+  });
+
+  it('fails closed and reports degraded state outside explicit test/dev fallback mode', async () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      expect(getMemoryStorageStatus()).toEqual(
+        expect.objectContaining({ mode: 'unavailable', degraded: true })
+      );
+      const saveRes = await saveMemory('conv-1', 'User likes tea');
+      expect(saveRes).toContain('persistent memory storage is unavailable');
+      const deleteRes = await deleteMemory('conv-1', 'tea');
+      expect(deleteRes).toContain('persistent memory storage is unavailable');
+      await expect(listMemories('conv-1')).rejects.toThrow('Persistent memory storage is unavailable');
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
   });
 });

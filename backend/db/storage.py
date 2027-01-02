@@ -18,6 +18,37 @@ _STORAGE_CLIENT_OVERRIDE = None
 _SUPABASE_CLIENT_CACHE: tuple | None = None
 # In-memory storage cache for mock/testing or when Supabase credentials are absent
 _IN_MEMORY_STORAGE: dict[str, bytes] = {}
+_LAST_DEGRADED_REASON: str | None = None
+
+
+class StorageUnavailableError(RuntimeError):
+    """Raised when Supabase Storage is not configured or fails outside test/dev mode."""
+
+
+def in_memory_storage_allowed() -> bool:
+    return (
+        config.get(env_keys.VELA_STORAGE_ALLOW_IN_MEMORY, "") == "1"
+        or bool(config.get(env_keys.PYTEST_CURRENT_TEST))
+    )
+
+
+def get_storage_status() -> dict:
+    client = get_supabase_client()
+    if client is not None and _LAST_DEGRADED_REASON is None:
+        return {"backend": "supabase", "degraded": False, "in_memory_fallback": False}
+    if in_memory_storage_allowed():
+        return {
+            "backend": "memory",
+            "degraded": True,
+            "in_memory_fallback": True,
+            "reason": _LAST_DEGRADED_REASON or "Supabase Storage is not configured",
+        }
+    return {
+        "backend": "unavailable",
+        "degraded": True,
+        "in_memory_fallback": False,
+        "reason": _LAST_DEGRADED_REASON or "Supabase Storage is not configured",
+    }
 
 
 def set_storage_client(client):
@@ -28,10 +59,11 @@ def set_storage_client(client):
 
 def reset_storage_client():
     """Reset storage client override and clear in-memory cache."""
-    global _STORAGE_CLIENT_OVERRIDE, _SUPABASE_CLIENT_CACHE
+    global _STORAGE_CLIENT_OVERRIDE, _SUPABASE_CLIENT_CACHE, _LAST_DEGRADED_REASON
     _STORAGE_CLIENT_OVERRIDE = None
     _SUPABASE_CLIENT_CACHE = None
     _IN_MEMORY_STORAGE.clear()
+    _LAST_DEGRADED_REASON = None
 
 
 def get_supabase_client():
@@ -121,6 +153,7 @@ def upload_chat_attachment(
 
     client = get_supabase_client()
     signed_url = None
+    failure_reason = None
 
     if client:
         try:
@@ -142,14 +175,23 @@ def upload_chat_attachment(
             if not signed_url:
                 signed_url = str(signed_res)
         except Exception as e:  # noqa: BLE001
-            logger.error("Supabase Storage upload failed, falling back to mock storage", error=str(e), path=storage_path)
-            _IN_MEMORY_STORAGE[storage_path] = file_bytes
-            supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
-            signed_url = f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
+            failure_reason = f"Supabase Storage upload failed: {e}"
     else:
+        failure_reason = "Supabase Storage is not configured"
+
+    if failure_reason is not None:
+        global _LAST_DEGRADED_REASON
+        _LAST_DEGRADED_REASON = failure_reason
+        if not in_memory_storage_allowed():
+            logger.error("Attachment storage unavailable", error=failure_reason, path=storage_path)
+            raise StorageUnavailableError(failure_reason)
+        logger.warning(
+            "Using explicit in-memory storage fallback",
+            error=failure_reason,
+            path=storage_path,
+        )
         _IN_MEMORY_STORAGE[storage_path] = file_bytes
-        supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
-        signed_url = f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
+        signed_url = f"memory://{ATTACHMENTS_BUCKET}/{storage_path}"
 
     now_ts = int(time.time() * 1000)
     expires_at = int(time.time()) + ttl_seconds
@@ -173,7 +215,9 @@ def create_signed_url(storage_path: str, ttl_seconds: int = DEFAULT_SIGNED_URL_T
     """Mint a fresh signed URL for an existing canonical storage path (decision 18)."""
     if not storage_path or ".." in storage_path or storage_path.startswith(("/", "\\")):
         raise ValueError(f"Invalid storage_path: '{storage_path}'")
+    global _LAST_DEGRADED_REASON
     client = get_supabase_client()
+    failure_reason = None
     if client:
         try:
             signed_res = client.storage.from_(ATTACHMENTS_BUCKET).create_signed_url(
@@ -189,11 +233,18 @@ def create_signed_url(storage_path: str, ttl_seconds: int = DEFAULT_SIGNED_URL_T
                 signed_url = signed_res.get("signedURL") or signed_res.get("signedUrl")
             if signed_url:
                 return signed_url
+            failure_reason = "Supabase Storage did not return a signed URL"
         except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to mint signed URL via Supabase client", error=str(e), path=storage_path)
+            failure_reason = f"Failed to mint signed URL via Supabase client: {e}"
+    else:
+        failure_reason = "Supabase Storage is not configured"
 
-    supabase_url = config.get(env_keys.SUPABASE_URL, "https://mock.supabase.co")
-    return f"{supabase_url}/storage/v1/object/sign/{ATTACHMENTS_BUCKET}/{storage_path}?token=mock-token&expires={int(time.time()) + ttl_seconds}"
+    _LAST_DEGRADED_REASON = failure_reason
+    if in_memory_storage_allowed():
+        logger.warning("Using explicit in-memory signed URL fallback", error=failure_reason, path=storage_path)
+        return f"memory://{ATTACHMENTS_BUCKET}/{storage_path}"
+    logger.error("Attachment signing unavailable", error=failure_reason, path=storage_path)
+    raise StorageUnavailableError(failure_reason)
 
 
 def get_attachment_bytes(storage_path: str) -> bytes | None:
@@ -209,5 +260,8 @@ def get_attachment_bytes(storage_path: str) -> bytes | None:
             return client.storage.from_(ATTACHMENTS_BUCKET).download(storage_path)
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to download attachment from Supabase Storage", error=str(e), path=storage_path)
+            return None
 
-    return None
+    if in_memory_storage_allowed():
+        return None
+    raise StorageUnavailableError("Supabase Storage is not configured")

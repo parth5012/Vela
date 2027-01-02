@@ -419,7 +419,7 @@ async def test_chatbot_node_mock_and_error_branches_return_ai_message(monkeypatc
             "db_conv_id": "conv-123",
         })
     assert isinstance(mock_res["messages"][0], AIMessage)
-    assert "mock mode" in mock_res["messages"][0].content
+    assert "no LLM provider is configured" in mock_res["messages"][0].content
 
     monkeypatch.setenv("GOOGLE_API_KEY", "AIzaFakeKeyForErrorBranch")
     with patch("agent.graph.get_llm", side_effect=ValueError("boom")):

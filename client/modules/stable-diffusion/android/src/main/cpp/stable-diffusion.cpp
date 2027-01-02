@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <string>
+#include <fstream>
 #include <android/log.h>
 
 #define LOG_TAG "StableDiffusion"
@@ -25,14 +26,26 @@ Java_com_vela_client_sd_StableDiffusionModule_initSD(
         delete g_ctx;
         g_ctx = nullptr;
     }
-    g_ctx = new SDContext();
-    if (modelPath) {
-        const char* path = env->GetStringUTFChars(modelPath, nullptr);
-        g_ctx->modelPath = std::string(path);
-        env->ReleaseStringUTFChars(modelPath, path);
+    if (!modelPath) {
+        LOGE("SD init failed: model path is null");
+        return 0;
     }
+    const char* path = env->GetStringUTFChars(modelPath, nullptr);
+    std::string model_path(path ? path : "");
+    env->ReleaseStringUTFChars(modelPath, path);
+    if (model_path.empty()) {
+        LOGE("SD init failed: model path is empty");
+        return 0;
+    }
+    std::ifstream model_file(model_path, std::ios::binary);
+    if (!model_file.good()) {
+        LOGE("SD init failed: model file is not readable: %s", model_path.c_str());
+        return 0;
+    }
+    g_ctx = new SDContext();
+    g_ctx->modelPath = model_path;
     g_ctx->initialized = true;
-    LOGI("SD model path: %s", g_ctx->modelPath.c_str());
+    LOGI("SD model loaded: %s", g_ctx->modelPath.c_str());
     return reinterpret_cast<jlong>(g_ctx);
 }
 
@@ -44,8 +57,8 @@ Java_com_vela_client_sd_StableDiffusionModule_txt2img(
     if (!ctx) return false;
     auto* context = reinterpret_cast<SDContext*>(ctx);
     if (!context->initialized) return false;
-    LOGI("Generating image: size=%dx%d, steps=%d", width, height, steps);
-    return true;
+    LOGE("Native txt2img inference is not implemented in this build");
+    return false;
 }
 
 JNIEXPORT void JNICALL

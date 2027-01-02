@@ -98,28 +98,31 @@ export default function OAuthCallbackRoute() {
 
     let isMounted = true;
     let pollCount = 0;
-    const maxPolls = 20; // 30 seconds
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const maxPolls = 20;
 
     const poll = async () => {
       if (!isMounted) return;
       const verified = await checkTokenStatus();
-      if (verified) return;
-      
+      if (!isMounted || verified) return;
+
       pollCount++;
       if (pollCount >= maxPolls) {
-        if (isMounted) {
-          setVerdict('error');
-          setErrorMessage('Verification timed out. Google Workspace connection could not be verified.');
-        }
+        setVerdict('error');
+        setErrorMessage('Verification timed out. Google Workspace connection could not be verified.');
         return;
       }
-      setTimeout(poll, 1500);
+      timerId = setTimeout(poll, 1500);
     };
 
-    poll();
+    void poll();
 
     return () => {
       isMounted = false;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
     };
   }, [status, checkTokenStatus]);
 

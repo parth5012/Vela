@@ -72,20 +72,6 @@ const NETWORK_OPTIONS = [
   { value: 'any' as const, label: 'Any Network' },
 ];
 
-const GPU_BACKEND_OPTIONS = [
-  { value: 'auto' as const, label: 'Auto' },
-  { value: 'opencl' as const, label: 'OpenCL' },
-  { value: 'vulkan' as const, label: 'Vulkan' },
-  { value: 'cpu' as const, label: 'CPU' },
-];
-
-const GPU_QUANT_OPTIONS = [
-  { value: 'auto' as const, label: 'Auto' },
-  { value: 'q4_0' as const, label: 'Q4_0' },
-  { value: 'q4_k_m' as const, label: 'Q4_K_M' },
-  { value: 'q8_0' as const, label: 'Q8_0' },
-];
-
 /**
  * Wayfinder #173 Audit — Local AI Rows
  * Model rows: LOCAL_MODELS filtered by getModelStatusForRam (recommended/borderline/unsupported) — filtered when showUnsupportedModels=false.
@@ -119,8 +105,6 @@ export default function LocalAiScreen() {
   const localContextSize = useConfigStore((s) => s.localContextSize);
   const localMaxTokens = useConfigStore((s) => s.localMaxTokens);
   const gpuBackendPreference = useConfigStore((s) => s.gpuBackendPreference);
-  const gpuQuantPreference = useConfigStore((s) => s.gpuQuantPreference);
-  const setGpuQuantPreference = useConfigStore((s) => s.setGpuQuantPreference);
   const modelOverrides = useConfigStore((s) => s.modelOverrides);
   const setModelOverride = useConfigStore((s) => s.setModelOverride);
   const clearModelOverride = useConfigStore((s) => s.clearModelOverride);
@@ -1162,7 +1146,7 @@ export default function LocalAiScreen() {
           </View>
         </View>
 
-        <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, lineHeight: 16, marginBottom: 8 }}>
+        <Text style={{ color: colors.textMuted, fontSize: sizes.sub - 1, lineHeight: 16 }}>
           {detectedGpuVendor === 'tensor'
             ? 'Tensor chip detected: Gemma Q4_K_M is guarded to CPU to avoid driver kernel faults. Other models map to safe CPU execution.'
             : detectedGpuVendor === 'unknown'
@@ -1172,34 +1156,6 @@ export default function LocalAiScreen() {
                 gpuBackendPreference,
                 localModelName
               ).toUpperCase()} (engine integration pending).`}
-        </Text>
-
-        <View style={{ marginTop: 6, marginBottom: 12 }}>
-          <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600', marginBottom: 6 }}>
-            Backend Preference (Override)
-          </Text>
-          <PillGroup
-            options={GPU_BACKEND_OPTIONS}
-            value={gpuBackendPreference}
-            onChange={(v) => {
-              setModelOverride(useConfigStore.getState().localModelName, { gpuBackend: v });
-            }}
-          />
-        </View>
-
-        <View style={{ marginTop: 2 }}>
-          <Text style={{ color: colors.text, fontSize: sizes.sub, fontWeight: '600', marginBottom: 6 }}>
-            Quantization Preference
-          </Text>
-          <PillGroup
-            options={GPU_QUANT_OPTIONS}
-            value={gpuQuantPreference}
-            onChange={(v) => setGpuQuantPreference(v)}
-          />
-        </View>
-
-        <Text style={{ color: colors.textDark, fontSize: sizes.sub - 1, marginTop: 10, lineHeight: 14 }}>
-          Mock honesty: these preferences are stored and shown here, but no engine consumes them yet — on-device acceleration still depends on compatible native drivers, and nothing here changes how a model currently runs.
         </Text>
       </Card>
 

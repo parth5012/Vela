@@ -47,7 +47,7 @@ cd client && npm run e2e:visual   # runs advisory visual regression suite at 360
 ```
 
 `client/playwright.config.ts` starts both processes: the API via
-`uv run python -m agent.testing.e2e_server --port 8123` (from `backend/`) and
+`uv run python -m test_support.e2e_server --port 8123` (from `backend/`) and
 Expo web via `npx expo start --web --port 8081` (from `client/`). First Expo
 boot takes up to ~4 minutes; both servers are reused when already running
 outside CI. One worker, zero retries — a failure is a real failure.
@@ -76,8 +76,8 @@ outside CI. One worker, zero retries — a failure is a real failure.
 
 | File | Role |
 |---|---|
-| `backend/agent/testing/e2e_server.py` | Real app + `FakeProvider` + `/_e2e/*` control channel |
-| `backend/agent/testing/__init__.py` | Binds a disposable SQLite DB so no `.env` is needed |
+| `backend/test_support/e2e_server.py` | Real app + `FakeProvider` + `/_e2e/*` control channel |
+| `backend/test_support/__init__.py` | Binds a disposable SQLite DB so no `.env` is needed |
 | `backend/tests/test_e2e_server_boot.py` | Proves the server boots in a bare environment |
 | `backend/tests/test_e2e_control_channel.py` | Validates `/fixture`, `/reset`, `/state`, and error/delay streaming |
 | `client/e2e/ui/e2e.ts` | Playwright-side typed helper API (`resetWorld`, `seedChat`, `seedThreads`, `goTo`) |

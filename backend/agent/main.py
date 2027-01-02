@@ -57,6 +57,7 @@ from db.storage import (
     ALLOWED_MIME_TYPES,
     DEFAULT_SIGNED_URL_TTL,
     MAX_FILE_SIZE_BYTES,
+    StorageUnavailableError,
     create_signed_url,
     upload_chat_attachment,
 )
@@ -1094,6 +1095,8 @@ async def upload_chat_attachment_endpoint(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=f"Attachment storage unavailable: {e}")
     except Exception as e:  # noqa: BLE001
         logger.error("Failed to upload chat attachment", error=str(e))
         raise HTTPException(status_code=500, detail="Failed to upload attachment.")
@@ -1125,7 +1128,10 @@ async def upload_chat_attachment_endpoint(
 def get_attachment_signed_url(path: str = Query(...)):
     if not path or ".." in path or path.startswith("/"):
         raise HTTPException(status_code=400, detail="Invalid attachment storage path.")
-    signed_url = create_signed_url(path, ttl_seconds=DEFAULT_SIGNED_URL_TTL)
+    try:
+        signed_url = create_signed_url(path, ttl_seconds=DEFAULT_SIGNED_URL_TTL)
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=f"Attachment storage unavailable: {e}")
     return {
         "path": path,
         "url": signed_url,
@@ -1268,6 +1274,16 @@ async def chat_message(payload: MessagePayload):
                         fresh_url = await asyncio.to_thread(create_signed_url, att_path, 900)
                         if fresh_url:
                             att_url = fresh_url
+                    except StorageUnavailableError as ex:
+                        logger.warning("Failed to mint fresh signed URL", path=att_path, error=str(ex))
+                        if not att_url:
+                            storage_error = f"Attachment storage unavailable: {ex}"
+                            full_response = storage_error
+                            yield f"data: {json.dumps({'type': 'error', 'message': storage_error})}\n\n"
+                            yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
+                            await _persist_once("attachment_storage_unavailable")
+                            _release_once("attachment_storage_unavailable")
+                            return
                     except Exception as ex:  # noqa: BLE001
                         logger.warning("Failed to mint fresh signed URL", path=att_path, error=str(ex))
                 if att_url:

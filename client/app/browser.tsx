@@ -69,6 +69,8 @@ export default function BrowserScreen() {
     pendingApproval,
     aiStatus,
     lastCookieSync,
+    lastError: webError,
+    clearLastError,
     navigate,
     approveAction,
     denyAction,
@@ -76,7 +78,6 @@ export default function BrowserScreen() {
 
   const [urlInput, setUrlInput] = useState(currentUrl === 'about:blank' ? '' : currentUrl);
   const [showCookieSync, setShowCookieSync] = useState(false);
-  const [webError, setWebError] = useState<string | null>(null);
 
   const isEmpty = currentUrl === 'about:blank' && !isLoading && !webError;
   const showError = !!webError;
@@ -97,27 +98,18 @@ export default function BrowserScreen() {
     }
   }, [shouldHideWebView]);
 
-  // Clear error when navigation changes to a new url
-  React.useEffect(() => {
-    if (currentUrl && webError) {
-      // don't clear immediately if error was for this url; clear when url changes after retry
-      setWebError(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- webError is excluded by design: the error clears when the URL changes, not when webError changes
-  }, [currentUrl]);
-
   const handleGo = useCallback(() => {
     const trimmed = urlInput.trim();
     if (!trimmed) return;
-    setWebError(null);
+    clearLastError();
     navigate(trimmed);
-  }, [urlInput, navigate]);
+  }, [urlInput, navigate, clearLastError]);
 
   const handleQuickNavigate = useCallback((url: string) => {
-    setWebError(null);
+    clearLastError();
     setUrlInput(url);
     navigate(url);
-  }, [navigate]);
+  }, [navigate, clearLastError]);
 
   const handleBack = useCallback(() => {
     webViewRef.current?.goBack();
@@ -128,20 +120,20 @@ export default function BrowserScreen() {
   }, []);
 
   const handleRefresh = useCallback(() => {
-    setWebError(null);
+    clearLastError();
     webViewRef.current?.reload();
-  }, []);
+  }, [clearLastError]);
 
   const handleRetry = useCallback(() => {
-    setWebError(null);
+    clearLastError();
     webViewRef.current?.reload();
-  }, []);
+  }, [clearLastError]);
 
   const handleGoHome = useCallback(() => {
-    setWebError(null);
+    clearLastError();
     navigate('about:blank');
     setUrlInput('');
-  }, [navigate]);
+  }, [navigate, clearLastError]);
 
   const handleClose = useCallback(() => {
     useBrowserStore.getState().setVisible(false);

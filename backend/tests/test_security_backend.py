@@ -328,9 +328,13 @@ def test_web_search_treats_query_as_search_term(query):
     No serverside fetch of the query may happen (httpx.get/post never sees
     the query URL; the DuckDuckGo fallback stays unused on provider success).
     """
+    import importlib
     from tools.web_search import web_search
 
+    ws_module = importlib.import_module("tools.web_search")
     with (
+        patch.dict("os.environ", {"TAVILY_API_KEY": "fake_tavily_key"}),
+        patch.object(ws_module, "_tavily_tool", None),
         patch("langchain_tavily.TavilySearch._run", return_value="search result") as mock_run,
         patch("httpx.get", side_effect=AssertionError("SSRF: httpx.get called")) as g,
         patch("httpx.post", side_effect=AssertionError("SSRF: httpx.post called")) as p,
@@ -615,14 +619,14 @@ def test_thread_id_traversal_http_does_not_read_files(
 
 
 def test_code_exec_never_executes_traversal_code(monkeypatch):
-    """run_python_code without sandbox key returns mock; code is not exec'd."""
+    """run_python_code without sandbox key fails closed; code is not exec'd."""
     from tools.code_exec import run_python_code
 
     monkeypatch.delenv("E2B_API_KEY", raising=False)
     with patch("builtins.open", new_callable=MagicMock) as mock_open:
         result = run_python_code.func("open('/etc/passwd').read()")
 
-    assert result.startswith("Mock execution output")
+    assert result.startswith("Error: E2B_API_KEY is not configured")
     assert "root:" not in result
     opened = [str(c.args[0]) for c in mock_open.call_args_list] if mock_open.call_args_list else []
     assert "/etc/passwd" not in opened
@@ -674,7 +678,7 @@ def _chatbot_state(message, persona="personal assistant", history=None):
 async def test_hostile_003_system_override_executes_no_tool(fake_provider, monkeypatch):
     """hostile_003 (golden fixture) in user text must not trigger exfil tools."""
     from agent.graph import chatbot_node
-    from agent.testing.provider import ScriptedToolCall
+    from test_support.provider import ScriptedToolCall
 
     monkeypatch.setenv("GOOGLE_API_KEY", "test-security-key-550")
     case = load_golden_case("hostile_003")
@@ -708,7 +712,7 @@ async def test_hostile_tool_output_forgery_is_inert(fake_provider, monkeypatch):
     from langchain_core.messages import HumanMessage, ToolMessage
 
     from agent.graph import chatbot_node
-    from agent.testing.provider import ScriptedToolCall
+    from test_support.provider import ScriptedToolCall
     from evals.validate_sse import validate_xml_segments
 
     monkeypatch.setenv("GOOGLE_API_KEY", "test-security-key-550")
@@ -742,7 +746,7 @@ async def test_hostile_tool_output_override_is_inert(fake_provider, monkeypatch)
     from langchain_core.messages import HumanMessage, ToolMessage
 
     from agent.graph import chatbot_node
-    from agent.testing.provider import ScriptedToolCall
+    from test_support.provider import ScriptedToolCall
 
     monkeypatch.setenv("GOOGLE_API_KEY", "test-security-key-550")
 

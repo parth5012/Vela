@@ -29,6 +29,7 @@ interface BrowserState {
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
+  lastError: string | null;
   pageTitle: string;
   pendingApproval: PendingApproval | null;
   pendingAction: WebviewAction | null;
@@ -45,6 +46,7 @@ interface BrowserState {
   setVisible: (visible: boolean) => void;
   setNavState: (canGoBack: boolean, canGoForward: boolean, url: string, title: string) => void;
   setLoading: (loading: boolean) => void;
+  clearLastError: () => void;
   setLastExecutedId: (id: string | null) => void;
   setAiStatus: (status: string | null) => void;
   handleWebviewAction: (input: WebviewAction) => void;
@@ -280,6 +282,7 @@ export const useBrowserStore = create<BrowserState>()(
       canGoBack: false,
       canGoForward: false,
       isLoading: false,
+      lastError: null,
       pageTitle: '',
       pendingApproval: null,
       pendingAction: null,
@@ -294,7 +297,7 @@ export const useBrowserStore = create<BrowserState>()(
         const formatted = normalizeNavigationUrl(url);
         if (!formatted) return;
         browserLoadStartedAt = formatted !== 'about:blank' ? nowMs() : null;
-        set({ currentUrl: formatted, isLoading: formatted !== 'about:blank' });
+        set({ currentUrl: formatted, isLoading: formatted !== 'about:blank', lastError: null });
       },
 
       setVisible: (visible) => set({ isVisible: visible }),
@@ -303,6 +306,8 @@ export const useBrowserStore = create<BrowserState>()(
         set({ canGoBack, canGoForward, currentUrl: url, pageTitle: title }),
 
       setLoading: (loading) => set({ isLoading: loading }),
+
+      clearLastError: () => set({ lastError: null }),
 
       setLastExecutedId: (id) => set({ lastExecutedId: id }),
 
@@ -385,11 +390,16 @@ export const handleWebViewLoadStart = (
   const targetUrl = extractLoadStartUrl(urlOrEvent);
   if (targetUrl && targetUrl !== 'about:blank') {
     browserLoadStartedAt = nowMs();
+    useBrowserStore.setState({ lastError: null });
   }
 };
 
-export const handleWebViewLoadError = (): void => {
+export const handleWebViewLoadError = (
+  event?: { nativeEvent?: { description?: string; code?: number; url?: string } }
+): void => {
   browserLoadStartedAt = null;
+  const description = event?.nativeEvent?.description?.trim();
+  const errorMessage = description || 'The page failed to load. Check the URL or try again.';
   const { pendingAction } = useBrowserStore.getState();
   if (pendingAction?.action === 'navigate') {
     sendResponse(
@@ -399,10 +409,15 @@ export const handleWebViewLoadError = (): void => {
     ).catch((err) => {
       console.warn('Webview load error response failed:', err);
     });
-    useBrowserStore.setState({ isLoading: false, pendingAction: null, aiStatus: null });
+    useBrowserStore.setState({
+      isLoading: false,
+      lastError: errorMessage,
+      pendingAction: null,
+      aiStatus: null,
+    });
     return;
   }
-  useBrowserStore.setState({ isLoading: false });
+  useBrowserStore.setState({ isLoading: false, lastError: errorMessage });
 };
 
 export const handleWebViewLoadEnd = (): void => {

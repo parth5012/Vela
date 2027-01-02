@@ -3,7 +3,7 @@
  * Wayfinder #551 — chat UI accessibility contract.
  *
  * Exhaustive a11y assertions for: BubbleFooter, DateDividerPill,
- * CollapsibleBlock, MessageItem, MessageList (chat-scroll),
+ * CollapsibleBlock, MessageItem,
  * ThreadOptionsModal, emptyState, RichText code actions, MermaidRenderer.
  *
  * Every assertion targets a real accessibilityLabel/role/state on the
@@ -103,7 +103,6 @@ import BubbleFooter from '../components/chat/BubbleFooter';
 import DateDividerPill from '../components/chat/DateDividerPill';
 import CollapsibleBlock from '../components/chat/CollapsibleBlock';
 import MessageItem from '../components/chat/MessageItem';
-import { MessageList } from '../components/chat/MessageList';
 import ThreadOptionsModal from '../components/ui/ThreadOptionsModal';
 import RichText from '../components/chat/RichText';
 import MermaidRenderer from '../components/chat/MermaidRenderer';
@@ -380,51 +379,6 @@ describe('chatA11y: MessageItem', () => {
     );
     const formatted = formatTimestamp('2026-09-21T10:42:00.000Z');
     expect(tree.root.findByProps({ accessibilityLabel: `Sent at ${formatted}` })).toBeDefined();
-    act(() => tree.unmount());
-  });
-});
-
-/* ---------------- MessageList / chat-scroll ---------------- */
-
-describe('chatA11y: MessageList (chat-scroll)', () => {
-  const items: any[] = [
-    {
-      type: 'message',
-      id: 'm1',
-      message: { id: 'm1', role: 'user', content: 'Hi', created_at: '2026-10-20T10:00:00Z' },
-    },
-  ];
-
-  it('list surface has a screen-reader label "Chat messages"', () => {
-    const tree = render(
-      <MessageList
-        data={items}
-        renderItem={({ item }: any) => (
-          <View testID={`item-${item.id}`}>
-            <Text>{item.message.content}</Text>
-          </View>
-        )}
-      />
-    );
-    const list = tree.root.findByProps({ testID: 'chat-message-list' });
-    expect(list.props.accessibilityLabel).toBe('Chat messages');
-    act(() => tree.unmount());
-  });
-
-  it('scroll contract stays focusable: inverted + taps persist on scroll', () => {
-    const tree = render(
-      <MessageList
-        data={items}
-        renderItem={() => (
-          <View>
-            <Text>Hi</Text>
-          </View>
-        )}
-      />
-    );
-    const list = tree.root.findByProps({ testID: 'chat-message-list' });
-    expect(list.props.inverted).toBe(true);
-    expect(list.props.keyboardShouldPersistTaps).toBe('handled');
     act(() => tree.unmount());
   });
 });

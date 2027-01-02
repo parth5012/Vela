@@ -3,13 +3,35 @@ import { memories, MemoryEntity } from './schema';
 import { eq, asc } from 'drizzle-orm';
 import { instrumentQuery, instrumentWrite } from '../utils/storageMetrics';
 
-// In-memory fallback for test environments where db is mock/null
 const inMemoryStore: MemoryEntity[] = [];
 
 let tableInitialized = false;
+let lastDbError: string | null = null;
+
+export function isMemoryFallbackAllowed(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' ||
+    process.env.EXPO_PUBLIC_MEMORY_FALLBACK === '1'
+  );
+}
+
+export function getMemoryStorageStatus(): {
+  mode: 'sqlite' | 'in-memory' | 'unavailable';
+  degraded: boolean;
+  reason?: string;
+} {
+  if (db && lastDbError === null) {
+    return { mode: 'sqlite', degraded: false };
+  }
+  const reason = lastDbError ?? 'SQLite database is not available';
+  if (isMemoryFallbackAllowed()) {
+    return { mode: 'in-memory', degraded: true, reason };
+  }
+  return { mode: 'unavailable', degraded: true, reason };
+}
 
 export function isMemoryDbAvailable(): boolean {
-  return !!db;
+  return !!db && lastDbError === null;
 }
 
 export function ensureMemoriesTable(): void {
@@ -64,13 +86,19 @@ export async function saveMemory(conversationId: string, fact: string): Promise<
           created_at: Date.now(),
         })
       );
+      lastDbError = null;
       return `Successfully saved new memory: '${cleanFact}'`;
     } catch (err: unknown) {
-      console.warn('[MemoryRepository] DB operation failed, falling back to in-memory store:', err);
+      lastDbError = err instanceof Error ? err.message : String(err);
+      console.warn('[MemoryRepository] DB save failed:', err);
+      if (!isMemoryFallbackAllowed()) {
+        return 'Failed to save memory: persistent memory storage is unavailable.';
+      }
     }
+  } else if (!isMemoryFallbackAllowed()) {
+    return 'Failed to save memory: persistent memory storage is unavailable.';
   }
 
-  // In-memory fallback
   const duplicate = inMemoryStore.find(
     (m) => m.conversation_id === convId && m.fact.trim().toLowerCase() === cleanFact.toLowerCase()
   );
@@ -130,13 +158,19 @@ export async function deleteMemory(conversationId: string, fact: string): Promis
         const candidates = partialMatches.map((m: MemoryEntity) => `'${m.fact}'`).join(', ');
         return `Multiple matching memories found for '${cleanFact}': ${candidates}. Please specify exact text to delete.`;
       }
+      lastDbError = null;
       return `No matching memory found for '${cleanFact}'`;
     } catch (err: unknown) {
-      console.warn('[MemoryRepository] DB operation failed, falling back to in-memory store:', err);
+      lastDbError = err instanceof Error ? err.message : String(err);
+      console.warn('[MemoryRepository] DB delete failed:', err);
+      if (!isMemoryFallbackAllowed()) {
+        return 'Failed to delete memory: persistent memory storage is unavailable.';
+      }
     }
+  } else if (!isMemoryFallbackAllowed()) {
+    return 'Failed to delete memory: persistent memory storage is unavailable.';
   }
 
-  // In-memory fallback
   const exactIndex = inMemoryStore.findIndex(
     (m) => m.conversation_id === convId && m.fact.trim().toLowerCase() === targetLower
   );
@@ -170,21 +204,31 @@ export async function listMemories(conversationId?: string): Promise<MemoryEntit
   if (db) {
     try {
       ensureMemoriesTable();
+      let rows: MemoryEntity[];
       if (convId) {
-        return await instrumentQuery<MemoryEntity[]>('memories.list', () =>
+        rows = await instrumentQuery<MemoryEntity[]>('memories.list', () =>
           db
             .select()
             .from(memories)
             .where(eq(memories.conversation_id, convId))
             .orderBy(asc(memories.created_at))
         );
+      } else {
+        rows = await instrumentQuery<MemoryEntity[]>('memories.list', () =>
+          db.select().from(memories).orderBy(asc(memories.created_at))
+        );
       }
-      return await instrumentQuery<MemoryEntity[]>('memories.list', () =>
-        db.select().from(memories).orderBy(asc(memories.created_at))
-      );
+      lastDbError = null;
+      return rows;
     } catch (err: unknown) {
-      console.warn('[MemoryRepository] DB operation failed, falling back to in-memory store:', err);
+      lastDbError = err instanceof Error ? err.message : String(err);
+      console.warn('[MemoryRepository] DB list failed:', err);
+      if (!isMemoryFallbackAllowed()) {
+        throw new Error('Persistent memory storage is unavailable.');
+      }
     }
+  } else if (!isMemoryFallbackAllowed()) {
+    throw new Error('Persistent memory storage is unavailable.');
   }
 
   if (convId) {

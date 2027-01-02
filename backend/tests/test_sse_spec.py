@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 from agent.graph import tools_list as graph_tools
 from agent.registry import AGENT_REGISTRY
-from agent.spec import (
+from test_support.spec import (
     SSE_EVENTS,
     TOOL_SPECS,
     AuthRequiredSSEEvent,
@@ -35,7 +35,7 @@ from agent.spec import (
     validate_sse_event,
     validate_sse_line,
 )
-from agent.testing.provider import ScriptedToolCall
+from test_support.provider import ScriptedToolCall
 
 # ===========================================================================
 # 1. SSE Validator Unit Tests

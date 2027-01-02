@@ -674,6 +674,13 @@ describe('stableDiffusion journey', () => {
   });
 
   it('records image generation duration and does not record a rejected concurrent run', async () => {
+    await AsyncStorage.setItem(
+      `${SD_MODEL_STORAGE_PREFIX}${SD_DEFAULT_MODEL_NAME}_path`,
+      'file:///models/sd.gguf'
+    );
+    resetSdState();
+    resetMetrics();
+
     const first = generateSDImage('first', '', 2);
     await expect(generateSDImage('second', '', 2)).rejects.toThrow('already running');
     await first;

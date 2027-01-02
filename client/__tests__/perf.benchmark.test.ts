@@ -4,7 +4,7 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { perfTracker, useRenderCount } from '../utils/perfTracker';
 import { parseContentIncremental, clearBlockCache, findLastBlockBoundary } from '../utils/latexExtractor';
-import { TokenCoalescer } from '../hooks/useChatStream';
+import { TokenCoalescer } from '../utils/tokenCoalescer';
 
 // Mock DB client so SQLite benchmarks run deterministically in headless CI
 jest.mock('../db/client', () => {

@@ -25,8 +25,8 @@ from typing import Any
 
 import pytest
 
-from agent.spec import validate_sse_line
-from agent.testing.provider import ScriptedToolCall
+from test_support.spec import validate_sse_line
+from test_support.provider import ScriptedToolCall
 from evals.validate_sse import (
     SSEValidationError,
     assert_valid_sse,
