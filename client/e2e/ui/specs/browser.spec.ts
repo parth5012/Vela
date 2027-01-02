@@ -40,8 +40,8 @@ test.describe('In-App Browser Surface', () => {
     await urlInput.fill('https://news.ycombinator.com');
     await page.getByLabel('Go', { exact: true }).click();
 
-    const state = await browserState(page);
-    expect(state.url).toBe('https://news.ycombinator.com');
+    await expect(urlInput).toHaveValue('https://news.ycombinator.com');
+    expect((await browserState(page)).url).toBe('https://news.ycombinator.com');
   });
 
   test('returns to chat from browser header action', async ({ page }) => {

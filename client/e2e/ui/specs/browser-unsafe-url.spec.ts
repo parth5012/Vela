@@ -2,7 +2,7 @@
  * In-app browser input hardening: a javascript: URL must never be navigated to.
  */
 import { test, expect } from '@playwright/test';
-import { browserState, goTo, waitForControlHook, resetWorld } from '../e2e';
+import { appUrl, browserState, goTo, resetWorld, waitForControlHook } from '../e2e';
 
 test.describe('Browser URL hardening', () => {
   test.beforeEach(async ({ page, request }) => {
@@ -10,15 +10,18 @@ test.describe('Browser URL hardening', () => {
   });
 
   test('javascript: URLs are rejected by the URL bar', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
     await goTo(page, '/browser');
 
-    await page.getByPlaceholder('Enter URL...').fill('javascript:alert(1)');
-    await page.getByText('Go', { exact: true }).click();
+    const urlInput = page.getByPlaceholder('Enter URL...');
+    await urlInput.fill('javascript:alert(1)');
+    await page.getByLabel('Go', { exact: true }).click();
 
-    await expect
-      .poll(async () => (await browserState(page)).url as string)
-      .not.toMatch(/^javascript:/i);
+    // Go must have been processed: javascript: scheme must never be navigated/executed.
+    await expect.poll(async () => (await browserState(page)).url).not.toMatch(/^javascript:/i);
+    const state = await browserState(page);
+    expect(state.url).not.toBe('javascript:alert(1)');
+    await expect(urlInput).not.toHaveValue('javascript:alert(1)');
   });
 });
