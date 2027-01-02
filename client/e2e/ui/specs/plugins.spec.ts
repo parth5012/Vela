@@ -19,13 +19,14 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (7)').first()).toBeVisible();
     await expect(page.getByText('Vela Personas Pack').first()).toBeVisible();
     await expect(page.getByText('Vela Skills Pack').first()).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-google-workspace')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-shizuku')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-checkin')).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-utilities')).toBeVisible();
+    await expect(page.getByTestId('plugin-row-vela-device-agent')).toBeVisible();
     await expect(page.getByText('Installed (0)').first()).toBeVisible();
 
     await page.getByTestId('plugin-row-vela-personas').click();
@@ -61,7 +62,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (7)').first()).toBeVisible();
     await page.getByTestId('plugin-row-vela-skills').click();
     await expect(page.getByText(/Bundled Skills \(\d+\)/)).toBeVisible();
     await expect(page.getByTestId('skill-prompt-preview-BrainstormingSkill')).toContainText(
@@ -119,7 +120,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (7)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-oauth-badge-vela-google-workspace')).toContainText(
       'OAuth required'
     );
@@ -175,7 +176,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (7)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-shizuku-badge-vela-shizuku')).toContainText(
       'Shizuku required'
     );
@@ -228,7 +229,7 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
     await goTo(page, '/settings');
     await page.getByText('Plugins', { exact: true }).first().click();
 
-    await expect(page.getByText('Catalog (6)').first()).toBeVisible();
+    await expect(page.getByText('Catalog (7)').first()).toBeVisible();
     await expect(page.getByTestId('plugin-row-vela-utilities')).toBeVisible();
     await expect(page.getByTestId('plugin-apikey-badge-vela-utilities')).toBeVisible();
 
@@ -265,5 +266,56 @@ test.describe('Plugins Catalog & Install Lifecycle (PLG-01)', () => {
       await page.getByText('Uninstall Plugin', { exact: true }).click();
       await expect(page.getByText('Installed (0)').first()).toBeVisible();
     }
+  });
+
+  test('device agent plugin shows permission status, filters manifest tiers, and installs from device-agent settings', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/?e2e_seed=chat');
+    await waitForControlHook(page);
+
+    const statusRes = await request.get(`${BACKEND_URL}/api/plugins/vela-device-agent/permission-status`, {
+      headers: { Authorization: `Bearer ${BACKEND_API_KEY}` },
+    });
+    expect(statusRes.ok()).toBe(true);
+    const statusBody = (await statusRes.json()) as {
+      plugin_id: string;
+      permission_tier: string;
+      transport: string;
+      shizuku_plugin_id: string;
+    };
+    expect(statusBody.plugin_id).toBe('vela-device-agent');
+    expect(statusBody.permission_tier).toBe('low');
+    expect(statusBody.transport).toBe('pending_tasks');
+    expect(statusBody.shizuku_plugin_id).toBe('vela-shizuku');
+
+    const lowManifestRes = await request.get(
+      `${BACKEND_URL}/api/tools/manifest?agent_id=device_agent&has_shizuku=true&permission_tier=low`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } }
+    );
+    expect(lowManifestRes.ok()).toBe(true);
+    const lowManifest = (await lowManifestRes.json()) as { tools: Array<{ name: string }> };
+    expect(lowManifest.tools.some((t) => t.name === 'device_app_force_stop')).toBe(false);
+
+    const highManifestRes = await request.get(
+      `${BACKEND_URL}/api/tools/manifest?agent_id=device_agent&has_shizuku=true&permission_tier=high`,
+      { headers: { Authorization: `Bearer ${BACKEND_API_KEY}` } }
+    );
+    expect(highManifestRes.ok()).toBe(true);
+    const highManifest = (await highManifestRes.json()) as { tools: Array<{ name: string }> };
+    expect(highManifest.tools.some((t) => t.name === 'device_app_force_stop')).toBe(true);
+
+    await goTo(page, '/settings/device-agent');
+    await expect(page.getByTestId('device-agent-plugin-card')).toBeVisible();
+    await expect(page.getByTestId('device-agent-plugin-tier-badge')).toContainText('low');
+    await expect(page.getByTestId('device-tool-card-device_screen_read')).toBeVisible();
+    await expect(page.getByTestId('device-tool-card-device_call')).toBeVisible();
+
+    await page.getByTestId('device-agent-plugin-action').click();
+    await expect(page.getByTestId('device-agent-plugin-card')).toContainText('Installed');
+
+    await page.getByTestId('device-agent-plugin-action').click();
+    await expect(page.getByTestId('device-agent-plugin-card')).toContainText('Not installed');
   });
 });

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -18,6 +18,8 @@ from pydantic import (
 )
 
 BUNDLED_CATALOG_PATH = Path(__file__).resolve().parent / "bundled_catalog.json"
+
+PermissionTier = Literal["low", "medium", "high"]
 
 
 class AgentManifestEntry(BaseModel):
@@ -81,6 +83,7 @@ class ToolManifestEntry(BaseModel):
     description: str = Field(..., max_length=2000)
     oauth_scopes: list[str] = Field(default_factory=list, max_length=32)
     capabilities: dict[str, bool] = Field(default_factory=dict)
+    permission_tier: PermissionTier | None = None
 
     @field_validator("name", "description")
     @classmethod
@@ -95,6 +98,13 @@ class ToolManifestEntry(BaseModel):
     @classmethod
     def _require_non_empty_tool_scopes(cls, values: list[str]) -> list[str]:
         return _clean_non_empty_strings(values, "Tool manifest entry oauth_scopes values must be non-empty")
+
+    @model_serializer(mode="wrap")
+    def _omit_null_permission_tier(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("permission_tier") is None:
+            data.pop("permission_tier", None)
+        return data
 
 
 class InstallConfig(BaseModel):
@@ -164,6 +174,7 @@ class PluginManifest(BaseModel):
     agent: AgentManifestEntry | None = None
     install_config: InstallConfig | None = None
     env_requirements: list[EnvRequirement] = Field(default_factory=list, max_length=32)
+    permission_tier: PermissionTier | None = None
 
     @field_validator("id", "version", "name")
     @classmethod
@@ -186,6 +197,8 @@ class PluginManifest(BaseModel):
             data.pop("install_config", None)
         if not data.get("env_requirements"):
             data.pop("env_requirements", None)
+        if data.get("permission_tier") is None:
+            data.pop("permission_tier", None)
         return data
 
 

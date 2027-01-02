@@ -98,6 +98,14 @@ export interface PluginEnvStatus {
   tools: Record<string, PluginToolEnvStatus>;
 }
 
+export interface PluginPermissionStatus {
+  permission_tier: string;
+  transport: string;
+  shizuku_plugin_id: string;
+  allowed_tools?: string[];
+  tool_tiers?: Record<string, string>;
+}
+
 export interface CatalogPlugin {
   id: string;
   version: string;
@@ -119,6 +127,8 @@ export interface CatalogPlugin {
   install_config?: CheckinSettings | null;
   env_requirements?: PluginEnvRequirement[];
   env_status?: PluginEnvStatus | null;
+  permission_tier?: string | null;
+  permission_status?: PluginPermissionStatus | null;
 }
 
 export interface InstalledPluginSummary {
@@ -289,6 +299,11 @@ function normalizeCatalogPlugins(raw: unknown[]): CatalogPlugin[] {
         : [],
       env_status: isObjectRecord(entry.env_status)
         ? (entry.env_status as unknown as PluginEnvStatus)
+        : null,
+      permission_tier:
+        typeof entry.permission_tier === 'string' ? entry.permission_tier : null,
+      permission_status: isObjectRecord(entry.permission_status)
+        ? (entry.permission_status as unknown as PluginPermissionStatus)
         : null,
     });
   }

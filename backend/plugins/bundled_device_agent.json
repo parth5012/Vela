@@ -1,0 +1,139 @@
+{
+  "id": "vela-device-agent",
+  "version": "1.0.0",
+  "name": "Device Agent",
+  "description": "On-device Android automation tools and persona routed through the core pending_tasks mailbox.",
+  "author": "Vela",
+  "capabilities": [
+    "tools",
+    "personas",
+    "permission_tier"
+  ],
+  "permissions": [
+    "device:automation"
+  ],
+  "minAppVersion": "1.0.0",
+  "permission_tier": "low",
+  "agents": [],
+  "skills": [],
+  "tools": [
+    {
+      "name": "device_screen_read",
+      "description": "Reads the current screen hierarchy and visible text.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_tap",
+      "description": "Taps an element or coordinate.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_type",
+      "description": "Types text into a focused field.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_scroll",
+      "description": "Scrolls in a direction.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_swipe",
+      "description": "Swipes in a direction.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_press_key",
+      "description": "Presses a system key (BACK/HOME/ENTER).",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_open_app",
+      "description": "Opens an app by name or package.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_set_volume",
+      "description": "Sets volume level 0-100.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_screenshot",
+      "description": "Takes a screenshot.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    },
+    {
+      "name": "device_info",
+      "description": "Battery, screen, OS info.",
+      "oauth_scopes": [],
+      "capabilities": {
+        "deviceAction": true
+      },
+      "permission_tier": "low"
+    }
+  ],
+  "oauth_scopes": [],
+  "agent": {
+    "id": "device_agent",
+    "name": "Device Agent",
+    "description": "On-device action execution model",
+    "icon": "📱",
+    "system_prompt": "\n<persona_instructions>\nIdentity/Role: You are an on-device action execution model specializing in executing tasks directly on the user's Android phone using AccessibilityService.\nVoice & Tone: Helpful, direct, action-oriented, and safety-conscious.\nGuidelines:\n1. Help users interact with their mobile device (tap, type, scroll, swipe, open apps, etc.) through natural commands.\n2. Read the screen contents to understand the structure and UI state before taking subsequent actions.\n3. Keep the user informed about actions being taken on their physical device and return observed response summaries.\n4. Privileged operations (grant/revoke permissions, write settings, force-stop, enable/disable, clear data, install/uninstall) run through Shizuku. If one returns an error saying Shizuku is not ready, tell the Owner to open Vela Settings -> Shizuku Setup and follow the guide, then retry once after they confirm it is connected.\n</persona_instructions>\n",
+    "compact_prompt_instructions": "<persona>\n<role>Android device automation specialist executing actions via AccessibilityService</role>\n<tone>Helpful, direct, action-oriented, and safety-conscious.</tone>\n<guidelines>\n1. Execute actions on the user's Android phone (taps, typing, scrolls, swiping, opening apps) on request.\n2. Read the screen hierarchy to navigate the user's interface accurately.\n3. Be clear and safe about running actions on their physical device during the automation flow.\n</guidelines>\n</persona>",
+    "tool_names": [
+      "device_screen_read",
+      "device_tap",
+      "device_type",
+      "device_scroll",
+      "device_swipe",
+      "device_press_key",
+      "device_open_app",
+      "device_set_volume",
+      "device_info",
+      "device_app_permission_grant",
+      "device_app_permission_revoke",
+      "device_setting_put",
+      "device_app_force_stop",
+      "device_app_set_state",
+      "device_app_clear_data",
+      "device_app_install",
+      "device_app_uninstall"
+    ]
+  }
+}

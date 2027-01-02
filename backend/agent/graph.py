@@ -228,8 +228,12 @@ def _filter_gworkspace_tools(allowed_tool_names: list[str], scopes_map: dict[str
     return filtered
 
 
-def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
-    """Resolve an agent's active tools at runtime, filtering OAuth and capability-gated tools."""
+def resolve_agent_tools(
+    agent_id: str,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> list:
+    """Resolve an agent's active tools at runtime, filtering OAuth, tier, and capability gates."""
     agent_config = AGENT_REGISTRY.get(agent_id)
     allowed_tool_names = list(agent_config.tool_names) if agent_config else []
 
@@ -247,11 +251,13 @@ def resolve_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
             allowed_tool_names.append("device_screenshot")
 
     from plugins.registry import GWORKSPACE_TOOL_SCOPES, SHIZUKU_TOOL_SET
-    from plugins.service import resolve_tool_env_availability
+    from plugins.service import filter_tools_by_permission_tier, resolve_tool_env_availability
     from tools import tools_list
 
     if not has_shizuku:
         allowed_tool_names = [name for name in allowed_tool_names if name not in SHIZUKU_TOOL_SET]
+    if permission_tier is not None:
+        allowed_tool_names = filter_tools_by_permission_tier(allowed_tool_names, permission_tier)
     env_availability = resolve_tool_env_availability()
     allowed_tool_names = [
         name
@@ -277,8 +283,16 @@ def _default_fallback_tools() -> list:
     ]
 
 
-def _effective_agent_tools(agent_id: str, has_shizuku: bool = False) -> list:
-    allowed_tools = resolve_agent_tools(agent_id, has_shizuku=has_shizuku)
+def _effective_agent_tools(
+    agent_id: str,
+    has_shizuku: bool = False,
+    permission_tier: str | None = None,
+) -> list:
+    allowed_tools = resolve_agent_tools(
+        agent_id,
+        has_shizuku=has_shizuku,
+        permission_tier=permission_tier,
+    )
     if allowed_tools:
         return allowed_tools
     if AGENT_REGISTRY.get(agent_id) is None:
@@ -291,7 +305,11 @@ async def _invoke_chatbot_llm(state: AgentState, system_prompt: str | None):
 
     try:
         agent_id = state.get("agent") or "personal assistant"
-        allowed_tools = _effective_agent_tools(agent_id, has_shizuku=state.get("has_shizuku") is True)
+        allowed_tools = _effective_agent_tools(
+            agent_id,
+            has_shizuku=state.get("has_shizuku") is True,
+            permission_tier=state.get("permission_tier"),
+        )
         llm = _get_llm().bind_tools(allowed_tools) if allowed_tools else _get_llm()
         if not system_prompt:
             system_prompt = await build_system_prompt(state)
@@ -444,16 +462,36 @@ def get_tool_node():
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
         has_shizuku = state.get("has_shizuku") is True
+        permission_tier = state.get("permission_tier")
         agent_config = AGENT_REGISTRY.get(agent_id)
         bound_names = set(agent_config.tool_names) if agent_config else set()
         allowed_names = {
-            tool.name for tool in _effective_agent_tools(agent_id, has_shizuku=has_shizuku)
+            tool.name
+            for tool in _effective_agent_tools(
+                agent_id,
+                has_shizuku=has_shizuku,
+                permission_tier=permission_tier,
+            )
         }
         if name in allowed_names:
             return None
         if name not in bound_names:
             code = "AGENT_NOT_AUTHORIZED"
             message = f"Agent '{agent_id}' is not authorized to invoke '{name}'."
+        elif is_shizuku and has_shizuku and permission_tier is not None:
+            from plugins.service import filter_tools_by_permission_tier
+
+            if not filter_tools_by_permission_tier([name], permission_tier):
+                code = "PERMISSION_TIER_REQUIRED"
+                message = (
+                    f"Tool '{name}' exceeds active permission_tier='{permission_tier}'."
+                )
+            else:
+                code = "CAPABILITY_REQUIRED"
+                message = (
+                    f"Shizuku capability is required before invoking '{name}'. "
+                    "Complete Shizuku setup in Settings -> Shizuku Setup."
+                )
         elif is_shizuku:
             code = "CAPABILITY_REQUIRED"
             message = (
