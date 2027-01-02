@@ -221,8 +221,15 @@ def test_overlay_persists_and_drives_graph_tool_resolution(api_client, fixture_m
 
     # ToolNode blocks deselected tool even if LLM attempts to call it
     from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
 
-    tool_node = graph.get_tools_node()
+    from agent.state import AgentState
+
+    graph_builder = StateGraph(AgentState)
+    graph_builder.add_node("tools", graph.get_tool_node())
+    graph_builder.set_entry_point("tools")
+    graph_builder.set_finish_point("tools")
+    tool_graph = graph_builder.compile()
     state_payload = {
         "messages": [
             AIMessage(
@@ -234,9 +241,9 @@ def test_overlay_persists_and_drives_graph_tool_resolution(api_client, fixture_m
         ],
         "agent": "configurable_tester",
     }
-    out = tool_node.invoke(state_payload)
+    out = tool_graph.invoke(state_payload)
     assert out["messages"]
-    payload = json.loads(out["messages"][0].content)
+    payload = json.loads(out["messages"][-1].content)
     assert payload["code"] == "AGENT_NOT_AUTHORIZED"
     assert payload["tool"] == "web_search"
 
