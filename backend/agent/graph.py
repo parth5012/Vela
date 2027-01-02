@@ -231,8 +231,8 @@ def _filter_gworkspace_tools(allowed_tool_names: list[str], scopes_map: dict[str
 def _load_persona_tool_constraints(
     agent_id: str,
     user_id: str = "owner",
-) -> tuple[list[str] | None, list[str] | None, list[str] | None]:
-    """Return (overlay_selected, plugin_allowed, plugin_default) for an agent, safely."""
+) -> tuple[list[str] | None, list[str] | None, list[str] | None, bool]:
+    """Return (overlay_selected, plugin_allowed, plugin_default, lookup_failed) for an agent."""
     try:
         from db.session import get_db_session
         from plugins.service import (
@@ -244,15 +244,26 @@ def _load_persona_tool_constraints(
             overlay = get_persona_tool_overlay(session, agent_id, user_id=user_id)
             overlay_selected = list(overlay.selected_tools or []) if overlay is not None else None
             manifest_meta = resolve_installed_persona_manifest_tools(session, agent_id)
-            if manifest_meta["has_explicit_ceiling"]:
-                return (
-                    overlay_selected,
-                    list(manifest_meta["allowed_tools"]),
-                    list(manifest_meta["default_tools"]),
-                )
-            return overlay_selected, None, None
-    except Exception:  # noqa: BLE001
-        return None, None, None
+            plugin_allowed = (
+                list(manifest_meta["allowed_tools"])
+                if manifest_meta["has_explicit_ceiling"]
+                else None
+            )
+            plugin_default = (
+                list(manifest_meta["default_tools"])
+                if manifest_meta["has_explicit_ceiling"]
+                or manifest_meta.get("has_explicit_defaults")
+                else None
+            )
+            return overlay_selected, plugin_allowed, plugin_default, False
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Failed to load persona tool constraints",
+            agent_id=agent_id,
+            user_id=user_id,
+            error=str(exc),
+        )
+        return None, None, None, True
 
 
 def resolve_agent_tools(
@@ -278,10 +289,14 @@ def resolve_agent_tools(
         except Exception:  # noqa: BLE001
             allowed_tool_names.append("device_screenshot")
 
-    overlay_selected, plugin_allowed, plugin_default = _load_persona_tool_constraints(
-        agent_id,
-        user_id=user_id,
+    overlay_selected, plugin_allowed, plugin_default, lookup_failed = (
+        _load_persona_tool_constraints(
+            agent_id,
+            user_id=user_id,
+        )
     )
+    if lookup_failed:
+        return []
     if plugin_allowed is not None:
         ceiling_set = set(plugin_allowed)
         allowed_tool_names = list(dict.fromkeys([*allowed_tool_names, *plugin_allowed]))
@@ -507,10 +522,25 @@ def get_tool_node():
         state = request.state if isinstance(request.state, dict) else {}
         agent_id = state.get("agent") or "personal assistant"
         user_id = state.get("user_id") or "owner"
-        overlay_selected, _plugin_allowed, _plugin_default = _load_persona_tool_constraints(
-            agent_id,
-            user_id=user_id,
+        overlay_selected, _plugin_allowed, _plugin_default, lookup_failed = (
+            _load_persona_tool_constraints(
+                agent_id,
+                user_id=user_id,
+            )
         )
+        if lookup_failed:
+            return ToolMessage(
+                content=json.dumps(
+                    {
+                        "status": "error",
+                        "code": "AGENT_NOT_AUTHORIZED",
+                        "tool": name,
+                        "message": f"Tool authorization state for '{agent_id}' could not be verified.",
+                    }
+                ),
+                tool_call_id=call.get("id", ""),
+                name=name,
+            )
         if not is_gworkspace and not is_shizuku and overlay_selected is None:
             return None
         has_shizuku = state.get("has_shizuku") is True

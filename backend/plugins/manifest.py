@@ -55,8 +55,9 @@ class AgentManifestEntry(BaseModel):
 
     @model_validator(mode="after")
     def _validate_default_tools_subset(self) -> AgentManifestEntry:
-        if self.allowed_tools and self.default_tools:
-            allowed_set = set(self.allowed_tools)
+        ceiling = self.allowed_tools or self.tool_names
+        if ceiling and self.default_tools:
+            allowed_set = set(ceiling)
             extra = [name for name in self.default_tools if name not in allowed_set]
             if extra:
                 msg = (

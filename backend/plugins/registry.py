@@ -251,8 +251,9 @@ def _validate_agent_tools(agent: AgentManifestEntry, allowed_tools: frozenset[st
     if not agent.tool_names and not agent.allowed_tools:
         msg = f"Plugin agent '{agent.id}' must declare at least one allowed tool"
         raise ValueError(msg)
-    if agent.allowed_tools and agent.default_tools:
-        allowed_set = set(agent.allowed_tools)
+    ceiling = agent.allowed_tools or agent.tool_names
+    if ceiling and agent.default_tools:
+        allowed_set = set(ceiling)
         extra = [name for name in agent.default_tools if name not in allowed_set]
         if extra:
             msg = (

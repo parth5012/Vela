@@ -27,6 +27,7 @@ from db.models import (
     SystemPromptFragment,
     SystemSetting,
     ToolInvocation,
+    UserPersonaTools,
     WebViewAutomationSession,
     WebViewAutomationStep,
 )
@@ -90,6 +91,7 @@ def _do_reset(session: Session) -> None:
         PluginVersion,
         Plugin,
         PluginStarter,
+        UserPersonaTools,
     ]
     for model in tables_to_clear:
         with suppress(Exception):
