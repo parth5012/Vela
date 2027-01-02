@@ -82,7 +82,7 @@ test.describe('Tasks run flow: execution state, progress/result, failure/empty h
     await page.getByLabel(`Open details for ${title}`).click();
     await expect(page.getByText('Execution Run History')).toBeVisible();
     await expect(page.getByText('OUTPUT LOG')).toBeVisible();
-    await expect(page.getByText(output)).toBeVisible();
+    await expect(page.getByText(output).first()).toBeVisible();
     await expect(page.getByText('SUCCESS').first()).toBeVisible();
     await page.getByText('Close Details').click();
   });
@@ -134,7 +134,7 @@ test.describe('Tasks run flow: execution state, progress/result, failure/empty h
     await page.getByLabel(`Open details for ${title}`).click();
     await expect(page.getByText('Execution Run History')).toBeVisible();
     await expect(page.getByText('FAILURE REASON')).toBeVisible();
-    await expect(page.getByText(failure)).toBeVisible();
+    await expect(page.getByText(failure).first()).toBeVisible();
     await expect(page.getByText('FAILED').first()).toBeVisible();
     await page.getByText('Close Details').click();
 
