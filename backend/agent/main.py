@@ -2656,6 +2656,18 @@ def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
     return None
 
 
+def _unauthorized_tool_response(payload: ToolInvokePayload, message: str) -> dict:
+    return {
+        "request_id": payload.request_id,
+        "tool_name": payload.tool_name,
+        "status": "error",
+        "error": {
+            "code": "AGENT_NOT_AUTHORIZED",
+            "message": message,
+        },
+    }
+
+
 def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional[dict]:
     from plugins.service import (
         get_persona_tool_overlay,
@@ -2667,18 +2679,10 @@ def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional
             conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
             conv_agent = conv.agent if conv else None
             if conv_agent is not None and payload.agent_id is not None and conv_agent != payload.agent_id:
-                return {
-                    "request_id": payload.request_id,
-                    "tool_name": payload.tool_name,
-                    "status": "error",
-                    "error": {
-                        "code": "AGENT_NOT_AUTHORIZED",
-                        "message": (
-                            f"Agent '{payload.agent_id}' does not match conversation agent "
-                            f"'{conv_agent}'."
-                        ),
-                    },
-                }
+                return _unauthorized_tool_response(
+                    payload,
+                    f"Agent '{payload.agent_id}' does not match conversation agent '{conv_agent}'.",
+                )
             calling_agent = conv_agent if conv_agent is not None else payload.agent_id
             if not calling_agent:
                 return None
@@ -2691,69 +2695,34 @@ def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional
                 fallback_tool_names=fallback,
             )
             allowed_set = set(manifest_meta["allowed_tools"])
+            unauthorized_msg = (
+                f"Agent '{calling_agent}' is not authorized to invoke '{payload.tool_name}'."
+            )
             if calling_agent == "device_agent" and payload.tool_name == "device_screenshot":
                 from agent.graph import device_screenshot_allowed_for_model
 
                 if not device_screenshot_allowed_for_model():
-                    return {
-                        "request_id": payload.request_id,
-                        "tool_name": payload.tool_name,
-                        "status": "error",
-                        "error": {
-                            "code": "AGENT_NOT_AUTHORIZED",
-                            "message": (
-                                f"Agent '{calling_agent}' is not authorized "
-                                f"to invoke '{payload.tool_name}'."
-                            ),
-                        },
-                    }
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
                 if not manifest_meta["has_explicit_ceiling"]:
                     return None
             if overlay is not None:
                 effective_set = set(overlay.selected_tools or []) & allowed_set
                 if payload.tool_name not in effective_set:
-                    return {
-                        "request_id": payload.request_id,
-                        "tool_name": payload.tool_name,
-                        "status": "error",
-                        "error": {
-                            "code": "AGENT_NOT_AUTHORIZED",
-                            "message": (
-                                f"Agent '{calling_agent}' is not authorized "
-                                f"to invoke '{payload.tool_name}'."
-                            ),
-                        },
-                    }
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
             elif allowed_set or manifest_meta["has_explicit_ceiling"] or manifest_meta.get("has_explicit_defaults"):
                 effective_set = set(manifest_meta["default_tools"]) & allowed_set
                 if payload.tool_name not in effective_set:
-                    return {
-                        "request_id": payload.request_id,
-                        "tool_name": payload.tool_name,
-                        "status": "error",
-                        "error": {
-                            "code": "AGENT_NOT_AUTHORIZED",
-                            "message": (
-                                f"Agent '{calling_agent}' is not authorized "
-                                f"to invoke '{payload.tool_name}'."
-                            ),
-                        },
-                    }
+                    return _unauthorized_tool_response(payload, unauthorized_msg)
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "Failed to verify persona tool overlay authorization",
             tool_name=payload.tool_name,
             error=str(exc),
         )
-        return {
-            "request_id": payload.request_id,
-            "tool_name": payload.tool_name,
-            "status": "error",
-            "error": {
-                "code": "AGENT_NOT_AUTHORIZED",
-                "message": "Tool authorization state could not be verified.",
-            },
-        }
+        return _unauthorized_tool_response(
+            payload,
+            "Tool authorization state could not be verified.",
+        )
     return None
 
 
