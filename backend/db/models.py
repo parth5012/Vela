@@ -396,3 +396,17 @@ class PluginStarter(Base):
     position = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
+
+
+class UserPersonaTools(Base):
+    """Per-user, per-persona selected tool overlay within plugin allowed_tools."""
+
+    __tablename__ = "user_persona_tools"
+
+    user_id = Column(String(120), primary_key=True, default="owner")
+    persona_id = Column(String(120), primary_key=True)
+    selected_tools = Column(JSON, default=list, nullable=False)
+    disabled_tools = Column(JSON, default=list, nullable=False)
+    plugin_id = Column(String(120), nullable=True)
+    plugin_version = Column(String(64), nullable=True)
+    updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)

@@ -413,7 +413,7 @@ def migrate_plugin_tables(
     try:
         from db.models import Base as models_base
 
-        table_names = ("plugins", "plugin_versions", "installed_plugins")
+        table_names = ("plugins", "plugin_versions", "installed_plugins", "user_persona_tools")
         plugin_tables = [
             models_base.metadata.tables[name]
             for name in table_names
