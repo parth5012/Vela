@@ -106,6 +106,24 @@ export interface PluginPermissionStatus {
   tool_tiers?: Record<string, string>;
 }
 
+export interface PersonaToolGate {
+  reason: string;
+  label: string;
+}
+
+export interface PersonaToolConfig {
+  persona_id: string;
+  user_id: string;
+  allowed_tools: string[];
+  default_tools: string[];
+  selected_tools: string[];
+  disabled_tools: string[];
+  effective_tools: string[];
+  gated_tools: Record<string, PersonaToolGate>;
+  plugin_id?: string | null;
+  plugin_version?: string | null;
+}
+
 export interface CatalogPlugin {
   id: string;
   version: string;
@@ -151,12 +169,15 @@ export interface PluginState {
   installed: InstalledPluginSummary[];
   starterCatalog: StarterManifest[];
   installedStarters: InstalledStarter[];
+  personaTools: Record<string, PersonaToolConfig>;
   source: string | null;
   loading: boolean;
   busyPluginId: string | null;
   busySkillName: string | null;
   error: string | null;
   loadCatalog: (refresh?: boolean) => Promise<void>;
+  loadPersonaTools: (personaId: string) => Promise<PersonaToolConfig | null>;
+  savePersonaTools: (personaId: string, selectedTools: string[]) => Promise<PersonaToolConfig | null>;
   installPlugin: (
     pluginOrManifest: string | StarterManifest,
     versionOrConnection?: string | PluginConnection,
@@ -962,11 +983,106 @@ async function runUpdateInstallConfig(
   }
 }
 
+function normalizePersonaToolConfig(raw: unknown, personaId: string): PersonaToolConfig | null {
+  if (!isObjectRecord(raw)) return null;
+  const toStringList = (val: unknown): string[] =>
+    Array.isArray(val) ? val.filter((item): item is string => typeof item === 'string') : [];
+  const rawGates = isObjectRecord(raw.gated_tools) ? raw.gated_tools : {};
+  const gated_tools: Record<string, PersonaToolGate> = {};
+  for (const [toolName, meta] of Object.entries(rawGates)) {
+    if (isObjectRecord(meta) && typeof meta.reason === 'string' && typeof meta.label === 'string') {
+      gated_tools[toolName] = { reason: meta.reason, label: meta.label };
+    }
+  }
+  return {
+    persona_id: typeof raw.persona_id === 'string' ? raw.persona_id : personaId,
+    user_id: typeof raw.user_id === 'string' ? raw.user_id : 'owner',
+    allowed_tools: toStringList(raw.allowed_tools),
+    default_tools: toStringList(raw.default_tools),
+    selected_tools: toStringList(raw.selected_tools),
+    disabled_tools: toStringList(raw.disabled_tools),
+    effective_tools: toStringList(raw.effective_tools),
+    gated_tools,
+    plugin_id: typeof raw.plugin_id === 'string' ? raw.plugin_id : null,
+    plugin_version: typeof raw.plugin_version === 'string' ? raw.plugin_version : null,
+  };
+}
+
+async function runLoadPersonaTools(
+  set: StoreSet,
+  get: StoreGet,
+  personaId: string
+): Promise<PersonaToolConfig | null> {
+  const creds = getServerCredentials();
+  if (!creds || !personaId) return null;
+  try {
+    const response = await fetchWithTimeout(
+      `${creds.baseUrl}/api/personas/${encodeURIComponent(personaId)}/tools`,
+      {
+        method: 'GET',
+        headers: buildAuthHeaders(creds.apiKey),
+      },
+      PLUGINS_REQUEST_TIMEOUT_MS
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to load persona tools (${response.status})`);
+    }
+    const text = await response.text();
+    const parsed: unknown = text ? JSON.parse(text) : null;
+    const config = normalizePersonaToolConfig(parsed, personaId);
+    if (!config) return null;
+    set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
+    return config;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to load persona tools';
+    set({ error: message });
+    return null;
+  }
+}
+
+async function runSavePersonaTools(
+  set: StoreSet,
+  get: StoreGet,
+  personaId: string,
+  selectedTools: string[]
+): Promise<PersonaToolConfig | null> {
+  const creds = getServerCredentials();
+  if (!creds || !personaId) {
+    set({ error: 'Server connection required to save persona tool selection' });
+    return null;
+  }
+  try {
+    const response = await fetchWithTimeout(
+      `${creds.baseUrl}/api/personas/${encodeURIComponent(personaId)}/tools`,
+      {
+        method: 'PUT',
+        headers: buildAuthHeaders(creds.apiKey),
+        body: JSON.stringify({ selected_tools: selectedTools }),
+      },
+      PLUGINS_REQUEST_TIMEOUT_MS
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to save persona tools (${response.status})`);
+    }
+    const text = await response.text();
+    const parsed: unknown = text ? JSON.parse(text) : null;
+    const config = normalizePersonaToolConfig(parsed, personaId);
+    if (!config) return null;
+    set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
+    return config;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to save persona tools';
+    set({ error: message });
+    return null;
+  }
+}
+
 const INITIAL_RESET_STATE = {
   catalog: [] as CatalogPlugin[],
   installed: [] as InstalledPluginSummary[],
   starterCatalog: [] as StarterManifest[],
   installedStarters: [] as InstalledStarter[],
+  personaTools: {} as Record<string, PersonaToolConfig>,
   source: null as string | null,
   loading: false,
   busyPluginId: null as string | null,
@@ -979,6 +1095,9 @@ export const usePluginStore = create<PluginState>()(
     (set, get) => ({
       ...INITIAL_RESET_STATE,
       loadCatalog: (refresh = false) => runLoadCatalog(set, get, refresh),
+      loadPersonaTools: (personaId) => runLoadPersonaTools(set, get, personaId),
+      savePersonaTools: (personaId, selectedTools) =>
+        runSavePersonaTools(set, get, personaId, selectedTools),
       installPlugin: (pluginOrManifest, versionOrConnection, options) => {
         if (typeof pluginOrManifest === 'string') {
           const version = typeof versionOrConnection === 'string' ? versionOrConnection : undefined;

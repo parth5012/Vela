@@ -11,6 +11,10 @@ export type Agent = {
   compactPromptInstructions?: string;
   model?: string;
   is_preset?: boolean;
+  allowed_tools?: string[];
+  default_tools?: string[];
+  selected_tools?: string[];
+  disabled_tools?: string[];
   created_at?: string;
   updated_at?: string;
 };
@@ -70,6 +74,21 @@ function definedFields(patch: AgentPatch): AgentPatch {
   return out;
 }
 
+/** Normalizes a string array from remote payloads, deduplicating and trimming entries. */
+function normalizeStringArray(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 /** Normalizes one server payload row into a patch, or null when unusable. */
 export function normalizeRemoteAgent(raw: unknown): AgentPatch | null {
   const candidate = raw as Record<string, unknown> | null | undefined;
@@ -87,6 +106,14 @@ export function normalizeRemoteAgent(raw: unknown): AgentPatch | null {
     patch.compactPromptInstructions = candidate.compactPromptInstructions;
   }
   if (typeof candidate.model === 'string') patch.model = candidate.model;
+  const allowedTools = normalizeStringArray(candidate.allowed_tools);
+  if (allowedTools !== undefined) patch.allowed_tools = allowedTools;
+  const defaultTools = normalizeStringArray(candidate.default_tools);
+  if (defaultTools !== undefined) patch.default_tools = defaultTools;
+  const selectedTools = normalizeStringArray(candidate.selected_tools);
+  if (selectedTools !== undefined) patch.selected_tools = selectedTools;
+  const disabledTools = normalizeStringArray(candidate.disabled_tools);
+  if (disabledTools !== undefined) patch.disabled_tools = disabledTools;
   return patch;
 }
 
@@ -99,6 +126,27 @@ function overlayAgent(base: Agent | undefined, patch: AgentPatch): Agent {
   };
   const merged: Agent = { ...seed, ...definedFields(patch) };
   merged.icon = patch.icon || seed.icon || '🤖';
+
+  // Preserve local user tool selection when remote omits selected_tools, and
+  // revalidate against any narrowed allowed_tools ceiling (disabling removed tools).
+  if (patch.selected_tools === undefined && seed.selected_tools !== undefined) {
+    merged.selected_tools = [...seed.selected_tools];
+  }
+  if (patch.allowed_tools !== undefined && merged.selected_tools !== undefined) {
+    const allowedSet = new Set(patch.allowed_tools);
+    const kept = merged.selected_tools.filter((name) => allowedSet.has(name));
+    const removed = merged.selected_tools.filter((name) => !allowedSet.has(name));
+    const priorDisabled = (seed.disabled_tools ?? []).filter((name) => !allowedSet.has(name));
+    merged.selected_tools = kept;
+    if (removed.length > 0 || priorDisabled.length > 0 || patch.disabled_tools !== undefined) {
+      const mergedDisabled = new Set<string>([
+        ...(patch.disabled_tools ?? []),
+        ...priorDisabled,
+        ...removed,
+      ]);
+      merged.disabled_tools = Array.from(mergedDisabled);
+    }
+  }
   return merged;
 }
 
