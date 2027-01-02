@@ -191,15 +191,20 @@ export default function AgentScreen() {
     allowedTools: string[],
     selectedTools: string[],
     gate: PersonaToolGate | null,
-    _serverGates: Record<string, PersonaToolGate>,
-    _hasServerConfig: boolean
+    serverGates: Record<string, PersonaToolGate>,
+    hasServerConfig: boolean
   ) => {
-    const latestSelected =
-      usePluginStore.getState().personaTools[agentId]?.selected_tools ?? selectedTools;
+    const latestConfig = usePluginStore.getState().personaTools[agentId];
+    const latestSelected = latestConfig?.selected_tools ?? selectedTools;
     const isCurrentlySelected = latestSelected.includes(toolName);
     if (gate && !isCurrentlySelected) return;
     const allowedSet = new Set(allowedTools);
-    const currentSelection = latestSelected.filter((name) => allowedSet.has(name));
+    const hasPersistedOverlay = latestConfig?.has_overlay === true;
+    const currentSelection = latestSelected.filter(
+      (name) =>
+        allowedSet.has(name) &&
+        (hasPersistedOverlay || !resolveToolGate(name, serverGates, hasServerConfig))
+    );
     const nextSelected = isCurrentlySelected
       ? currentSelection.filter((name) => name !== toolName)
       : [...currentSelection, toolName];

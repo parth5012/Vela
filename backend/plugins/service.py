@@ -1478,6 +1478,7 @@ def get_persona_tool_config(
         "disabled_tools": disabled_tools,
         "effective_tools": effective_tools,
         "gated_tools": gated_tools,
+        "has_overlay": row is not None,
         "plugin_id": resolved["plugin_id"],
         "plugin_version": resolved["plugin_version"],
     }

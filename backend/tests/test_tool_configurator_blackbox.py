@@ -614,3 +614,142 @@ def test_stale_overlay_cannot_bypass_direct_invoke_ceiling(api_client, fixture_m
     assert resp.status_code == 200
     assert resp.json()["status"] == "error"
     assert resp.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
+
+
+def test_removed_persona_empty_overlay_never_falls_back_to_default_tools(api_client):
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
+
+    from agent.state import AgentState
+    from db.models import UserPersonaTools
+
+    with get_db_session() as session:
+        session.add(
+            UserPersonaTools(
+                user_id="owner",
+                persona_id="removed_persona",
+                selected_tools=[],
+                disabled_tools=["save_user_memory"],
+                plugin_id="deleted-plugin",
+                plugin_version="2.0.0",
+            )
+        )
+
+    assert graph._effective_agent_tools("removed_persona") == []
+
+    builder = StateGraph(AgentState)
+    builder.add_node("tools", graph.get_tool_node())
+    builder.set_entry_point("tools")
+    builder.set_finish_point("tools")
+    tool_graph = builder.compile()
+    out = tool_graph.invoke(
+        {
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "call-removed", "name": "run_python_code", "args": {"code": "1+1"}}
+                    ],
+                )
+            ],
+            "agent": "removed_persona",
+        }
+    )
+    assert json.loads(out["messages"][-1].content)["code"] == "AGENT_NOT_AUTHORIZED"
+
+
+def test_bundled_persona_invoke_and_vision_screenshot_preserved(api_client):
+    from types import SimpleNamespace
+
+    from db.models import Conversation
+    from utils.ulid import generate_ulid
+
+    with get_db_session() as session:
+        session.add(Conversation(id="conv-checkin", agent="check-in", title="Check-in"))
+
+    denied = api_client.post(
+        "/api/tools/invoke",
+        headers=AUTH_HEADERS,
+        json={
+            "conversation_id": "conv-checkin",
+            "agent_id": "check-in",
+            "tool_name": "run_python_code",
+            "arguments": {},
+            "request_id": generate_ulid(),
+        },
+    )
+    assert denied.status_code == 200
+    assert denied.json()["status"] == "error"
+    assert denied.json()["error"]["code"] == "AGENT_NOT_AUTHORIZED"
+
+    put_resp = api_client.put(
+        "/api/personas/device_agent/tools",
+        headers=AUTH_HEADERS,
+        json={"selected_tools": ["device_screen_read"], "has_shizuku": False},
+    )
+    assert put_resp.status_code == 200
+    assert put_resp.json()["has_overlay"] is True
+
+    fake_vision = SimpleNamespace(model="gpt-4o")
+    with patch.object(graph, "_get_llm", return_value=fake_vision):
+        names = [t.name for t in graph.resolve_agent_tools("device_agent", has_shizuku=False)]
+    assert "device_screen_read" in names
+    assert "device_screenshot" in names
+
+
+def test_tool_node_returns_agent_not_authorized_when_default_excludes_shizuku_tool(api_client):
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import StateGraph
+
+    from agent.state import AgentState
+
+    manifest = {
+        "id": "vela-device-default-narrow",
+        "version": "1.0.0",
+        "name": "Narrow Device Default",
+        "description": "Excludes device_app_install from default_tools.",
+        "author": "Vela",
+        "capabilities": ["personas", "tools"],
+        "permissions": [],
+        "minAppVersion": "1.0.0",
+        "agents": [
+            {
+                "id": "device_agent",
+                "name": "Device Agent",
+                "description": "Device agent.",
+                "icon": "📱",
+                "system_prompt": "Device agent.",
+                "tool_names": ["device_screen_read"],
+                "allowed_tools": ["device_screen_read", "device_app_install"],
+                "default_tools": ["device_screen_read"],
+            }
+        ],
+    }
+    _seed_plugin_version(manifest)
+    api_client.post(
+        "/api/plugins/installed",
+        headers=AUTH_HEADERS,
+        json={"plugin_id": manifest["id"], "version": "1.0.0"},
+    )
+
+    builder = StateGraph(AgentState)
+    builder.add_node("tools", graph.get_tool_node())
+    builder.set_entry_point("tools")
+    builder.set_finish_point("tools")
+    tool_graph = builder.compile()
+    out = tool_graph.invoke(
+        {
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "call-shz", "name": "device_app_install", "args": {}}
+                    ],
+                )
+            ],
+            "agent": "device_agent",
+            "has_shizuku": True,
+            "permission_tier": "high",
+        }
+    )
+    assert json.loads(out["messages"][-1].content)["code"] == "AGENT_NOT_AUTHORIZED"

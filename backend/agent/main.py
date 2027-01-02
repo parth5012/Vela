@@ -2691,6 +2691,12 @@ def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional
                 fallback_tool_names=fallback,
             )
             allowed_set = set(manifest_meta["allowed_tools"])
+            if (
+                calling_agent == "device_agent"
+                and payload.tool_name == "device_screenshot"
+                and (not manifest_meta["has_explicit_ceiling"] or "device_screenshot" in allowed_set)
+            ):
+                return None
             if overlay is not None:
                 effective_set = set(overlay.selected_tools or []) & allowed_set
                 if payload.tool_name not in effective_set:
@@ -2706,7 +2712,7 @@ def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional
                             ),
                         },
                     }
-            elif manifest_meta["has_explicit_ceiling"] or manifest_meta.get("has_explicit_defaults"):
+            elif allowed_set or manifest_meta["has_explicit_ceiling"] or manifest_meta.get("has_explicit_defaults"):
                 effective_set = set(manifest_meta["default_tools"]) & allowed_set
                 if payload.tool_name not in effective_set:
                     return {

@@ -420,4 +420,40 @@ describe('PLG-09 persona tool configurator contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/plugins/vela-device-agent/permission-status'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('permission_tier=medium'))).toBe(true);
   });
+
+  it('rolls back consecutive failed rapid saves to the last server-confirmed selection', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: false,
+      status: 500,
+      text: async () => 'server error',
+    })) as any;
+
+    usePluginStore.setState({
+      personaTools: {
+        configurable_tester: {
+          persona_id: 'configurable_tester',
+          user_id: 'owner',
+          allowed_tools: ['save_user_memory', 'web_search'],
+          default_tools: ['save_user_memory', 'web_search'],
+          selected_tools: ['save_user_memory', 'web_search'],
+          disabled_tools: [],
+          effective_tools: ['save_user_memory', 'web_search'],
+          gated_tools: {},
+          has_overlay: true,
+        },
+      },
+    });
+
+    const save1 = usePluginStore
+      .getState()
+      .savePersonaTools('configurable_tester', ['save_user_memory']);
+    const save2 = usePluginStore.getState().savePersonaTools('configurable_tester', []);
+    await Promise.all([save1, save2]);
+
+    expect(usePluginStore.getState().personaTools.configurable_tester.selected_tools).toEqual([
+      'save_user_memory',
+      'web_search',
+    ]);
+    expect(usePluginStore.getState().error).toBeTruthy();
+  });
 });
