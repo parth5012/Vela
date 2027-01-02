@@ -5,10 +5,11 @@
  */
 import { test, expect } from '@playwright/test';
 import {
-  waitForControlHook,
-  resetWorld,
+  appUrl,
+  configState,
   goTo,
-  settingsState,
+  resetWorld,
+  waitForControlHook,
 } from '../e2e';
 
 test.describe('Device Agent Permissions & Safety Tiers', () => {
@@ -17,7 +18,7 @@ test.describe('Device Agent Permissions & Safety Tiers', () => {
   });
 
   test('renders device agent permissions screen and action risk categories', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings/device-agent');
@@ -34,19 +35,18 @@ test.describe('Device Agent Permissions & Safety Tiers', () => {
   });
 
   test('toggles action permission tier and updates config store', async ({ page }) => {
-    await page.goto('/?e2e_seed=chat');
+    await page.goto(appUrl('chat'));
     await waitForControlHook(page);
 
     await goTo(page, '/settings/device-agent');
 
-    // Find the Read Screen Content card
-    await expect(page.getByText('Read Screen Content').first()).toBeVisible();
+    // Scope to the Read Screen Content card (default: auto) so we click a specific pill.
+    await expect(page.getByText('Read Screen Content', { exact: true })).toBeVisible();
+    const card = page.getByText('Read Screen Content', { exact: true }).locator('xpath=..');
+    await card.getByText('Ask', { exact: true }).click();
 
-    // Click 'Ask' pill
-    const askPill = page.getByRole('button', { name: 'Ask', exact: true }).or(page.getByText('Ask', { exact: true })).first();
-    await askPill.click();
-
-    const state = await settingsState(page);
-    expect(state.deviceAgentPermissions).toBeDefined();
+    await expect
+      .poll(async () => (await configState(page)).deviceAgentPermissions?.screen_read ?? null)
+      .toBe('confirm');
   });
 });
