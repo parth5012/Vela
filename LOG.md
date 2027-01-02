@@ -362,3 +362,19 @@ Each entry:
   - `client/jest`: 8/8 targeted plugin/toolRegistry suites (47/47 tests) passed. Full run: 241/244 suites passed (2666/2671 tests); same 3 pre-existing failures on `origin/main` (`permissionGate.test.ts`, `standaloneSync.test.ts`, `parse-memoization.test.tsx`).
   - Playwright E2E: `client/e2e/ui/specs/plugins.spec.ts` 5/5 passed (50.9s) against real FastAPI backend + Expo web client.
   - `ocr review`: timed out after 90s on local `freellmapi` (`openai/gpt-oss-20b`) during PLG-06-02; manual self-review completed across all tickets (extracted `_validate_env_requirements()`, added mtime-keyed `lru_cache`).
+
+## 2027-01-02 — Wayfinder Map #777: Persona Tool Configurator (PLG-09: #778–#782)
+- Status: `Review` (Single-PR mode on `t3/wf-777-persona-tools`, NOT merged).
+- Commits:
+  - PLG-09-01 (`#778`, `4a2252c2`): Blackbox contract tests (`backend/tests/fixtures/persona_tool_configurator_manifest.json`, `backend/tests/test_tool_configurator_blackbox.py`, `client/__tests__/pluginToolConfigurator.test.ts`). Intentional RED verified (backend 9/10 failed before tightening 404 detail check; client Jest 3/4 failed).
+  - PLG-09-02 (`#779`, `6428eab3`): `allowed_tools[]`/`default_tools[]` on `AgentManifestEntry` (empty fields omitted via wrap serializer), allowlist/excluded/subset validation in `backend/plugins/registry.py`, `UserPersonaTools` model (`user_persona_tools`) in `backend/db/models.py`, registered in `SQLITE_SAFE_TABLES` and `migrate_plugin_tables`, plus missing imports fixed in `backend/scripts/migrate.py`.
+  - PLG-09-03 (`#780`, `44da6e18`): `evaluate_persona_tool_gates`, `resolve_installed_persona_manifest_tools`, `get_persona_tool_config`, `save_persona_tool_overlay`, and `revalidate_persona_tool_overlays` in `backend/plugins/service.py` (hooked into `install_plugin` on upgrade); `GET/PUT /api/personas/{persona_id}/tools` behind `verify_api_key` and `allowed_tools`/`default_tools` on `GET /chat/personas` in `backend/agent/main.py`; runtime overlay enforcement in `backend/agent/graph.py` (`resolve_agent_tools` + `ToolNode` wrapper).
+  - PLG-09-04 (`#781`, `60abd353`): `allowed_tools`/`default_tools`/`selected_tools`/`disabled_tools` on `Agent` and `mergeRemoteAgents` preservation/revalidation in `client/utils/agents.ts`; `loadPersonaTools`/`savePersonaTools` in `client/store/usePluginStore.ts`; per-persona tool toggles, status/capability badges, and lock state in `client/app/settings/agent.tsx`.
+  - PLG-09-05 (`#782`): Playwright E2E spec in `client/e2e/ui/specs/agent-config.spec.ts`, removed 3 new comments flagged by `no_comments`/`vela/no-comments`, fixed `resolveToolGate` in `client/app/settings/agent.tsx` to respect server-mode un-gated status once `toolConfig` is loaded, updated `COVERAGE.md`, `DECISIONS.md`, `LEARNINGS.md`, `FACTORY_LEDGER.md`, `LOG.md`.
+- Verification:
+  - `backend/pytest` (full suite): 920/921 passed (82.96% cov vs 60% floor); only pre-existing `test_no_comments.py` baseline drift failed (removed the 1 new comment we added in `agent/graph.py`).
+  - `backend/scripts-tests`: ok (1.0s). `backend/ruff` (diff-scoped): ok (0.2s). `corpus`: ok (5.4s). `bugs`: ok (0.0s).
+  - `client/jest`: 3/3 targeted suites (24/24 tests) passed. `client/arch`: ok (0 violations, 371 modules, 1588 deps). `client/design`: ok (0 errors, 224 pre-existing warnings). `client/tsc`: ok. `e2e:coverage`: ok (20/20 specs).
+  - `client/eslint` (touched files): 0 new errors (only pre-existing `vela/no-comments` in `client/utils/agents.ts`).
+  - Playwright E2E: `client/e2e/ui/specs/agent-config.spec.ts` 3/3 passed (54.9s) against real FastAPI backend + Expo web client.
+  - `ocr review`: timed out after 180s on local `freellmapi`; manual self-review completed (fixed server-mode gate override in `agent.tsx`, stripped new comments).

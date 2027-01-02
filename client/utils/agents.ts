@@ -74,7 +74,6 @@ function definedFields(patch: AgentPatch): AgentPatch {
   return out;
 }
 
-/** Normalizes a string array from remote payloads, deduplicating and trimming entries. */
 function normalizeStringArray(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const seen = new Set<string>();
@@ -127,8 +126,6 @@ function overlayAgent(base: Agent | undefined, patch: AgentPatch): Agent {
   const merged: Agent = { ...seed, ...definedFields(patch) };
   merged.icon = patch.icon || seed.icon || '🤖';
 
-  // Preserve local user tool selection when remote omits selected_tools, and
-  // revalidate against any narrowed allowed_tools ceiling (disabling removed tools).
   if (patch.selected_tools === undefined && seed.selected_tools !== undefined) {
     merged.selected_tools = [...seed.selected_tools];
   }

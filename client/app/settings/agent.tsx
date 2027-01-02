@@ -163,13 +163,17 @@ export default function AgentScreen() {
 
   const resolveToolGate = (
     toolName: string,
-    serverGates: Record<string, PersonaToolGate>
+    serverGates: Record<string, PersonaToolGate>,
+    hasServerConfig: boolean
   ): PersonaToolGate | null => {
     if (serverGates[toolName]) return serverGates[toolName];
     const def = getTool(toolName);
     if (!def) return null;
     if (def.standaloneReady === false) {
       return { reason: 'excluded', label: 'Server' };
+    }
+    if (hasServerConfig && connectionMode === 'server') {
+      return null;
     }
     if (def.needsShizuku) {
       return { reason: 'shizuku_required', label: 'Shizuku' };
@@ -331,7 +335,7 @@ export default function AgentScreen() {
                       <View style={{ gap: 6 }}>
                         <Label>Tools</Label>
                         {allowedTools.map((toolName) => {
-                          const gate = resolveToolGate(toolName, serverGates);
+                          const gate = resolveToolGate(toolName, serverGates, Boolean(toolConfig));
                           const isDefault = defaultTools.includes(toolName);
                           const isEnabled = !gate && selectedTools.includes(toolName);
                           return (
