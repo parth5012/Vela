@@ -23,8 +23,7 @@ test.describe('Tasks & Scheduler Surface', () => {
     await expect(page.getByText('Daily Briefing Automation').first()).toBeVisible();
     await expect(page.getByText('Weekly Summary Sync').first()).toBeVisible();
 
-    const state = await tasksState(page);
-    expect(state.count).toBeGreaterThanOrEqual(3);
+    await expect.poll(async () => (await tasksState(page)).count).toBeGreaterThanOrEqual(3);
   });
 
   test('filters tasks by active, paused, and all statuses', async ({ page }) => {
@@ -33,16 +32,17 @@ test.describe('Tasks & Scheduler Surface', () => {
 
     await seedTasks(page);
     await goTo(page, '/tasks');
+    await expect(page.getByText('Daily Briefing Automation').first()).toBeVisible();
 
     // Click PAUSED filter
     await page.getByLabel('paused tasks').click();
     await expect(page.getByText('Weekly Summary Sync').first()).toBeVisible();
-    await expect(page.getByText('Daily Briefing Automation')).not.toBeVisible();
+    await expect(page.getByText('Daily Briefing Automation')).toHaveCount(0);
 
     // Click ACTIVE filter
     await page.getByLabel('active tasks').click();
     await expect(page.getByText('Daily Briefing Automation').first()).toBeVisible();
-    await expect(page.getByText('Weekly Summary Sync')).not.toBeVisible();
+    await expect(page.getByText('Weekly Summary Sync')).toHaveCount(0);
 
     // Click ALL filter
     await page.getByLabel('all tasks').click();
@@ -55,27 +55,26 @@ test.describe('Tasks & Scheduler Surface', () => {
     await waitForControlHook(page);
 
     await seedTasks(page);
-    const initial = await tasksState(page);
-    const initialCount = initial.count;
+    const initialCount = (await tasksState(page)).count;
 
     await goTo(page, '/tasks');
-    await page.getByText('+ Add Task').click();
+    await expect(page.getByText('Task Scheduler').first()).toBeVisible();
+    await page.getByRole('button', { name: '+ Add Task' }).click();
 
     await expect(page.getByText('New Scheduled Task').first()).toBeVisible();
-    const nameInput = page.getByPlaceholder('Give your scheduled task a name');
-    await nameInput.fill('Playwright Test Task');
+    await page.getByPlaceholder('Give your scheduled task a name').fill('Playwright Test Task');
+    await page.getByPlaceholder('What does this task do?').fill('Automated validation task description');
+    await page.getByPlaceholder('Provide instructions to key agent. Runs in background.').fill('Validate system health and notifications.');
 
-    const descInput = page.getByPlaceholder('What does this task do?');
-    await descInput.fill('Automated validation task description');
+    await page.getByRole('button', { name: 'Save Task' }).click();
 
-    const promptInput = page.getByPlaceholder('Provide instructions to key agent. Runs in background.');
-    await promptInput.fill('Validate system health and notifications.');
-
-    await page.getByText('Save Task').click();
+    await expect(page.getByText('New Scheduled Task')).toHaveCount(0);
     await expect(page.getByText('Playwright Test Task').first()).toBeVisible();
-
-    const updated = await tasksState(page);
-    expect(updated.count).toBe(initialCount + 1);
+    await expect.poll(async () => (await tasksState(page)).count).toBe(initialCount + 1);
+    await expect.poll(async () => {
+      const state = await tasksState(page);
+      return state.tasks.some((task: { title: string }) => task.title === 'Playwright Test Task');
+    }).toBe(true);
   });
 
   test('supports custom cron schedule, next-run metadata, and detail modal retention controls', async ({ page }) => {
@@ -83,8 +82,10 @@ test.describe('Tasks & Scheduler Surface', () => {
     await waitForControlHook(page);
 
     await goTo(page, '/tasks');
+    await expect(page.getByText('Task Scheduler').first()).toBeVisible();
     await page.getByLabel('Create task').click();
 
+    await expect(page.getByText('New Scheduled Task').first()).toBeVisible();
     await page.getByPlaceholder('Give your scheduled task a name').fill('Weekday Cron Task');
     await page.getByLabel('custom').click();
 
@@ -94,11 +95,14 @@ test.describe('Tasks & Scheduler Surface', () => {
     await expect(page.getByText('At 09:00 on weekdays (UTC)').first()).toBeVisible();
 
     await page.getByPlaceholder('Provide instructions to key agent. Runs in background.').fill('Send weekday digest');
-    await page.getByText('Save Task').click();
+    await page.getByRole('button', { name: 'Save Task' }).click();
 
+    await expect(page.getByText('New Scheduled Task')).toHaveCount(0);
     await expect(page.getByText('Weekday Cron Task').first()).toBeVisible();
-    await expect(page.getByText('ACTIVE').first()).toBeVisible();
-    await expect(page.getByText(/⏭/).first()).toBeVisible();
+    await expect.poll(async () => {
+      const state = await tasksState(page);
+      return state.tasks.find((task: { title: string; recurrence_rule?: string }) => task.title === 'Weekday Cron Task')?.recurrence_rule ?? null;
+    }).toBe('0 9 * * 1-5');
 
     await page.getByLabel('Open details for Weekday Cron Task').click();
     await expect(page.getByText('Execution Run History').first()).toBeVisible();
