@@ -88,25 +88,26 @@ test.describe('Agent Configuration Surface', () => {
     await expect(toggle).toBeVisible();
     await expect(toggle).toContainText('On');
 
-    await toggle.click();
-    await expect(toggle).toContainText('Off');
+    try {
+      await toggle.click();
+      await expect(toggle).toContainText('Off');
 
-    const updatedRes = await request.get(`${BACKEND_URL}/api/personas/coder/tools`, {
-      headers: authHeaders,
-    });
-    expect(updatedRes.ok()).toBe(true);
-    const updatedBody = (await updatedRes.json()) as {
-      selected_tools: string[];
-      effective_tools: string[];
-    };
-    expect(updatedBody.selected_tools).not.toContain('run_python_code');
-    expect(updatedBody.effective_tools).not.toContain('run_python_code');
-
-    // Restore original tools to avoid leaking overlay state across specs.
-    const restoreRes = await request.put(`${BACKEND_URL}/api/personas/coder/tools`, {
-      headers: authHeaders,
-      data: { selected_tools: initialBody.allowed_tools },
-    });
-    expect(restoreRes.ok()).toBe(true);
+      const updatedRes = await request.get(`${BACKEND_URL}/api/personas/coder/tools`, {
+        headers: authHeaders,
+      });
+      expect(updatedRes.ok()).toBe(true);
+      const updatedBody = (await updatedRes.json()) as {
+        selected_tools: string[];
+        effective_tools: string[];
+      };
+      expect(updatedBody.selected_tools).not.toContain('run_python_code');
+      expect(updatedBody.effective_tools).not.toContain('run_python_code');
+    } finally {
+      const restoreRes = await request.put(`${BACKEND_URL}/api/personas/coder/tools`, {
+        headers: authHeaders,
+        data: { selected_tools: initialBody.selected_tools },
+      });
+      expect(restoreRes.ok()).toBe(true);
+    }
   });
 });

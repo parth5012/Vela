@@ -1386,7 +1386,8 @@ def resolve_installed_persona_manifest_tools(
             name for name in _dedupe_tool_names(allowed_source) if name not in EXCLUDED_PLUGIN_TOOLS
         ]
         allowed_set = set(allowed_tools)
-        if isinstance(raw_defaults, list) and len(raw_defaults) > 0:
+        has_explicit_defaults = isinstance(raw_defaults, list) and len(raw_defaults) > 0
+        if has_explicit_defaults:
             default_tools = [
                 name for name in _dedupe_tool_names(raw_defaults) if name in allowed_set
             ]
@@ -1402,6 +1403,7 @@ def resolve_installed_persona_manifest_tools(
             "plugin_id": matched_plugin_id,
             "plugin_version": matched_version,
             "has_explicit_ceiling": has_explicit_ceiling,
+            "has_explicit_defaults": has_explicit_defaults,
         }
 
     fallback = [
@@ -1413,6 +1415,7 @@ def resolve_installed_persona_manifest_tools(
         "plugin_id": None,
         "plugin_version": None,
         "has_explicit_ceiling": False,
+        "has_explicit_defaults": False,
     }
 
 
@@ -1566,6 +1569,9 @@ def revalidate_persona_tool_overlays(
     summaries: list[dict[str, Any]] = []
     now = utcnow_naive()
     for entry in entries:
+        effective = resolve_installed_persona_manifest_tools(session, entry.id)
+        if effective["plugin_id"] is not None and effective["plugin_id"] != plugin_id:
+            continue
         ceiling_source = entry.allowed_tools if entry.allowed_tools else entry.tool_names
         allowed_set = {
             name for name in _dedupe_tool_names(ceiling_source) if name not in EXCLUDED_PLUGIN_TOOLS

@@ -1008,6 +1008,19 @@ function normalizePersonaToolConfig(raw: unknown, personaId: string): PersonaToo
   };
 }
 
+const personaToolsRequestSeq = new Map<string, number>();
+
+function nextPersonaToolsSeq(personaId: string): number {
+  const next = (personaToolsRequestSeq.get(personaId) ?? 0) + 1;
+  personaToolsRequestSeq.set(personaId, next);
+  return next;
+}
+
+function getActiveDevicePermissionTier(get: StoreGet): string | null {
+  const entry = get().catalog.find((item) => item.id === 'vela-device-agent');
+  return entry?.permission_status?.permission_tier ?? entry?.permission_tier ?? null;
+}
+
 async function runLoadPersonaTools(
   set: StoreSet,
   get: StoreGet,
@@ -1015,9 +1028,16 @@ async function runLoadPersonaTools(
 ): Promise<PersonaToolConfig | null> {
   const creds = getServerCredentials();
   if (!creds || !personaId) return null;
+  const seq = nextPersonaToolsSeq(personaId);
   try {
+    const hasShizuku = await readHasShizuku();
+    const permissionTier = getActiveDevicePermissionTier(get);
+    const params = new URLSearchParams({ has_shizuku: String(hasShizuku) });
+    if (permissionTier) {
+      params.set('permission_tier', permissionTier);
+    }
     const response = await fetchWithTimeout(
-      `${creds.baseUrl}/api/personas/${encodeURIComponent(personaId)}/tools`,
+      `${creds.baseUrl}/api/personas/${encodeURIComponent(personaId)}/tools?${params.toString()}`,
       {
         method: 'GET',
         headers: buildAuthHeaders(creds.apiKey),
@@ -1031,11 +1051,16 @@ async function runLoadPersonaTools(
     const parsed: unknown = text ? JSON.parse(text) : null;
     const config = normalizePersonaToolConfig(parsed, personaId);
     if (!config) return null;
+    if (personaToolsRequestSeq.get(personaId) !== seq) {
+      return null;
+    }
     set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
     return config;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to load persona tools';
-    set({ error: message });
+    if (personaToolsRequestSeq.get(personaId) === seq) {
+      const message = err instanceof Error ? err.message : 'Failed to load persona tools';
+      set({ error: message });
+    }
     return null;
   }
 }
@@ -1051,13 +1076,23 @@ async function runSavePersonaTools(
     set({ error: 'Server connection required to save persona tool selection' });
     return null;
   }
+  const seq = nextPersonaToolsSeq(personaId);
   try {
+    const hasShizuku = await readHasShizuku();
+    const permissionTier = getActiveDevicePermissionTier(get);
+    const bodyPayload: Record<string, unknown> = {
+      selected_tools: selectedTools,
+      has_shizuku: hasShizuku,
+    };
+    if (permissionTier) {
+      bodyPayload.permission_tier = permissionTier;
+    }
     const response = await fetchWithTimeout(
       `${creds.baseUrl}/api/personas/${encodeURIComponent(personaId)}/tools`,
       {
         method: 'PUT',
         headers: buildAuthHeaders(creds.apiKey),
-        body: JSON.stringify({ selected_tools: selectedTools }),
+        body: JSON.stringify(bodyPayload),
       },
       PLUGINS_REQUEST_TIMEOUT_MS
     );
@@ -1068,11 +1103,16 @@ async function runSavePersonaTools(
     const parsed: unknown = text ? JSON.parse(text) : null;
     const config = normalizePersonaToolConfig(parsed, personaId);
     if (!config) return null;
+    if (personaToolsRequestSeq.get(personaId) !== seq) {
+      return null;
+    }
     set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
     return config;
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to save persona tools';
-    set({ error: message });
+    if (personaToolsRequestSeq.get(personaId) === seq) {
+      const message = err instanceof Error ? err.message : 'Failed to save persona tools';
+      set({ error: message });
+    }
     return null;
   }
 }

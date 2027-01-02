@@ -2637,6 +2637,32 @@ def _authorize_tool_agent(payload: ToolInvokePayload) -> Optional[dict]:
     return None
 
 
+def _check_persona_overlay_authorization(payload: ToolInvokePayload) -> Optional[dict]:
+    from plugins.service import get_persona_tool_overlay
+
+    with get_db_session() as session:
+        conv = session.query(Conversation).filter_by(id=payload.conversation_id).first()
+        conv_agent = conv.agent if conv else None
+        calling_agent = conv_agent if conv_agent is not None else payload.agent_id
+        if not calling_agent:
+            return None
+        overlay = get_persona_tool_overlay(session, calling_agent)
+        if overlay is not None and payload.tool_name not in (overlay.selected_tools or []):
+            return {
+                "request_id": payload.request_id,
+                "tool_name": payload.tool_name,
+                "status": "error",
+                "error": {
+                    "code": "AGENT_NOT_AUTHORIZED",
+                    "message": (
+                        f"Agent '{calling_agent}' is not authorized "
+                        f"to invoke '{payload.tool_name}'."
+                    ),
+                },
+            }
+    return None
+
+
 @app.post("/api/tools/invoke")
 async def invoke_tool(
     payload: ToolInvokePayload,
@@ -2661,6 +2687,10 @@ async def invoke_tool(
                 "message": f"Tool '{payload.tool_name}' not found."
             }
         }
+
+    overlay_error = _check_persona_overlay_authorization(payload)
+    if overlay_error is not None:
+        return overlay_error
 
     if payload.tool_name in SHIZUKU_TOOL_SET:
         auth_error = _authorize_tool_agent(payload)

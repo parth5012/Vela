@@ -198,9 +198,12 @@ describe('PLG-09 persona tool configurator contracts', () => {
     expect(saved?.selected_tools).toEqual(['save_user_memory']);
     expect(calls[1].method).toBe('PUT');
     expect(calls[1].url).toContain('/api/personas/configurable_tester/tools');
-    expect(JSON.parse(calls[1].body || '{}')).toEqual({
-      selected_tools: ['save_user_memory'],
-    });
+    expect(JSON.parse(calls[1].body || '{}')).toEqual(
+      expect.objectContaining({
+        selected_tools: ['save_user_memory'],
+        has_shizuku: false,
+      })
+    );
   });
 
   it('renders allowed, default, disabled, and gated tool states with lock state in AgentScreen', async () => {
@@ -293,9 +296,12 @@ describe('PLG-09 persona tool configurator contracts', () => {
     });
     const putCall = mockFetch.mock.calls.find((c) => (c[1]?.method ?? 'GET') === 'PUT');
     expect(putCall).toBeTruthy();
-    expect(JSON.parse(putCall![1].body)).toEqual({
-      selected_tools: ['save_user_memory'],
-    });
+    expect(JSON.parse(putCall![1].body)).toEqual(
+      expect.objectContaining({
+        selected_tools: ['save_user_memory'],
+        has_shizuku: false,
+      })
+    );
 
     act(() => component.unmount());
   });

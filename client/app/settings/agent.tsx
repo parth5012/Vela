@@ -150,6 +150,7 @@ export default function AgentScreen() {
   const maxStepsEnabled = useConfigStore((s) => s.maxStepsEnabled);
   const setMaxStepsEnabled = useConfigStore((s) => s.setMaxStepsEnabled);
   const personaTools = usePluginStore((s) => s.personaTools);
+  const pluginError = usePluginStore((s) => s.error);
   const loadPersonaTools = usePluginStore((s) => s.loadPersonaTools);
   const savePersonaTools = usePluginStore((s) => s.savePersonaTools);
   const { colors, sizes, aurora } = useAurora();
@@ -189,15 +190,25 @@ export default function AgentScreen() {
     toolName: string,
     allowedTools: string[],
     selectedTools: string[],
-    gate: PersonaToolGate | null
+    gate: PersonaToolGate | null,
+    serverGates: Record<string, PersonaToolGate>,
+    hasServerConfig: boolean
   ) => {
-    if (gate) return;
+    const isCurrentlySelected = selectedTools.includes(toolName);
+    if (gate && !isCurrentlySelected) return;
     const allowedSet = new Set(allowedTools);
-    const hasTool = selectedTools.includes(toolName);
-    const nextSelected = hasTool
-      ? selectedTools.filter((name) => name !== toolName)
-      : [...selectedTools.filter((name) => allowedSet.has(name)), toolName];
-    savePersonaTools(agentId, nextSelected).catch(() => undefined);
+    const gateValidSelection = selectedTools.filter(
+      (name) => allowedSet.has(name) && !resolveToolGate(name, serverGates, hasServerConfig)
+    );
+    const nextSelected = isCurrentlySelected
+      ? gateValidSelection.filter((name) => name !== toolName)
+      : [...gateValidSelection, toolName];
+    void savePersonaTools(agentId, nextSelected).then((saved) => {
+      if (!saved) {
+        const message = usePluginStore.getState().error ?? 'Unknown error';
+        Alert.alert('Could not save tool selection', message);
+      }
+    });
   };
 
 
@@ -334,28 +345,47 @@ export default function AgentScreen() {
                     return (
                       <View style={{ gap: 6 }}>
                         <Label>Tools</Label>
+                        {pluginError ? (
+                          <Text
+                            testID={`tool-error-${agent.id}`}
+                            style={{ color: colors.textMuted, fontSize: sizes.sub - 1 }}
+                          >
+                            {pluginError}
+                          </Text>
+                        ) : null}
                         {allowedTools.map((toolName) => {
-                          const gate = resolveToolGate(toolName, serverGates, Boolean(toolConfig));
+                          const hasServerConfig = Boolean(toolConfig);
+                          const gate = resolveToolGate(toolName, serverGates, hasServerConfig);
                           const isDefault = defaultTools.includes(toolName);
-                          const isEnabled = !gate && selectedTools.includes(toolName);
+                          const isSelected = selectedTools.includes(toolName);
+                          const isEnabled = !gate && isSelected;
+                          const isToggleDisabled = Boolean(gate) && !isSelected;
                           return (
                             <Pressable
                               key={toolName}
                               testID={`tool-toggle-${agent.id}-${toolName}`}
                               accessibilityRole="switch"
                               accessibilityLabel={`${toolName} tool toggle`}
-                              accessibilityState={{ checked: isEnabled, disabled: Boolean(gate) }}
-                              disabled={Boolean(gate)}
+                              accessibilityState={{ checked: isEnabled, disabled: isToggleDisabled }}
+                              disabled={isToggleDisabled}
                               style={[
                                 styles.toolRow,
                                 {
                                   borderColor: isEnabled ? aurora.acc1 : colors.glassBorder,
                                   backgroundColor: 'rgba(0,0,0,0.25)',
-                                  opacity: gate ? 0.65 : 1,
+                                  opacity: isToggleDisabled ? 0.4 : 1,
                                 },
                               ]}
                               onPress={() =>
-                                handleToggleTool(agent.id, toolName, allowedTools, selectedTools, gate)
+                                handleToggleTool(
+                                  agent.id,
+                                  toolName,
+                                  allowedTools,
+                                  selectedTools,
+                                  gate,
+                                  serverGates,
+                                  hasServerConfig
+                                )
                               }
                             >
                               <View style={{ flex: 1, gap: 2 }}>
@@ -400,7 +430,7 @@ export default function AgentScreen() {
                               {
                                 borderColor: colors.glassBorder,
                                 backgroundColor: 'rgba(0,0,0,0.2)',
-                                opacity: 0.6,
+                                opacity: 0.4,
                               },
                             ]}
                           >
