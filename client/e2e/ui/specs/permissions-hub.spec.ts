@@ -155,7 +155,11 @@ test.describe('Settings > Permissions Hub (Web UI)', () => {
     // Navigate to Device Agent permissions, mutate a safety tier, then test Reset Agent Tiers.
     await page.getByRole('button', { name: 'Open Device Agent permissions' }).click();
     await expect(page.getByText('Read Screen Content', { exact: true })).toBeVisible();
-    await page.getByText('Blocked', { exact: true }).first().click();
+
+    // Scope to the Read Screen Content card to avoid clicking an unrelated
+    // "Blocked" pill (order-dependent) elsewhere on the screen.
+    const screenReadCard = page.getByText('Read Screen Content', { exact: true }).locator('xpath=..');
+    await screenReadCard.getByText('Blocked', { exact: true }).click();
 
     await expect
       .poll(async () => (await configState(page)).deviceAgentPermissions?.screen_read)
