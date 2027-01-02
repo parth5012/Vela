@@ -120,6 +120,7 @@ export interface PersonaToolConfig {
   disabled_tools: string[];
   effective_tools: string[];
   gated_tools: Record<string, PersonaToolGate>;
+  has_overlay?: boolean;
   plugin_id?: string | null;
   plugin_version?: string | null;
 }
@@ -1003,6 +1004,7 @@ function normalizePersonaToolConfig(raw: unknown, personaId: string): PersonaToo
     disabled_tools: toStringList(raw.disabled_tools),
     effective_tools: toStringList(raw.effective_tools),
     gated_tools,
+    has_overlay: typeof raw.has_overlay === 'boolean' ? raw.has_overlay : undefined,
     plugin_id: typeof raw.plugin_id === 'string' ? raw.plugin_id : null,
     plugin_version: typeof raw.plugin_version === 'string' ? raw.plugin_version : null,
   };
@@ -1010,6 +1012,7 @@ function normalizePersonaToolConfig(raw: unknown, personaId: string): PersonaToo
 
 const personaToolsRequestSeq = new Map<string, number>();
 const personaToolsSaveQueue = new Map<string, Promise<PersonaToolConfig | null>>();
+const lastConfirmedPersonaTools = new Map<string, PersonaToolConfig>();
 
 function nextPersonaToolsSeq(personaId: string): number {
   const next = (personaToolsRequestSeq.get(personaId) ?? 0) + 1;
@@ -1083,6 +1086,7 @@ async function runLoadPersonaTools(
     if (personaToolsRequestSeq.get(personaId) !== seq) {
       return null;
     }
+    lastConfirmedPersonaTools.set(personaId, config);
     set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
     return config;
   } catch (err) {
@@ -1108,6 +1112,9 @@ function runSavePersonaTools(
   const previousConfig = get().personaTools[personaId];
   const seq = nextPersonaToolsSeq(personaId);
   if (previousConfig) {
+    if (!lastConfirmedPersonaTools.has(personaId)) {
+      lastConfirmedPersonaTools.set(personaId, previousConfig);
+    }
     set({
       personaTools: {
         ...get().personaTools,
@@ -1155,14 +1162,16 @@ function runSavePersonaTools(
         if (personaToolsRequestSeq.get(personaId) !== seq) {
           return null;
         }
+        lastConfirmedPersonaTools.set(personaId, config);
         set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
         return config;
       } catch (err) {
         if (personaToolsRequestSeq.get(personaId) === seq) {
           const message = err instanceof Error ? err.message : 'Failed to save persona tools';
-          if (previousConfig) {
+          const rollbackConfig = lastConfirmedPersonaTools.get(personaId) ?? previousConfig;
+          if (rollbackConfig) {
             set({
-              personaTools: { ...get().personaTools, [personaId]: previousConfig },
+              personaTools: { ...get().personaTools, [personaId]: rollbackConfig },
               error: message,
             });
           } else {
@@ -1232,6 +1241,7 @@ export const usePluginStore = create<PluginState>()(
         starterMutationSequence++;
         personaToolsRequestSeq.clear();
         personaToolsSaveQueue.clear();
+        lastConfirmedPersonaTools.clear();
         set(INITIAL_RESET_STATE);
       },
       resetForTest: () => {
@@ -1239,6 +1249,7 @@ export const usePluginStore = create<PluginState>()(
         starterMutationSequence++;
         personaToolsRequestSeq.clear();
         personaToolsSaveQueue.clear();
+        lastConfirmedPersonaTools.clear();
         set(INITIAL_RESET_STATE);
       },
     }),
