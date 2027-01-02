@@ -98,14 +98,6 @@ export default function BrowserScreen() {
     }
   }, [shouldHideWebView]);
 
-  // Clear error when navigation changes to a new url
-  React.useEffect(() => {
-    if (currentUrl && webError) {
-      clearLastError();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- webError is excluded by design: the error clears when the URL changes, not when webError changes
-  }, [currentUrl, clearLastError]);
-
   const handleGo = useCallback(() => {
     const trimmed = urlInput.trim();
     if (!trimmed) return;

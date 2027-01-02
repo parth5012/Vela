@@ -20,7 +20,7 @@ def call_vela(prompt: str, options: dict[str, Any] | None = None, context: dict[
     result = client.send_turn(message=prompt)
     if not result.is_success or not result.text:
         return {
-            "error": result.error or f"Vela endpoint returned empty or failed response (status={result.status_code})",
+            "error": result.error_message or f"Vela endpoint returned empty or failed response (status={result.status_code})",
             "output": "",
             "tokenUsage": {"total": 0},
             "latencyMs": result.latency_ms,

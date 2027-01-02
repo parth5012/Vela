@@ -36,6 +36,7 @@ Make Vela's evaluation pipelines fail closed and tell the truth:
 - **Scope**:
   - Remove the silent `score: 5, passed: True` mock return in `grade_with_openrouter_judge()` when `OPENROUTER_API_KEY` is missing; require an explicit `--allow-stub` / `mock_mode=True` opt-in that labels output `stub-only` and exits non-zero in live CI.
   - Remove the `f"Response to '{msg}'"` placeholder at `judge.py:234-235`; record empty response as a failed case.
+  - Fail generation exceptions (`judge.py:231-237`) directly as failed cases instead of converting the exception into non-empty text and sending it to the judge.
   - Remove the `|| 'vela-eval-key'` fallback in `eval-nightly.yml:24`; fail clearly when required secrets are missing (or skip explicitly via a repo variable gate matching `system-evals.yml`).
 - **Acceptance**:
   - Running `uv run python -m evals.judge` without `OPENROUTER_API_KEY` exits non-zero with a clear error message.
@@ -44,7 +45,7 @@ Make Vela's evaluation pipelines fail closed and tell the truth:
 
 ### T3 — Gate or replace tautological `system-evals/` mock providers (668+ LOC)
 - **Scope**:
-  - Separate `mode=live` (hits real Vela backend or `backend/test_support/e2e_server.py`) from `mode=smoke` (scorer/parser unit self-tests).
+  - Separate `mode=live` (hits a real Vela backend with a real model provider), `mode=integration` (offline integration against `backend/test_support/e2e_server.py` using scripted `FakeProvider` — always disclose mode, never report as a live pass), and `mode=smoke` (scorer/parser unit self-tests).
   - Never allow `mock_memory_provider`, `mock_tool_calling_provider`, `mock_workspace_provider`, `mock_phone_provider`, or `mock_conversation_provider` to run when `--live` is set.
   - Remove the duplicate shim `system-evals/tool_calling/mocks/mock_tool_calling_provider.py` and its fallback import in `system-evals/tool_calling/runner.py:23`.
   - Update `system-evals/ARCHITECTURE.md` to accurately reflect which families call live endpoints vs offline scorer checks.

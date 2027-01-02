@@ -325,8 +325,8 @@ def test_fallbacks_remain_available_in_graph_and_tools(monkeypatch):
     assert "web_search" in resolved_names
     assert "run_python_code" in resolved_names
 
-    mock_output = code_exec.run_python_code.func("print('hello world')")
-    assert "Mock execution output" in mock_output
+    error_output = code_exec.run_python_code.func("print('hello world')")
+    assert "E2B_API_KEY is not configured" in error_output
 
     mock_ddg_instance = MagicMock()
     mock_ddg_instance.invoke.return_value = "ddg fallback result"

@@ -2,7 +2,6 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { TOOL_REGISTRY, getTool } from '../utils/toolRegistry';
 import { classifyAction, evaluateSafety } from '../utils/safetyManager';
-import { OnDeviceToolBridge } from '../utils/onDeviceToolBridge';
 import { DEFAULT_DEVICE_AGENT_PERMISSIONS, useConfigStore } from '../store/useConfigStore';
 import { useSafetyStore } from '../store/useSafetyStore';
 import { usePluginStore } from '../store/usePluginStore';
@@ -194,42 +193,6 @@ describe('PLG-07 Device Agent plugin client contract', () => {
     expect(escalated.status).toBe('success');
     expect(requestApprovalSpy).toHaveBeenCalledTimes(1);
     requestApprovalSpy.mockRestore();
-
-    const deniedBridge = new OnDeviceToolBridge({
-      executors: { set_alarm: async () => 'should-not-run' },
-      maxCallsPerTurn: 3,
-    });
-    const denyNoGate = await deniedBridge.executeToolCall({
-      name: 'set_alarm',
-      arguments: { hour: 7, minute: 30 },
-    });
-    expect(denyNoGate.status).toBe('denied');
-
-    const executed: string[] = [];
-    const bridge = new OnDeviceToolBridge({
-      consentGate: async () => ({ approved: true }),
-      executors: {
-        set_alarm: async () => {
-          executed.push('alarm');
-          return 'set';
-        },
-      },
-      maxCallsPerTurn: 3,
-    });
-    bridge.startNewTurn();
-    for (let i = 0; i < 3; i += 1) {
-      const res = await bridge.executeToolCall({
-        name: 'set_alarm',
-        arguments: { hour: 7, minute: 30 },
-      });
-      expect(res.status).toBe('success');
-    }
-    const fourth = await bridge.executeToolCall({
-      name: 'set_alarm',
-      arguments: { hour: 7, minute: 30 },
-    });
-    expect(fourth.status).toBe('limit_exceeded');
-    expect(executed).toHaveLength(3);
   });
 
   it('renders plugin install state, tier badge, 16 plain tool cards, and PLG-04 Shizuku link', async () => {

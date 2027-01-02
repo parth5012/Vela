@@ -241,7 +241,8 @@ export async function executeCloudTool(
     try {
       const saveFn = deps.memoryStore?.saveMemory || defaultSaveMemory
       const output = await saveFn(conversationId, fact)
-      return { success: true, output }
+      const failed = typeof output === 'string' && output.startsWith('Failed to save memory:')
+      return { success: !failed, output }
     } catch (err: any) {
       return { success: false, output: `Failed to save memory: ${err?.message || String(err)}` }
     }
@@ -253,7 +254,8 @@ export async function executeCloudTool(
     try {
       const deleteFn = deps.memoryStore?.deleteMemory || defaultDeleteMemory
       const output = await deleteFn(conversationId, fact)
-      return { success: true, output }
+      const failed = typeof output === 'string' && output.startsWith('Failed to delete memory:')
+      return { success: !failed, output }
     } catch (err: any) {
       return { success: false, output: `Failed to delete memory: ${err?.message || String(err)}` }
     }

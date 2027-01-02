@@ -1274,6 +1274,16 @@ async def chat_message(payload: MessagePayload):
                         fresh_url = await asyncio.to_thread(create_signed_url, att_path, 900)
                         if fresh_url:
                             att_url = fresh_url
+                    except StorageUnavailableError as ex:
+                        logger.warning("Failed to mint fresh signed URL", path=att_path, error=str(ex))
+                        if not att_url:
+                            storage_error = f"Attachment storage unavailable: {ex}"
+                            full_response = storage_error
+                            yield f"data: {json.dumps({'type': 'error', 'message': storage_error})}\n\n"
+                            yield f"data: {json.dumps({'type': 'done', 'thread_title': thread_title or 'New Chat', 'agent': thread_agent})}\n\n"
+                            await _persist_once("attachment_storage_unavailable")
+                            _release_once("attachment_storage_unavailable")
+                            return
                     except Exception as ex:  # noqa: BLE001
                         logger.warning("Failed to mint fresh signed URL", path=att_path, error=str(ex))
                 if att_url:

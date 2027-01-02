@@ -45,12 +45,12 @@ def __getattr__(name: str):
 @tool
 def web_search(query: str) -> str:
     """Search the web for up-to-date information on a query."""
-    tavily = _get_tavily_tool()
-    if tavily is not None:
-        try:
+    try:
+        tavily = _get_tavily_tool()
+        if tavily is not None:
             return tavily.invoke({"query": query})
-        except Exception:
-            pass
+    except Exception:
+        pass
     try:
         return _get_duckduckgo_cls()().invoke({"query": query})
     except Exception as exc:

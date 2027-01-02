@@ -13,9 +13,11 @@ from pathlib import Path
 _UI_E2E_DB_FILE = Path(__file__).resolve().parents[1] / ".tmp" / "vela_e2e_ui.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_UI_E2E_DB_FILE.as_posix()}")
 _UI_E2E_DB_FILE.parent.mkdir(parents=True, exist_ok=True)
-if os.environ.get("VELA_E2E") == "1" and _UI_E2E_DB_FILE.exists():
-    # A UI e2e run always starts from an empty database.
-    _UI_E2E_DB_FILE.unlink()
+if os.environ.get("VELA_E2E") == "1":
+    os.environ.setdefault("VELA_STORAGE_ALLOW_IN_MEMORY", "1")
+    if _UI_E2E_DB_FILE.exists():
+        # A UI e2e run always starts from an empty database.
+        _UI_E2E_DB_FILE.unlink()
 
 from test_support.db import (
     FIXED_DATETIME,
