@@ -1013,6 +1013,7 @@ function normalizePersonaToolConfig(raw: unknown, personaId: string): PersonaToo
 const personaToolsRequestSeq = new Map<string, number>();
 const personaToolsSaveQueue = new Map<string, Promise<PersonaToolConfig | null>>();
 const lastConfirmedPersonaTools = new Map<string, PersonaToolConfig>();
+const lastConfirmedPersonaToolsSeq = new Map<string, number>();
 
 function nextPersonaToolsSeq(personaId: string): number {
   const next = (personaToolsRequestSeq.get(personaId) ?? 0) + 1;
@@ -1083,10 +1084,16 @@ async function runLoadPersonaTools(
     const parsed: unknown = text ? JSON.parse(text) : null;
     const config = normalizePersonaToolConfig(parsed, personaId);
     if (!config) return null;
+    if (
+      personaToolsRequestSeq.has(personaId) &&
+      seq > (lastConfirmedPersonaToolsSeq.get(personaId) ?? 0)
+    ) {
+      lastConfirmedPersonaTools.set(personaId, config);
+      lastConfirmedPersonaToolsSeq.set(personaId, seq);
+    }
     if (personaToolsRequestSeq.get(personaId) !== seq) {
       return null;
     }
-    lastConfirmedPersonaTools.set(personaId, config);
     set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
     return config;
   } catch (err) {
@@ -1159,10 +1166,16 @@ function runSavePersonaTools(
         const parsed: unknown = text ? JSON.parse(text) : null;
         const config = normalizePersonaToolConfig(parsed, personaId);
         if (!config) return null;
+        if (
+          personaToolsRequestSeq.has(personaId) &&
+          seq > (lastConfirmedPersonaToolsSeq.get(personaId) ?? 0)
+        ) {
+          lastConfirmedPersonaTools.set(personaId, config);
+          lastConfirmedPersonaToolsSeq.set(personaId, seq);
+        }
         if (personaToolsRequestSeq.get(personaId) !== seq) {
           return null;
         }
-        lastConfirmedPersonaTools.set(personaId, config);
         set({ personaTools: { ...get().personaTools, [personaId]: config }, error: null });
         return config;
       } catch (err) {
@@ -1242,6 +1255,7 @@ export const usePluginStore = create<PluginState>()(
         personaToolsRequestSeq.clear();
         personaToolsSaveQueue.clear();
         lastConfirmedPersonaTools.clear();
+        lastConfirmedPersonaToolsSeq.clear();
         set(INITIAL_RESET_STATE);
       },
       resetForTest: () => {
@@ -1250,6 +1264,7 @@ export const usePluginStore = create<PluginState>()(
         personaToolsRequestSeq.clear();
         personaToolsSaveQueue.clear();
         lastConfirmedPersonaTools.clear();
+        lastConfirmedPersonaToolsSeq.clear();
         set(INITIAL_RESET_STATE);
       },
     }),

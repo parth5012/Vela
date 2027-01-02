@@ -456,4 +456,62 @@ describe('PLG-09 persona tool configurator contracts', () => {
     ]);
     expect(usePluginStore.getState().error).toBeTruthy();
   });
+
+  it('updates lastConfirmedPersonaTools when save1 succeeds before save2 fails', async () => {
+    let putCount = 0;
+    global.fetch = jest.fn(async () => {
+      putCount += 1;
+      if (putCount === 1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              persona_id: 'configurable_tester',
+              user_id: 'owner',
+              allowed_tools: ['save_user_memory', 'web_search', 'run_python_code'],
+              default_tools: ['save_user_memory', 'web_search'],
+              selected_tools: ['save_user_memory'],
+              disabled_tools: [],
+              effective_tools: ['save_user_memory'],
+              gated_tools: {},
+              has_overlay: true,
+            }),
+        } as any;
+      }
+      return {
+        ok: false,
+        status: 500,
+        text: async () => 'server error',
+      } as any;
+    });
+
+    usePluginStore.setState({
+      personaTools: {
+        configurable_tester: {
+          persona_id: 'configurable_tester',
+          user_id: 'owner',
+          allowed_tools: ['save_user_memory', 'web_search', 'run_python_code'],
+          default_tools: ['save_user_memory', 'web_search'],
+          selected_tools: ['save_user_memory', 'web_search'],
+          disabled_tools: [],
+          effective_tools: ['save_user_memory', 'web_search'],
+          gated_tools: {},
+          has_overlay: true,
+        },
+      },
+    });
+
+    const save1 = usePluginStore
+      .getState()
+      .savePersonaTools('configurable_tester', ['save_user_memory']);
+    const save2 = usePluginStore
+      .getState()
+      .savePersonaTools('configurable_tester', ['save_user_memory', 'run_python_code']);
+    await Promise.all([save1, save2]);
+
+    expect(usePluginStore.getState().personaTools.configurable_tester.selected_tools).toEqual([
+      'save_user_memory',
+    ]);
+  });
 });
